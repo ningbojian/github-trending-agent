@@ -47,6 +47,7 @@ import {
 import { sendWelcomeFlow } from './welcome.js';
 import { handleMyPanel } from './panel-link.js';
 import { handleOpportunities } from './opportunity.js';
+import { handleAssociation } from '../agent/association-command.js';
 import { handleTodayDigest } from './today-digest.js';
 import { handleMoreDigest } from './more-digest.js';
 import {
@@ -456,6 +457,17 @@ async function routeMessageInner(msg: InboundMessage): Promise<void> {
   return dispatchSafely(handlers[decision.handler], normalized);
 }
 
+/**
+ * 「机会」命令的新入口：先走 attention 联想（同问题 × 不同解法）；
+ * 联想报错时降级到旧机会池——旧代码完整保留，不删。
+ */
+const handleOpportunityEntry: MessageHandler = async (msg) => {
+  const handled = await handleAssociation(msg);
+  if (!handled) {
+    await handleOpportunities(msg);
+  }
+};
+
 // Task 9：帮助/搜索 handler、Task 11：绑定 handler、Task 12：收藏/取消收藏/我的收藏
 // handler、Task 13：订阅/退订 handler、Task 5：推送时间/推送间隔 handler
 // 默认挂接真实实现（测试可用 resetHandlers 恢复 stub）。
@@ -483,5 +495,5 @@ registerHandlers({
   untrack: handleUntrack,
   myTracking: handleMyTracking,
   panel: handleMyPanel,
-  opportunity: handleOpportunities,
+  opportunity: handleOpportunityEntry,
 });

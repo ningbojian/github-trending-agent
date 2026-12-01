@@ -1,3 +1,4 @@
+import { waitUntil } from '@vercel/functions';
 import { desc, eq, ilike, inArray, or } from 'drizzle-orm';
 import { normalizePreferences, PUSH_TIME_RE } from '../src/agent/preferences.js';
 import {
@@ -69,6 +70,11 @@ import { AUTO_CITY, cityBySlug, WEATHER_CITIES } from '../src/weather/cities.js'
 import type { Weather } from '../src/weather/service.js';
 import { bumpPanelVersion, getPanelVersion } from '../src/panel/version.js';
 import { signPanelToken, verifyPanelToken } from '../src/panel/token.js';
+import {
+  normalizeRepo,
+  recordClick,
+  verifyClickToken,
+} from '../src/panel/click.js';
 
 /**
  * H5 控制面板：聊天里做不了、做起来别扭的事才放这里——订阅暂停/恢复、
@@ -1297,6 +1303,36 @@ export default async function handler(
   const method = req.method ?? 'GET';
   if (method !== 'GET' && method !== 'POST') {
     sendHtml(res, 405, page('方法不支持', '', 'overview', card('只支持 GET / POST', '')));
+    return;
+  }
+
+  // 推送短链：用户从企微卡片点进仓库时走这里。用独立的 click token（绑定 repo），
+  // 不走下面的 panel token 校验——两者用途与有效期不同。async 写点击，不阻塞跳转。
+  if (queryParam(req, 'view') === 'go') {
+    const clickToken = queryParam(req, 't');
+    const to = queryParam(req, 'to');
+    const parsedClick = verifyClickToken(clickToken);
+    const repo = normalizeRepo(to);
+    // 两道闸：token 必须是真签发的（内含 repo 且绑定 user）；URL 里的 to 必须和
+    // token 里的 repo 一致且形状合法——两者缺一不可，杜绝开放重定向与伪造点击。
+    if (parsedClick === null || repo === null || parsedClick.repo !== repo) {
+      res.status(400);
+      res.setHeader('content-type', 'text/plain; charset=utf-8');
+      res.send('invalid link');
+      return;
+    }
+    const ua = Array.isArray(req.headers?.['user-agent'])
+      ? (req.headers['user-agent'][0] ?? '')
+      : (req.headers?.['user-agent'] ?? '');
+    waitUntil(
+      recordClick({ userid: parsedClick.userid, repo, ua }).catch((err) => {
+        console.error('recordClick failed:', err);
+      }),
+    );
+    // 目标域名写死 github.com + 归一化 repo；绝不拼接未经校验的输入。
+    res.status(302);
+    res.setHeader('Location', `https://github.com/${repo}`);
+    res.send('');
     return;
   }
 

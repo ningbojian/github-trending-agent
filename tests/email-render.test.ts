@@ -44,16 +44,25 @@ describe('renderDigestEmail — HTML', () => {
     expect(html).toContain(BRAND.name);
     expect(html).toContain('2026-10-25');
     expect(html).toContain('北京时间 09:00');
-    expect(html).toContain('background:#141922');
+    expect(html).toContain('background:#F5F6F8');
   });
 
-  it('uses the dark skin with an explicit color-scheme declaration', () => {
+  it('uses the light skin with an explicit color-scheme declaration', () => {
     const { html } = renderDigestEmail(BASE);
-    // 深色底 + 实色卡片；声明 dark 让客户端别自作主张反色。
-    expect(html).toContain('name="color-scheme" content="dark light"');
-    expect(html).toContain('bgcolor="#141922"');
-    expect(html).toContain('background:#1B222C');
-    expect(html).toContain(`color:${BRAND.dark.accent}`);
+    // 浅色纸面 + 白卡片；声明 light only 防止系统深色模式把白底翻黑。
+    expect(html).toContain('name="color-scheme" content="light only"');
+    expect(html).toContain('bgcolor="#F5F6F8"');
+    expect(html).toContain('background:#FFFFFF');
+    expect(html).toContain(`color:${BRAND.colors.accent}`);
+  });
+
+  it('puts the brand header in a dark band like a book wrapper', () => {
+    const { html } = renderDigestEmail(BASE);
+    // 页眉腰封：深色带 + 白字，横贯卡片顶部（像书的腰封）。
+    expect(html).toContain('bgcolor="#18181B"');
+    expect(html).toContain('border-radius:11px 11px 0 0');
+    expect(html).toContain('color:#FFFFFF');
+    expect(html).toContain('color:#A1A1AA');
   });
 
   it('is mobile-first: viewport meta and table layout', () => {
@@ -87,6 +96,14 @@ describe('renderDigestEmail — HTML', () => {
     expect(html).not.toContain('bgcolor="#22D3EE"');
     expect(html).not.toContain('<img');
     expect(text).not.toContain('总涨幅');
+  });
+
+  it('keeps the light skin free of legacy dark-skin colors', () => {
+    const { html } = renderDigestEmail(BASE);
+    // 换浅色后最容易漏的就是旧深色硬编码——回归时逐项拦住。
+    expect(html).not.toContain('#141922');
+    expect(html).not.toContain('#1B222C');
+    expect(html).not.toContain('dark light');
   });
 
   it('omits the abstract block when the snapshot has no abstract', () => {
@@ -237,6 +254,10 @@ describe('确认信 / 管理信', () => {
     expect(html).not.toMatch(/<img/i);
     expect(html).toContain('https://agent.example.com/api/email-confirm?t=a%2Fb');
     expect(html).toContain('48 小时');
+    // 蓝底按钮必须白字：换浅色皮肤时这里最容易漏（旧值是青底深字）。
+    expect(html).toContain(`background:${BRAND.colors.accent}`);
+    expect(html).toContain('color:#FFFFFF');
+    expect(html).not.toContain('color:#06222A');
   });
 
   it('管理信包含设置与退订链接，并转义 & 符号', () => {

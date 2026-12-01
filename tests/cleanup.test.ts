@@ -17,27 +17,34 @@ function fakeSql(responses: unknown[][]): {
 describe('cleanup', () => {
   const now = new Date('2026-11-28T00:00:00.000Z');
 
-  it('deletes rows older than 30 days from both tables', async () => {
-    const { sql, calls } = fakeSql([[{}, {}, {}], [{}]]);
+  it('deletes rows older than 30 days from trace tables, 90 days from clicks', async () => {
+    const { sql, calls } = fakeSql([[{}, {}, {}], [{}], [{}, {}]]);
     const result = await cleanup(sql, now);
 
-    expect(result).toEqual({ agentRuns: 3, toolCalls: 1 });
-    expect(calls).toHaveLength(2);
+    expect(result).toEqual({ agentRuns: 3, toolCalls: 1, repoClicks: 2 });
+    expect(calls).toHaveLength(3);
     expect(calls[0]!.text).toContain('agent_runs');
     expect(calls[1]!.text).toContain('tool_calls');
+    expect(calls[2]!.text).toContain('repo_clicks');
   });
 
-  it('uses a cutoff exactly 30 days before now', async () => {
-    const { sql, calls } = fakeSql([[], []]);
+  it('uses a 30-day cutoff for traces and a 90-day cutoff for clicks', async () => {
+    const { sql, calls } = fakeSql([[], [], []]);
     await cleanup(sql, now);
 
-    const expected = new Date('2026-10-29T00:00:00.000Z').toISOString();
-    expect(calls[0]!.params).toEqual([expected]);
-    expect(calls[1]!.params).toEqual([expected]);
+    const traceCutoff = new Date('2026-10-29T00:00:00.000Z').toISOString();
+    const clickCutoff = new Date('2026-08-30T00:00:00.000Z').toISOString();
+    expect(calls[0]!.params).toEqual([traceCutoff]);
+    expect(calls[1]!.params).toEqual([traceCutoff]);
+    expect(calls[2]!.params).toEqual([clickCutoff]);
   });
 
   it('handles empty result sets without error', async () => {
-    const { sql } = fakeSql([[], []]);
-    expect(await cleanup(sql, now)).toEqual({ agentRuns: 0, toolCalls: 0 });
+    const { sql } = fakeSql([[], [], []]);
+    expect(await cleanup(sql, now)).toEqual({
+      agentRuns: 0,
+      toolCalls: 0,
+      repoClicks: 0,
+    });
   });
 });

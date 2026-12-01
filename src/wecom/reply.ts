@@ -1,4 +1,6 @@
 import { classifyByRules, type Intent } from '../agent/intent.js';
+import { productionBaseUrl } from '../http/base-url.js';
+import { buildClickLink } from '../panel/click.js';
 import { recordIntentMiss, shouldLogMiss } from '../agent/intent-log.js';
 import { takeKeyHint } from '../agent/key-hint.js';
 import { readLastRepo, rememberRepo } from '../agent/last-repo.js';
@@ -270,6 +272,12 @@ export async function handleSearch(msg: InboundMessage): Promise<void> {
     if (!retriedKeywords && shown.length > 0) {
       try {
         const byName = new Map(shown.map((item) => [item.fullName, item]));
+        const base = productionBaseUrl();
+        const linkOf = (entry: { fullName: string }): string | undefined => {
+          const raw = byName.get(entry.fullName)?.htmlUrl;
+          if (base === null) return raw;
+          return buildClickLink(base, msg.fromUserName, entry.fullName);
+        };
         const articles = buildNewsArticles(
           shown.map((item) => ({
             fullName: item.fullName,
@@ -279,7 +287,7 @@ export async function handleSearch(msg: InboundMessage): Promise<void> {
             language: item.language,
             summary: summaries.get(item.fullName),
           })),
-          { htmlUrlOf: (entry) => byName.get(entry.fullName)?.htmlUrl },
+          { htmlUrlOf: linkOf },
         );
         await sendWeComNews(msg.fromUserName, articles);
         note('send', `news ${articles.length} 篇`);

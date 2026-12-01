@@ -2,7 +2,7 @@ import { neon } from '@neondatabase/serverless';
 import { pathToFileURL } from 'node:url';
 
 /**
- * 可观测表清理：删除 30 天前的 agent_runs / tool_calls。
+ * 可观测表清理：删除 30 天前的 agent_runs / tool_calls，90 天前的 repo_clicks。
  *
  * 为什么单独脚本、不走 src/db/client.ts：那个模块导入即触发 config 的全量
  * zod 校验（要求 LLM key、企微 callback 等十几个变量）。清理只需要一个
@@ -16,6 +16,8 @@ import { pathToFileURL } from 'node:url';
  */
 
 const RETENTION_DAYS = 30;
+/** 点击流水留 90 天：3 个半衰期，权重衰减到 12.5%，已无画像价值。 */
+const CLICK_RETENTION_DAYS = 90;
 
 function loadDsn(): string {
   const dsn = process.env.NEON_DATABASE_URL;
@@ -34,8 +36,11 @@ export type SqlExecutor = (
 export async function cleanup(
   sql: SqlExecutor,
   now: Date = new Date(),
-): Promise<{ agentRuns: number; toolCalls: number }> {
+): Promise<{ agentRuns: number; toolCalls: number; repoClicks: number }> {
   const cutoff = new Date(now.getTime() - RETENTION_DAYS * 24 * 60 * 60 * 1000);
+  const clickCutoff = new Date(
+    now.getTime() - CLICK_RETENTION_DAYS * 24 * 60 * 60 * 1000,
+  );
 
   const runs = await sql`
     DELETE FROM agent_runs WHERE created_at < ${cutoff.toISOString()}
@@ -43,17 +48,21 @@ export async function cleanup(
   const calls = await sql`
     DELETE FROM tool_calls WHERE created_at < ${cutoff.toISOString()}
   `;
+  const clicks = await sql`
+    DELETE FROM repo_clicks WHERE created_at < ${clickCutoff.toISOString()}
+  `;
 
   return {
     agentRuns: runs.length,
     toolCalls: calls.length,
+    repoClicks: clicks.length,
   };
 }
 
 async function main(): Promise<void> {
   const result = await cleanup(neon(loadDsn()));
   console.log(
-    `[cleanup] removed ${result.agentRuns} agent_runs, ${result.toolCalls} tool_calls older than ${RETENTION_DAYS} days`,
+    `[cleanup] removed ${result.agentRuns} agent_runs / ${result.toolCalls} tool_calls older than ${RETENTION_DAYS}d, ${result.repoClicks} repo_clicks older than ${CLICK_RETENTION_DAYS}d`,
   );
 }
 

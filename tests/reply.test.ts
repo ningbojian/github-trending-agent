@@ -39,6 +39,10 @@ vi.mock('../src/wecom/api', () => ({
   sendWeComNews: apiMock.sendWeComNews,
 }));
 
+// 卡片链接走短链；本文件不关心链接形状，让它回退裸 GitHub（等价于无生产域名）。
+vi.mock('../src/http/base-url', () => ({ productionBaseUrl: () => null }));
+vi.mock('../src/panel/click', () => ({ buildClickLink: () => 'https://github.com/x/y' }));
+
 // 搜索结果的卡片会写 search_caches（收藏 N 对齐）；本文件只断言「写了哪一批」。
 const digestMock = vi.hoisted(() => ({
   saveRecentResults: vi.fn(async (_userid: string, _items: unknown) => undefined),

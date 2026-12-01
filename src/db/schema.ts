@@ -330,3 +330,42 @@ export const toolCalls = pgTable(
     index('tool_calls_created_at_idx').on(t.createdAt),
   ],
 );
+
+/**
+ * 仓库点击流水：用户从推送短链点进 GitHub 的那一下，是「真实注意力」的信号。
+ *
+ * 为什么需要它：收藏是用户主动表达的静态牌子（混着阶段性兴趣、且不更新），
+ * 点击是动态的水流——能回答「他此刻在看什么」和「这个他早就看过了，别再推」。
+ * 两者一起才构成完整的 attention 画像：正信号（关注）+ 曝光去重（已了解）。
+ *
+ * 隐私边界（对齐 panel token 的承诺）：
+ * - userid 只存 HMAC hash，不存明文；
+ * - 不存 IP；UA 只用于区分「微信客户端真人点击」与「企微预览/安全扫描假点击」，
+ *   分析时按 UA 过滤，不作为画像内容；
+ * - 90 天后清理（3 个半衰期，权重衰减到 12.5%，已无画像价值），由 db:cleanup 负责。
+ *
+ * 权重不在存储层：算 attention 时用 0.5^(天数/30) 现场衰减，
+ * 所以这里只记原始 ts，不存派生权重。
+ */
+export const repoClicks = pgTable(
+  'repo_clicks',
+  {
+    id: serial('id').primaryKey(),
+    /** HMAC(userid)，与面板 token 同一把密钥派生；不可逆。 */
+    userHash: text('user_hash').notNull(),
+    /** owner/repo（已归一化大小写）。 */
+    repo: text('repo').notNull(),
+    /** 触发来源：wechat=企微推送短链（高级用户）；未来可扩展。 */
+    source: text('source', { enum: ['wechat', 'other'] })
+      .notNull()
+      .default('wechat'),
+    /** 请求 UA，仅用于过滤假点击（微信/企微客户端标识），不入画像。 */
+    ua: text('ua').notNull().default(''),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('repo_clicks_user_created_at_idx').on(t.userHash, t.createdAt),
+    index('repo_clicks_repo_created_at_idx').on(t.repo, t.createdAt),
+    index('repo_clicks_created_at_idx').on(t.createdAt),
+  ],
+);

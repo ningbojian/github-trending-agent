@@ -12,35 +12,40 @@ import {
  * 品牌化每日简报邮件：内联样式 + table 布局 + 无外链图片/追踪像素。
  * 邮件展示订阅者条数设置内的全部条目（不套用企微的 1900 字节截断）。
  *
- * 视觉：与网页同一套深墨夜景（`#0B1220` 底 + 青色强调）。邮件客户端不支持
- * 半透明与毛玻璃，所以这里全部用**实色**：卡片 `#141A24`、描边 `#25303D`、
- * 正文 `#E8EEF5`。声明 `color-scheme: dark light`，系统深色模式不会把配色翻掉。
+ * 视觉：浅色纸面（白底 + 近黑正文 + 克制蓝强调），接近 ChatGPT 邮件的克制感。
+ * 网页面板仍是深墨主题，这里刻意分开——邮件客户端普遍白底，深色块在收件箱里突兀。
+ * 邮件客户端不支持半透明与毛玻璃，所以全部用**实色**。声明 `color-scheme: light only`，
+ * 避免系统深色模式把白底翻黑、导致近黑正文看不见。
  */
 
 /**
- * 邮件专用实色板。网页那套 rgba 在 Outlook / QQ 邮件里会被降级成白底，
- * 所以这里不复用 `BRAND.dark` 的半透明值，只用它的强调色。
+ * 邮件专用浅色实色板。不复用网页的 `BRAND.dark`（深色半透明），
+ * 强调色取 `BRAND.colors.accent` 的蓝——白底上对比度 5.2:1，青色在白底几乎不可见。
  */
 const EMAIL = {
-  /** 页面底：比网页的 #0B1220 亮一档，纯黑在邮件里显得闷。 */
-  page: '#141922',
-  card: '#1B222C',
-  cardBorder: '#303A47',
-  headerBg: '#202834',
-  text: '#E9EEF5',
+  /** 页面底：浅灰，让白色卡片浮出来。 */
+  page: '#F5F6F8',
+  card: '#FFFFFF',
+  cardBorder: '#E5E7EB',
+  headerBg: '#FFFFFF',
+  /** 页眉腰封：白底纸面上的一条深色带，像书的腰封，给整封邮件定调。 */
+  band: '#18181B',
+  bandText: '#FFFFFF',
+  bandMuted: '#A1A1AA',
+  text: '#18181B',
   /** 条目简介：比标题暗一档，读起来有层次但不费劲。 */
-  summary: '#C9D4E0',
-  muted: '#A2ADBB',
-  faint: '#8A95A4',
-  accent: BRAND.dark.accent,
-  divider: '#2A3442',
-  pillBg: '#26303D',
-  pillBorder: '#36414F',
-  pillText: '#CBD5E1',
-  growthBg: '#173328',
-  growthText: '#6EE7A8',
-  abstractBg: '#212B38',
-  abstractText: '#D6E0EB',
+  summary: '#52525B',
+  muted: '#71717A',
+  faint: '#A1A1AA',
+  accent: BRAND.colors.accent,
+  divider: '#ECEEF1',
+  pillBg: '#F4F4F5',
+  pillBorder: '#E4E4E7',
+  pillText: '#52525B',
+  growthBg: '#ECFDF5',
+  growthText: '#047857',
+  abstractBg: '#F4F4F5',
+  abstractText: '#3F3F46',
 } as const;
 
 export interface DigestEmailInput {
@@ -146,8 +151,8 @@ export function renderDigestEmail(input: DigestEmailInput): RenderedEmail {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light">
-<meta name="supported-color-schemes" content="dark light">
+<meta name="color-scheme" content="light only">
+<meta name="supported-color-schemes" content="light only">
 <title>${escapeHtml(subject)}</title>
 </head>
 <body bgcolor="${EMAIL.page}" style="margin:0;padding:0;background:${EMAIL.page};color:${EMAIL.text};font-family:${BRAND.fontFamily};-webkit-text-size-adjust:100%;">
@@ -157,9 +162,13 @@ export function renderDigestEmail(input: DigestEmailInput): RenderedEmail {
     <td align="center">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:${BRAND.maxWidth}px;background:${EMAIL.card};border:1px solid ${EMAIL.cardBorder};border-radius:12px;">
         <tr>
-          <td style="padding:18px 20px 0;">
-            <div style="font-size:16px;font-weight:700;letter-spacing:.2px;">${BRAND.name}</div>
-            <div style="margin-top:1px;font-size:12px;color:${EMAIL.muted};">${escapeHtml(date)} · 北京时间 ${escapeHtml(pushTime)}</div>
+          <td bgcolor="${EMAIL.band}" style="background:${EMAIL.band};border-radius:11px 11px 0 0;padding:14px 20px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+              <tr>
+                <td style="font-size:16px;font-weight:700;letter-spacing:.2px;color:${EMAIL.bandText};white-space:nowrap;">${BRAND.name}</td>
+                <td align="right" style="font-size:12px;color:${EMAIL.bandMuted};white-space:nowrap;">${escapeHtml(date)} · 北京时间 ${escapeHtml(pushTime)}</td>
+              </tr>
+            </table>
           </td>
         </tr>
         <tr>
@@ -260,7 +269,7 @@ function emailButton(href: string, label: string): string {
   return `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:16px 0 0;">
   <tr>
     <td style="background:${EMAIL.accent};border-radius:8px;">
-      <a href="${escapeHtml(href)}" style="display:inline-block;padding:11px 20px;font-size:14px;font-weight:700;color:#06222A;text-decoration:none;">${escapeHtml(label)}</a>
+      <a href="${escapeHtml(href)}" style="display:inline-block;padding:11px 20px;font-size:14px;font-weight:700;color:#FFFFFF;text-decoration:none;">${escapeHtml(label)}</a>
     </td>
   </tr>
 </table>`;
@@ -295,8 +304,8 @@ function renderEmailDocument(input: {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="dark light">
-<meta name="supported-color-schemes" content="dark light">
+<meta name="color-scheme" content="light only">
+<meta name="supported-color-schemes" content="light only">
 <title>${escapeHtml(input.title)}</title>
 </head>
 <body bgcolor="${EMAIL.page}" style="margin:0;padding:0;background:${EMAIL.page};color:${EMAIL.text};font-family:${BRAND.fontFamily};-webkit-text-size-adjust:100%;">

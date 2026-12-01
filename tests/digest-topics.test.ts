@@ -1,4 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+// 卡片链接走短链；本文件只关心 topics 过滤，让它回退裸 GitHub。
+vi.mock('../src/http/base-url', () => ({ productionBaseUrl: () => null }));
+vi.mock('../src/panel/click', () => ({ buildClickLink: () => 'https://github.com/x/y' }));
+
 import { buildDigestFromSnapshot, buildDigestNewsFromSnapshot } from '../src/agent/digest';
 import { selectEntriesForPreferences, type DigestSnapshot } from '../src/agent/digest-snapshot';
 

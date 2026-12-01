@@ -1,4 +1,6 @@
 import { and, eq, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { productionBaseUrl } from '../http/base-url.js';
+import { buildClickLink } from '../panel/click.js';
 import { db } from '../db/client.js';
 import { repos, searchCaches, subscribers, trendingEntries } from '../db/schema.js';
 import { loadStarredNames } from '../github/starred-names.js';
@@ -368,6 +370,7 @@ export async function buildDigestFromSnapshot(
  */
 export async function buildDigestNewsFromSnapshot(
   sub: {
+    wecomUserid?: string;
     preferences: {
       languages?: unknown;
       keywords?: unknown;
@@ -389,6 +392,16 @@ export async function buildDigestNewsFromSnapshot(
   ).slice(0, NEWS_MAX_ARTICLES);
 
   const byName = new Map(snapshot.items.map((item) => [item.fullName, item]));
+  // 企微推送的链接走短链：点一下记一次真实 attention（+ 曝光去重）。
+  // 本地/无生产域名时回退裸 GitHub，保证卡片永远点得开。
+  const base = productionBaseUrl();
+  const linkOf = (entry: { fullName: string }): string | undefined => {
+    const raw = byName.get(entry.fullName)?.htmlUrl;
+    if (base === null || sub.wecomUserid === undefined || sub.wecomUserid === '') {
+      return raw;
+    }
+    return buildClickLink(base, sub.wecomUserid, entry.fullName);
+  };
   const articles = buildNewsArticles(
     selected.map((item) => ({
       fullName: item.fullName,
@@ -399,9 +412,7 @@ export async function buildDigestNewsFromSnapshot(
       summary: item.summary,
       short: item.short,
     })),
-    {
-      htmlUrlOf: (entry) => byName.get(entry.fullName)?.htmlUrl,
-    },
+    { htmlUrlOf: linkOf },
   );
 
   return {

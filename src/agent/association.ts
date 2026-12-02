@@ -3,19 +3,26 @@ import { db } from '../db/client.js';
 import { repos } from '../db/schema.js';
 import { generateObjectSafe } from './llm.js';
 import { loadAttention, type AttentionEntry } from './attention.js';
+import {
+  readAssociationCache,
+  writeAssociationCache,
+} from './association-cache.js';
 
 /**
- * 联想引擎：基于用户 attention 找「同一问题的不同解法」。
+ * 联想引擎：基于用户 attention 找「相关且未知」的仓库（领域邻接探索）。
  *
- * 核心规则（用户 2026-12-01 亲口验证）：
- * - 有效联想 = 同问题 × 不同解法（codegraph 是"不靠榜单发现代码"的另一条路）；
- * - 无效联想 = 相似仓库 / 更大仓库 / 验证已有方向；
- * - 已收藏/已点击的必须排除——精准推荐最容易推"你正好已有的东西"。
+ * 核心规则（用户 2026-12-02 最终澄清）：
+ * - 目标是领域邻接——同解法、不同解法都可以，只要相关且对他有新信息；
+ *   不再把「必须构成不同解法」当硬约束。
+ * - 已收藏/已点击/已曝光的必须排除——精准推荐最容易推"你正好已有的东西"。
+ * - 大路货降权：越常见的仓库越没信息量（用户早就知道了）。
  *
- * 两阶段：
- * 1. 规则层（零成本、可测）：attention 主题 → 候选匹配 → 排除 seen → 排序；
- * 2. LLM 层可选：对 Top-N 判断是否构成"不同解法"并生成解释——本模块只产出
- *    规则层候选 + 证据，解释层由调用方按需加（失败自动降级为规则结果）。
+ * 三层省钱架构：
+ * 1. 缓存层：按「用户 × 北京日」一天一次，重复提问零成本；
+ * 2. 规则层（零成本、可测）：attention 主题 → 候选匹配 → 排除 seen → 排序；
+ *    分数明显领先时直接出结果，不发 LLM 请求；
+ * 3. LLM 层可选：只对规则层 Top-20（描述截 60 字）做语义挑选 + 一句理由，
+ *    模型不可用/超时 → 回退规则结果，功能不崩。
  */
 
 export interface AssociationCandidate {
@@ -40,6 +47,14 @@ const STOP_TOKENS = new Set([
   'v1', 'v2', 'api', 'app', 'web', 'data', 'user', 'users', 'test',
 ]);
 
+/**
+ * 给 LLM 的候选数与描述长度。原版 120 个 × 140 字 ≈ 1.5 万输入 token，
+ * 其中绝大多数是低分项——规则层已排好序，模型只看头部即可。
+ * 20 × 60 字 ≈ 1200 字（约 300–600 token），成本砍掉九成以上。
+ */
+const LLM_POOL_SIZE = 20;
+const LLM_DESC_CHARS = 60;
+
 /** 从 attention 里提取主题词：repo 名 + 权重，权重高的主题优先。 */
 export function extractThemes(
   attention: Map<string, AttentionEntry>,
@@ -59,7 +74,7 @@ export function extractThemes(
     .map(([token, weight]) => ({ token, weight }));
 }
 
-/** 候选是否构成"不同解法"的启发式：描述里出现主题词，但仓库本身不在 seen 里。 */
+/** 候选是否与关注领域相关的启发式：描述里出现主题词，但仓库本身不在 seen 里。 */
 function matchesTheme(
   description: string | null,
   fullName: string,
@@ -76,12 +91,42 @@ function matchesTheme(
  * 生成联想候选：从 repos 表取近期高星仓库，按 attention 主题匹配、排除已看过。
  * 不调模型、不联网——纯 SQL + 内存匹配。
  */
+/**
+ * 规则层是否已经「明显领先」到不必调 LLM。
+ *
+ * 判据：第一名分数 ≥ 第 (limit+1) 名的 1.5 倍，或候选总数 ≤ limit（没得挑）。
+ * 这时候语义重排改变不了结果，只是白烧一次调用——直接返回规则结果。
+ */
+export function shouldSkipLlm(
+  ranked: AssociationCandidate[],
+  limit: number,
+): boolean {
+  if (ranked.length <= limit) return true;
+  const top = ranked[0]?.score ?? 0;
+  const cutoff = ranked[limit]?.score ?? 0;
+  return top >= cutoff * 1.5;
+}
+
+/** 规则层直出时给一张卡片配一句模板理由（不调模型）。 */
+function withRuleReason(candidate: AssociationCandidate): AssociationCandidate {
+  return {
+    ...candidate,
+    description: `与你的关注「${candidate.matchedTheme}」相关｜${candidate.description ?? ''}`,
+  };
+}
+
 export async function buildAssociations(
   userid: string,
   options: { limit?: number; now?: Date } = {},
 ): Promise<AssociationCandidate[]> {
   const limit = options.limit ?? 3;
-  const attention = await loadAttention(userid, options.now);
+  const now = options.now ?? new Date();
+
+  // 缓存命中：一天内的重复提问直接走库，零 LLM 调用。
+  const cached = await readAssociationCache(userid, now);
+  if (cached !== null) return cached.slice(0, limit);
+
+  const attention = await loadAttention(userid, now);
   const themes = extractThemes(attention);
   if (themes.length === 0) return [];
 
@@ -118,58 +163,50 @@ export async function buildAssociations(
   }
 
   const ranked = candidates.sort((a, b) => b.score - a.score);
-
-  // 第二阶段：LLM 语义重排。关键——把「用户收藏/点击过的 repo 列表」和
-  // 「全候选池（未做字面过滤）」都给模型，让它自己归纳关注点、自己挑不同解法。
-  // 字面匹配只是降级路径 & 给模型提供候选顺序的先验。
-  // 模型不可用/超时 → 回退规则排序，功能不崩。
   if (ranked.length === 0) return [];
+
+  // 省钱第一层：规则层已明显领先（或候选不够挑）→ 直接出，不发 LLM 请求。
+  if (shouldSkipLlm(ranked, limit)) {
+    const result = ranked.slice(0, limit).map(withRuleReason);
+    await writeAssociationCache(userid, result, now);
+    return result;
+  }
+
+  // 省钱第二层：prompt 只给规则层Top-N（描述截短），不再塞 120 个候选。
+  // 规则层已按主题权重排好序，模型只需在这个短名单里挑，输入 token 砍九成。
   const seenRepos = [...attention.values()]
     .sort((a, b) => b.weight - a.weight)
     .slice(0, 25)
     .map((e) => e.repo);
-  // 给模型的候选：字面命中的优先 + 全表里有描述的中长尾补足到 120 个
-  const semanticPool = [
-    ...ranked,
-    ...pool
-      .filter((r) => !attention.has(r.fullName.toLowerCase()) && r.description)
-      .filter((r) => !ranked.some((c) => c.fullName === r.fullName))
-      .slice(0, 120)
-      .map((r) => ({
-        fullName: r.fullName,
-        description: r.description,
-        stars: r.stars,
-        htmlUrl: r.htmlUrl,
-        matchedTheme: '',
-        score: 0,
-      })),
-  ];
-  return (
-    (await rerankBySemantics(semanticPool, seenRepos, limit)) ?? ranked.slice(0, limit)
-  );
+  const semanticPool = ranked.slice(0, LLM_POOL_SIZE);
+  const result =
+    (await rerankBySemantics(semanticPool, seenRepos, limit)) ??
+    ranked.slice(0, limit).map(withRuleReason);
+  await writeAssociationCache(userid, result, now);
+  return result;
 }
 
 const associationSchema = z.object({
   picks: z.array(
     z.object({
       repo: z.string().describe('候选列表里的完整 owner/repo，必须原样来自候选'),
-      reason: z.string().describe('一句话：它和用户的关注点构成「同一问题的不同解法」在哪里'),
+      reason: z.string().describe('一句话：它和用户的关注领域相关在哪里、新在哪里'),
     }),
   ),
 });
 
-/** 让模型从候选里挑真正构成「不同解法」的，并给理由。失败返回 null（降级）。 */
+/** 让模型从短名单里挑「相关且未知」的，并给理由。失败返回 null（降级）。 */
 async function rerankBySemantics(
   candidates: AssociationCandidate[],
   seenRepos: string[],
   limit: number,
 ): Promise<AssociationCandidate[] | null> {
   const candidateList = candidates
-    .slice(0, 120)
-    .map((c) => `- ${c.fullName}: ${(c.description ?? '(无描述)').slice(0, 140)}`)
+    .slice(0, LLM_POOL_SIZE)
+    .map((c) => `- ${c.fullName}: ${(c.description ?? '(无描述)').slice(0, LLM_DESC_CHARS)}`)
     .join('\n');
   const prompt = [
-    '你在帮一位开发者发现「他关注的问题的另一种解法」。',
+    '你在帮一位开发者发现「与他关注领域相关、且他还不知道」的仓库。',
     '他收藏/点击过的仓库（代表他的关注方向，不要重复推这些）：',
     seenRepos.map((r) => `- ${r}`).join('\n'),
     '',
@@ -178,10 +215,10 @@ async function rerankBySemantics(
     '',
     '严格按以下规则挑选：',
     '1. 先从他的收藏里归纳出他真正在意的方向（例如 agent skills、长期记忆、代码理解）；',
-    '2. 再挑「同一个问题、不同解决路径」的仓库——比如他关注“从趋势榜发现项目”，那么“用代码图谱理解项目”算不同解法；',
-    '3. 不要选他已有的、更大更热门的、或者只是同一类工具的重复（他明确说过 330k 大路货不会点）；',
+    '2. 再挑与这些方向相关的仓库——同一解法、不同解法都可以，只要领域相关且对他有新信息；',
+    '3. 不要选他已有的、更大更热门的、或者人尽皆知的大路货（他明确说过 330k 那种不会点）；',
     `4. 最多挑 ${limit} 个，宁缺毋滥；`,
-    '5. repo 必须原样来自候选列表，reason 用一句中文说清差异点。',
+    '5. repo 必须原样来自候选列表，reason 用一句中文说清「为什么和他相关、新在哪里」。',
   ].join('\n');
 
   const out = await generateObjectSafe(associationSchema, prompt);

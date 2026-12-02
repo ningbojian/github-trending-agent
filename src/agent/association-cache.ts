@@ -1,0 +1,99 @@
+import { eq } from 'drizzle-orm';
+import { db } from '../db/client.js';
+import { kvCache } from '../db/schema.js';
+import { shanghaiToday } from './time.js';
+
+/**
+ * 联想结果缓存：按「用户 × 北京日期」一天一次，避免每次点「机会」都烧一次 LLM。
+ *
+ * 为什么按天而不是按 attention 指纹：attention 一天内会因点击/收藏频繁变化，
+ * 若把它纳入 key，用户每点一张卡片就重新调模型——省钱的目的直接落空。
+ * 联想本来就不是秒级时效的东西，一天一次足够。
+ *
+ * 缓存值只存候选的结构化字段（不含渲染后的卡片），命中后由调用方重新渲染。
+ * 任何读写异常都降级为「未命中」——缓存是省钱手段，绝不能让它把功能打挂。
+ */
+
+const CACHE_PREFIX = 'association:v1:';
+
+/** 北京时间次日零点前的毫秒数——让缓存恰好活到当天结束。 */
+function ttlUntilTomorrow(now: Date): number {
+  const tomorrow = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+  const day = shanghaiToday(tomorrow);
+  const [year, month, date] = day.split('-').map(Number);
+  const nextMidnightShanghai = Date.UTC(year, month - 1, date) - 8 * 60 * 60 * 1000;
+  return Math.max(60_000, nextMidnightShanghai - now.getTime());
+}
+
+export function associationCacheKey(userid: string, now: Date = new Date()): string {
+  return `${CACHE_PREFIX}${userid}:${shanghaiToday(now)}`;
+}
+
+/** 缓存里的候选——只保留重建 AssociationCandidate 所需的最小字段。 */
+export interface CachedCandidate {
+  fullName: string;
+  description: string | null;
+  stars: number;
+  htmlUrl: string;
+  matchedTheme: string;
+  score: number;
+}
+
+function isCandidate(value: unknown): value is CachedCandidate {
+  if (typeof value !== 'object' || value === null) return false;
+  const c = value as Record<string, unknown>;
+  return (
+    typeof c.fullName === 'string' &&
+    typeof c.stars === 'number' &&
+    typeof c.htmlUrl === 'string' &&
+    typeof c.matchedTheme === 'string' &&
+    typeof c.score === 'number' &&
+    (c.description === null || typeof c.description === 'string')
+  );
+}
+
+export async function readAssociationCache(
+  userid: string,
+  now: Date = new Date(),
+): Promise<CachedCandidate[] | null> {
+  try {
+    const rows = await db()
+      .select({ value: kvCache.value, expiresAt: kvCache.expiresAt })
+      .from(kvCache)
+      .where(eq(kvCache.key, associationCacheKey(userid, now)));
+    const row = rows[0];
+    if (!row) return null;
+    const expiresAt =
+      row.expiresAt instanceof Date
+        ? row.expiresAt
+        : new Date(String(row.expiresAt ?? ''));
+    if (Number.isFinite(expiresAt.getTime()) && expiresAt.getTime() <= now.getTime()) {
+      return null;
+    }
+    if (!Array.isArray(row.value) || !row.value.every(isCandidate)) return null;
+    return row.value;
+  } catch (err) {
+    console.warn('[association] cache read failed:', err instanceof Error ? err.message : err);
+    return null;
+  }
+}
+
+export async function writeAssociationCache(
+  userid: string,
+  candidates: CachedCandidate[],
+  now: Date = new Date(),
+): Promise<void> {
+  try {
+    const value = candidates;
+    const expiresAt = new Date(now.getTime() + ttlUntilTomorrow(now));
+    await db()
+      .insert(kvCache)
+      .values({ key: associationCacheKey(userid, now), value, expiresAt })
+      .onConflictDoUpdate({
+        target: kvCache.key,
+        set: { value, expiresAt },
+      });
+  } catch (err) {
+    console.warn('[association] cache write failed:', err instanceof Error ? err.message : err);
+  }
+}

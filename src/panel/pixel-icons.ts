@@ -14,6 +14,9 @@ const PAL: Record<string, Record<string, string>> = {
   person: { D: '#1a1c2c', A: '#fcd9b6', B: '#2563eb', H: '#dc2626' },
   wecom: { D: '#1a1c2c', A: '#60a5fa', B: '#bfdbfe' },
   email: { D: '#1a1c2c', A: '#a5b4fc', B: '#e0e7ff' },
+  // 星露谷风：金币（深棕描边/金黄/浅金高光）+ 农夫（棕帽/肤色/蓝衣/深裤）
+  coin: { D: '#6b4a1f', A: '#fbbf24', B: '#fde68a', H: '#fff7cc' },
+  farmer: { D: '#3f2a12', A: '#fcd9b6', B: '#2563eb', H: '#dc2626', G: '#166534' },
 };
 
 const ICONS: Record<string, string[]> = {
@@ -24,6 +27,38 @@ const ICONS: Record<string, string[]> = {
   person: ['..HHHH..', '.HHHHHHHH', '.DAAAAD.', '.DADADD.', '.DAAAAD.', '.DADDAD.', 'DBBBBBBD', '.DD..DD.'],
   wecom: ['..DDDD..', '.DABBBAD', 'DABBBBBAD', 'DABBBBBAD', '.DABBABD', '..DABAD.', '...DD...', '........'],
   email: ['DDDDDDDD', 'DBBBBBBD', 'DABBBBAD', 'DABBABAD', 'DABBBBAD', 'DBBBBBBD', 'DDDDDDDD', '........'],
+  // 星露谷金币：12×12 圆形，深棕描边 D / 金黄 A / 浅金 B / 高光 H，中间星光
+  coin: [
+    '....DDDD....',
+    '..DDAABBDD..',
+    '.DAABBHHBAD.',
+    'DABBHHBBBBAD',
+    'DABBHBBHBBAD',
+    'DABBHBBHBBAD',
+    'DABBHBBHBBAD',
+    'DABBHBBHBBAD',
+    'DABBHHBBBBAD',
+    '.DAABBHHBAD.',
+    '..DDAABBDD..',
+    '....DDDD....',
+  ],
+  // 星露谷农夫：12×14，棕帽 D / 肤色脸 A / 蓝衣 B / 红帽带 H / 绿裤 G
+  farmer: [
+    '...DDDDDD...',
+    '..DDDDDDDD..',
+    '.DDHHHHHHDD.',
+    '.DAAAAAAAAD.',
+    '.DADAADAAD.',
+    '.DAAAAAAAAD.',
+    '..DAAAAAD...',
+    '..DBBBBBD...',
+    '.DBBBBBBBD..',
+    '.DBBBBBBBD..',
+    '..DBBBBBD...',
+    '..DGGGGD....',
+    '..DGGGGD....',
+    '..DD..DD....',
+  ],
 };
 
 export function pixelIcon(name: string, size = 22): string {

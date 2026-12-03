@@ -37,6 +37,9 @@ export interface AssociationCandidate {
   matchedTheme: string;
   /** 排序分：主题匹配 × 新鲜度，star 只做轻微加权（避免总推大路货）。 */
   score: number;
+  /** 语言与主题：随归档落库，供 H5 口味反馈使用。 */
+  language: string | null;
+  topics: string[];
 }
 
 /**
@@ -130,7 +133,14 @@ export async function buildAssociations(
   // 但用户刚显式回答了关注方向时不能吃缓存——否则回答被旧结果吞掉。
   if (extraThemes.length === 0) {
     const cached = await readAssociationCache(userid, now);
-    if (cached !== null) return cached.slice(0, limit);
+    if (cached !== null) {
+      // 旧缓存没 language/topics（扩展字段前写的）——补默认值，保证下游类型安全
+      return cached.slice(0, limit).map((c) => ({
+        ...c,
+        language: c.language ?? null,
+        topics: c.topics ?? [],
+      }));
+    }
   }
 
   const attention = await loadAttention(userid, now);
@@ -151,6 +161,8 @@ export async function buildAssociations(
       description: repos.description,
       stars: repos.stars,
       htmlUrl: repos.htmlUrl,
+      language: repos.language,
+      topics: repos.topics,
     })
     .from(repos);
 
@@ -171,6 +183,8 @@ export async function buildAssociations(
       htmlUrl: row.htmlUrl,
       matchedTheme: theme.token,
       score: theme.weight * starFactor,
+      language: row.language,
+      topics: row.topics,
     });
   }
 
@@ -190,6 +204,9 @@ export async function buildAssociations(
       htmlUrl: co.htmlUrl,
       matchedTheme: '共现',
       score: 0.6,
+      // 共现候选来自另一条查询，没带 language/topics；反馈时后端会回查 repos 兜底
+      language: null,
+      topics: [],
     });
     seenNames.add(key);
   }
@@ -207,6 +224,8 @@ export async function buildAssociations(
       htmlUrl: c.htmlUrl,
       matchedTheme: c.matchedTheme,
       score: c.score,
+      language: c.language,
+      topics: c.topics,
     }));
     await writeAssociationCache(userid, cached, now);
     if (extraThemes.length === 0) await writeAssociationArchive(userid, cached, now);

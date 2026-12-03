@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { eq, like } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { kvCache } from '../db/schema.js';
 import { env } from '../config.js';
@@ -74,6 +74,37 @@ export async function readClaims(
     return new Set(value.filter((v): v is string => typeof v === 'string'));
   } catch (err) {
     console.warn('[opp-claim] read failed:', err instanceof Error ? err.message : err);
+    return new Set();
+  }
+}
+
+/**
+ * 读最近 limitDays 天所有已领项目（跨天兜底用）。
+ * 触发条件放宽到「最近 7 天归档里挑未领的」后，必须跨天查已领，
+ * 否则同一项目会在不同日期被反复挑出来顶金币。
+ */
+export async function readRecentClaims(
+  userid: string,
+  limitDays = 7,
+  now: Date = new Date(),
+): Promise<Set<string>> {
+  try {
+    const rows = await db()
+      .select({ value: kvCache.value, expiresAt: kvCache.expiresAt })
+      .from(kvCache)
+      .where(like(kvCache.key, `${CLAIM_PREFIX}${userid}:%`));
+    const result = new Set<string>();
+    for (const row of rows) {
+      const expiresAt =
+        row.expiresAt instanceof Date ? row.expiresAt : new Date(String(row.expiresAt ?? ''));
+      if (Number.isFinite(expiresAt.getTime()) && expiresAt.getTime() <= now.getTime()) continue;
+      if (Array.isArray(row.value)) {
+        for (const v of row.value) if (typeof v === 'string') result.add(v);
+      }
+    }
+    return result;
+  } catch (err) {
+    console.warn('[opp-claim] read recent failed:', err instanceof Error ? err.message : err);
     return new Set();
   }
 }

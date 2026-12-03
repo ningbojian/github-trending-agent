@@ -15,11 +15,12 @@ describe('GitHub 原版 mark 像素化', () => {
     expect(githubCatSvg(32, '#fff')).toContain('fill="#fff"');
   });
 
-  it('H5 页脚：只有 12px 微型像素猫，点击跳仓库', () => {
+  it('H5 页脚：12px 微型猫，直链跳仓库、不记行为（同页跳转防微信拦截）', () => {
     const html = githubCatFooterH5();
     expect(html).toContain(`href="${BRAND.repoUrl}"`);
-    expect(html).toContain('<svg');
-    expect(html).toContain('width="12" height="12"'); // 小点缀，不抢内容
+    expect(html).not.toContain('view=go'); // 猫不记行为，不污染画像
+    expect(html).not.toContain('target="_blank"');
+    expect(html).toContain('width="12" height="12"');
   });
 
   it('邮件页脚：静态像素猫、无动画、内联样式，点击跳仓库', () => {

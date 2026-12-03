@@ -69,6 +69,7 @@ function candidate(fullName: string, score: number): AssociationCandidate {
     htmlUrl: `https://github.com/${fullName}`,
     matchedTheme: 'agent',
     score,
+    language: 'TypeScript', topics: ['agent'],
   };
 }
 

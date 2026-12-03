@@ -23,4 +23,16 @@ describe('pixelIcon — 点阵图标', () => {
   it('8 格宽的图标仍是正方形 viewBox', () => {
     expect(pixelIcon('bookmark', 22)).toContain('viewBox="0 0 8 8"');
   });
+
+  it('星露谷金币/农夫是点阵 SVG，不是矢量圆/emoji', () => {
+    const coin = pixelIcon('coin', 18);
+    const farmer = pixelIcon('farmer', 28);
+    expect(coin).toContain('shape-rendering="crispEdges"');
+    expect(coin).toContain('viewBox="0 0 12 12"');
+    expect(coin).not.toContain('border-radius'); // 不是 CSS 圆
+    expect(coin).toContain('fill="#fbbf24"'); // 金黄
+    expect(farmer).toContain('viewBox="0 0 12 14"');
+    expect(farmer).toContain('fill="#2563eb"'); // 蓝衣
+    expect(farmer).toContain('fill="#166534"'); // 绿裤
+  });
 });

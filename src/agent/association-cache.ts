@@ -37,19 +37,29 @@ export interface CachedCandidate {
   htmlUrl: string;
   matchedTheme: string;
   score: number;
+  /**
+   * 语言和主题：H5「感兴趣/不感兴趣」口味反馈要用（recordFeedback 需要
+   * DigestCandidate 的 language/topics）。可选——旧归档没这两个字段也能读。
+   */
+  language?: string | null;
+  topics?: string[];
 }
 
 function isCandidate(value: unknown): value is CachedCandidate {
   if (typeof value !== 'object' || value === null) return false;
   const c = value as Record<string, unknown>;
-  return (
+  const base =
     typeof c.fullName === 'string' &&
     typeof c.stars === 'number' &&
     typeof c.htmlUrl === 'string' &&
     typeof c.matchedTheme === 'string' &&
     typeof c.score === 'number' &&
-    (c.description === null || typeof c.description === 'string')
-  );
+    (c.description === null || typeof c.description === 'string');
+  if (!base) return false;
+  // 新字段可选，但出现时必须形状正确——脏数据不当候选
+  if (c.language !== undefined && c.language !== null && typeof c.language !== 'string') return false;
+  if (c.topics !== undefined && (!Array.isArray(c.topics) || !c.topics.every((t) => typeof t === 'string'))) return false;
+  return true;
 }
 
 export async function readAssociationCache(

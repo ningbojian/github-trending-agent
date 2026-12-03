@@ -58,6 +58,7 @@ describe('buildAssociationArticles — 联想卡片', () => {
       htmlUrl: 'https://github.com/volcengine/OpenViking',
       matchedTheme: 'memory',
       score: 3.2,
+      language: 'TypeScript', topics: ['agent', 'memory'],
     },
     {
       fullName: 'colbymchenry/codegraph',
@@ -66,6 +67,7 @@ describe('buildAssociationArticles — 联想卡片', () => {
       htmlUrl: 'https://github.com/colbymchenry/codegraph',
       matchedTheme: 'graph',
       score: 2.8,
+      language: 'TypeScript', topics: ['graph'],
     },
   ];
 

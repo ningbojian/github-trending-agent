@@ -1423,8 +1423,162 @@ export default async function handler(
       res.send(JSON.stringify({ ok: true, fresh }));
       return;
     }
+
+    // 「我的」页交互：H5 内直接改设置/记忆/订阅，不跳旧面板。
+    // 复用与旧面板相同的服务层函数，返回 JSON 供前端就地提示。
+    const action = queryParam(req, 'action');
+    if (method === 'POST' && action !== '' && action !== 'claim') {
+      const fields = readBodyFields(req.body);
+      const fieldsAll = readBodyFieldsAll(req.body);
+      const json = (status: number, ok: boolean, message: string): void => {
+        res.status(status);
+        res.setHeader('content-type', 'application/json; charset=utf-8');
+        res.send(JSON.stringify({ ok, message }));
+      };
+      try {
+        if (action === 'save-prefs') {
+          const pushTime = (fields.pushTime ?? '').trim();
+          const digestCount = Number(fields.digestCount);
+          const validation =
+            !PUSH_TIME_RE.test(pushTime)
+              ? '推送时间需为 HH:MM（北京时间），例如 09:00'
+              : pushTime < '09:00'
+                ? '榜单每天 08:30 才更新，推送时间最早 09:00'
+                : !Number.isInteger(digestCount) || digestCount < 1 || digestCount > 8
+                  ? '条数需为 1–8 的整数'
+                  : null;
+          if (validation !== null) { json(400, false, validation); return; }
+          const intervalDays = Number(fields.intervalDays ?? 1);
+          if (!Number.isInteger(intervalDays) || intervalDays < 1 || intervalDays > 30) {
+            json(400, false, '间隔需为 1–30 的整数'); return;
+          }
+          const splitList = (s: string): string[] =>
+            s.split(/[,，]/).map((v) => v.trim()).filter((v) => v !== '');
+          await mergePreferences(userid, {
+            pushTime,
+            digestCount,
+            intervalDays,
+            topics: (fieldsAll.topics ?? []).map(String),
+            languages: splitList(fields.languages ?? ''),
+            keywords: splitList(fields.keywords ?? ''),
+          });
+          await bumpPanelDirty(userid);
+          json(200, true, '改好了，明天按新设置推送。');
+          return;
+        }
+        if (action === 'add-tracked') {
+          const result = await addTrackedRepo(userid, fields.identifier ?? '');
+          json(
+            result.ok ? 200 : 400,
+            result.ok,
+            result.ok ? `追踪上了：${result.displayName}。` : `没加上：${result.reason}。`,
+          );
+          if (result.ok) await bumpPanelDirty(userid);
+          return;
+        }
+        if (action === 'remove-tracked') {
+          await removeTracked(userid, fields.identifier ?? '');
+          await bumpPanelDirty(userid);
+          json(200, true, '不再追踪了。');
+          return;
+        }
+        if (action === 'unsubscribe' || action === 'resubscribe') {
+          await mergePreferences(userid, {}, { active: action === 'resubscribe' });
+          await bumpPanelDirty(userid);
+          json(200, true, action === 'resubscribe' ? '已恢复订阅。' : '已暂停，收藏和跟踪都还在。');
+          return;
+        }
+        // 口味反馈：从归档候选拿 language/topics；旧归档缺字段时回查 repos 兜底
+        if (action === 'like' || action === 'dislike') {
+          const repo = (fields.repo ?? '').trim().toLowerCase();
+          if (repo === '') { json(400, false, '没指定仓库。'); return; }
+          const { readAssociationArchives } = await import('../src/agent/association-archive.js');
+          const { recordFeedback } = await import('../src/agent/taste.js');
+          const archives = await readAssociationArchives(userid, 7).catch(() => []);
+          const hit = archives.flatMap((a) => a.candidates).find((c) => c.fullName.toLowerCase() === repo);
+          let language = hit?.language ?? null;
+          let topics = hit?.topics ?? [];
+          // 旧归档没有 language/topics：回查 repos 一次，保证反馈仍有信号
+          if (language === null && topics.length === 0) {
+            const rows = await db()
+              .select({ language: repos.language, topics: repos.topics })
+              .from(repos)
+              .where(ilike(repos.fullName, repo))
+              .limit(1);
+            language = rows[0]?.language ?? null;
+            topics = rows[0]?.topics ?? [];
+          }
+          try {
+            const affected = await recordFeedback(userid, action === 'like' ? 'like' : 'dislike', [
+              { fullName: repo, language, topics },
+            ]);
+            json(200, true, action === 'like' ? '记住了，这类多推。' : '记住了，这类少推。');
+            void affected;
+          } catch (err) {
+            console.error('[mobile feedback] failed:', err instanceof Error ? err.message : err);
+            json(500, false, '没记住，稍后再试。');
+          }
+          return;
+        }
+        if (action === 'favorite' || action === 'unfavorite') {
+          const raw = (fields.repo ?? '').trim();
+          const ref = parseRepoRef(raw);
+          if (ref === null) { json(400, false, '这个仓库名不对，应该是 owner/repo。'); return; }
+          const fullName = `${ref.owner}/${ref.name}`;
+          const auth = await loadBindingAuth(userid);
+          if (auth.kind !== 'ok') {
+            json(400, false, '先在微信里绑定 GitHub（发「绑定 GitHub」），才能收藏。');
+            return;
+          }
+          if (action === 'favorite') {
+            const result = await favoriteRepo(userid, auth.token, fullName);
+            json(
+              result === 'auth_failed' ? 400 : 200,
+              result !== 'auth_failed',
+              result === 'auth_failed' ? 'GitHub 授权过期，请重新绑定。'
+                : result === 'sync_failed' ? `记下了：${fullName}。GitHub 没同步上，以后不会再推它。`
+                : `收好了：${fullName}。GitHub 上也 star 了。`,
+            );
+          } else {
+            const result = await unfavoriteRepo(userid, auth.token, fullName);
+            json(result === 'failed' ? 400 : 200, result !== 'failed', result === 'failed' ? '没取消成功，稍后再试。' : `取消收藏：${fullName}。`);
+          }
+          await bumpPanelDirty(userid);
+          return;
+        }
+        if (action === 'remember') {
+          const status = await rememberFact(userid, fields.fact ?? '');
+          json(
+            status === 'added' ? 200 : 400,
+            status === 'added',
+            status === 'added' ? '记住了。' : status === 'duplicate' ? '这条已经记过了。' : status === 'full' ? `记忆满了（${PROFILE_MAX_FACTS} 条）。` : '没写进去，稍后再试。',
+          );
+          return;
+        }
+        if (action === 'forget') {
+          const term = (fields.term ?? '').trim();
+          if (term === '') { json(400, false, '要删哪一条？'); return; }
+          const removed = await forgetFacts(userid, term);
+          json(removed.length > 0 ? 200 : 400, removed.length > 0, removed.length > 0 ? `删了：${removed.join('；')}` : '没找到匹配的记忆。');
+          return;
+        }
+        if (action === 'forget-all') {
+          const ok = await forgetAll(userid);
+          json(ok ? 200 : 400, ok, ok ? '清空了。' : '没清掉，稍后再试。');
+          return;
+        }
+        json(400, false, '不支持的操作。');
+      } catch (err) {
+        console.error('[mobile action] failed:', err instanceof Error ? err.message : err);
+        json(500, false, '操作失败，稍后再试。');
+      }
+      return;
+    }
+
     const { renderMobilePanelAsync } = await import('../src/panel/mobile-view.js');
-    const html = await renderMobilePanelAsync(userid, token, queryParam(req, 'tab'));
+    const html = await renderMobilePanelAsync(
+      userid, token, queryParam(req, 'tab'), resolveBaseUrl(req.headers),
+    );
     res.status(200);
     res.setHeader('content-type', 'text/html; charset=utf-8');
     res.send(html);

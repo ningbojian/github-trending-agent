@@ -317,7 +317,7 @@ describe('POST /api/subscribe', () => {
       res as never,
     );
     const sent = emailState.sendCalls[0];
-    expect(sent.subject).toBe('确认订阅 GitHub 热榜简报');
+    expect(sent.subject).toBe('确认订阅 Pulse 简报');
     expect(sent.text).toContain('链接 48 小时内有效');
     expect(sent.text).toMatch(
       /https:\/\/agent\.example\.com\/api\/email-confirm\?t=[A-Za-z0-9]+/,
@@ -539,7 +539,7 @@ describe('GET /api/email-confirm', () => {
     expect(dbState.updateCalls[1].values).toHaveProperty('lastSentAt');
     expect(emailState.sendCalls).toHaveLength(1);
     expect(emailState.sendCalls[0].to).toBe('reader@example.com');
-    expect(emailState.sendCalls[0].subject).toBe('GitHub 热榜简报 · 10-25');
+    expect(emailState.sendCalls[0].subject).toBe('Pulse · 今日 GitHub 热榜 · 10-25');
     expect(emailState.sendCalls[0].headers).toEqual({
       'List-Unsubscribe': '<https://agent.example.com/api/email-unsubscribe?t=unsub-token>',
       'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',

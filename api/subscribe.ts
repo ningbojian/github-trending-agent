@@ -84,7 +84,7 @@ async function releaseConfirmSlot(date: string): Promise<void> {
 }
 
 function formPage(email = ''): string {
-  const body = `<p class="p-lead">填写邮箱后，我们会先发一封确认邮件。确认后每天在固定时间收到中文 GitHub 热榜简报。</p>
+  const body = `<p class="p-lead">填写邮箱后，我们会先发一封确认邮件。确认后每天在固定时间收到 Pulse 简报。</p>
   <form method="post" action="/api/subscribe">
     <div class="p-field">
       <label class="p-label" for="email">邮箱地址</label>
@@ -94,7 +94,7 @@ function formPage(email = ''): string {
     <button class="p-btn block" type="submit">订阅</button>
   </form>
   <p class="p-hint">我们只发送简报，不发其他邮件；每封邮件都带退订链接。</p>`;
-  return renderAppPage({ title: '订阅 GitHub 热榜简报', body });
+  return renderAppPage({ title: '订阅 Pulse 简报', body });
 }
 
 function messagePage(
@@ -127,14 +127,14 @@ interface OutgoingMail {
 /** 确认 / 恢复订阅邮件（带一次性 token 链接）。 */
 function confirmMail(to: string, confirmUrl: string, resume: boolean): OutgoingMail {
   const title = resume
-    ? '确认恢复订阅 GitHub 热榜简报'
-    : '确认订阅 GitHub 热榜简报';
+    ? '确认恢复订阅 Pulse 简报'
+    : '确认订阅 Pulse 简报';
   const lead = resume
-    ? '你好，点击下面的按钮恢复接收 GitHub 热榜简报。'
-    : '你好，点击下面的按钮确认订阅 GitHub 热榜简报。';
+    ? '你好，点击下面的按钮恢复接收 Pulse 简报。'
+    : '你好，点击下面的按钮确认订阅 Pulse 简报。';
   const textLead = resume
-    ? '你好，请点击下面的链接恢复接收 GitHub 热榜简报：'
-    : '你好，请点击下面的链接确认订阅 GitHub 热榜简报：';
+    ? '你好，请点击下面的链接恢复接收 Pulse 简报：'
+    : '你好，请点击下面的链接确认订阅 Pulse 简报：';
   return {
     to,
     subject: title,
@@ -164,9 +164,9 @@ function manageMail(
 ): OutgoingMail {
   return {
     to,
-    subject: '你的 GitHub 热榜简报订阅管理',
+    subject: '你的 Pulse 简报订阅管理',
     text: [
-      '你好，这是你的 GitHub 热榜简报订阅管理链接：',
+      '你好，这是你的 Pulse 简报订阅管理链接：',
       `调整推送时间 / 频率：${settingsUrl}`,
       `退订：${unsubscribeUrl}`,
       '',

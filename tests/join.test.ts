@@ -74,7 +74,7 @@ describe('renderJoinPage', () => {
     const html = renderJoinPage({
       accepting: true,
       emailReady: true,
-      appName: 'GitHub 热榜',
+      appName: 'Pulse',
     });
     expect(html.indexOf(WECOM_TITLE)).toBeGreaterThan(-1);
     expect(html.indexOf(WECOM_TITLE)).toBeLessThan(html.indexOf(EMAIL_TITLE));
@@ -87,7 +87,7 @@ describe('renderJoinPage', () => {
     const accepting = renderJoinPage({
       accepting: true,
       emailReady: true,
-      appName: 'GitHub 热榜',
+      appName: 'Pulse',
     });
     expect(accepting).toContain('/api/subscribe');
     expect(accepting).toContain('用邮箱订阅');
@@ -96,7 +96,7 @@ describe('renderJoinPage', () => {
     const full = renderJoinPage({
       accepting: false,
       emailReady: true,
-      appName: 'GitHub 热榜',
+      appName: 'Pulse',
     });
     expect(full).toContain('/api/subscribe');
     expect(full).toContain(FALLBACK);
@@ -106,7 +106,7 @@ describe('renderJoinPage', () => {
     const html = renderJoinPage({
       accepting: false,
       emailReady: true,
-      appName: 'GitHub 热榜',
+      appName: 'Pulse',
     });
     expect(html.indexOf(EMAIL_TITLE)).toBeLessThan(html.indexOf(WECOM_TITLE));
     expect(html).toContain('企微名额已满，暂不开放；邮箱订阅照常。');
@@ -118,7 +118,7 @@ describe('renderJoinPage', () => {
     const html = renderJoinPage({
       accepting: true,
       emailReady: false,
-      appName: 'GitHub 热榜',
+      appName: 'Pulse',
     });
     expect(html).toContain('邮箱订阅即将开放');
     // 企微卡的兜底文案里含有「用邮箱订阅」这几个字，所以按按钮锚点断言而不是按文案。
@@ -129,9 +129,9 @@ describe('renderJoinPage', () => {
     const html = renderJoinPage({
       accepting: true,
       emailReady: true,
-      appName: 'GitHub 热榜',
+      appName: 'Pulse',
     });
-    expect(html).toContain('每天自动收到 GitHub 热榜简报');
+    expect(html).toContain('每天自动收到 Pulse 简报');
     expect(html).toContain('直接在微信里提问');
     expect(html).toContain('全程在微信内完成，无需下载企业微信');
     expect(html).toContain('不用加入企业，任何邮箱都行');
@@ -155,7 +155,7 @@ describe('renderJoinPage', () => {
     const html = renderJoinPage({
       accepting: true,
       emailReady: true,
-      appName: 'GitHub 热榜',
+      appName: 'Pulse',
       joinQrUrl: '/join.png',
       pluginQrUrl: '/plugin.png',
     });
@@ -165,7 +165,7 @@ describe('renderJoinPage', () => {
 
   it('never tells users to scan a QR that is not rendered', () => {
     // 没配二维码时旧版仍然写着「扫码加入企业」，下面却一片空白 —— 死路。
-    const html = renderJoinPage({ accepting: true, emailReady: true, appName: 'GitHub 热榜' });
+    const html = renderJoinPage({ accepting: true, emailReady: true, appName: 'Pulse' });
     expect(html).not.toContain('扫码加入企业');
     expect(html).not.toContain('<img');
     expect(html).toContain('向管理员索要企业邀请链接');
@@ -175,7 +175,7 @@ describe('renderJoinPage', () => {
     const html = renderJoinPage({
       accepting: true,
       emailReady: true,
-      appName: 'GitHub 热榜',
+      appName: 'Pulse',
       pluginQrUrl: '/plugin.png',
     });
     expect(html).toContain('src="/plugin.png"');
@@ -195,7 +195,7 @@ describe('renderJoinPage', () => {
     const html = renderJoinPage({
       accepting: true,
       emailReady: true,
-      appName: 'GitHub 热榜',
+      appName: 'Pulse',
     });
     expect(html).toContain(`--p-accent:${BRAND.dark.accent}`);
     expect(html).toContain('class="p-btn"');
@@ -250,7 +250,7 @@ describe('GET /api/join', () => {
     const res = mockRes();
     await handler({}, res);
     expect(res.statusCode).toBe(200);
-    expect(res.body).toContain('给「GitHub 热榜」发一句「你好」');
+    expect(res.body).toContain('给「Pulse」发一句「你好」');
   });
 
   it('reflects capacity state from the probe', async () => {

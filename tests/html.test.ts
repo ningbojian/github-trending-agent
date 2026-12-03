@@ -4,10 +4,10 @@ import { renderPage } from '../src/http/html';
 
 describe('renderPage — 品牌头', () => {
   it('inlines the brand icon instead of requesting an external image', () => {
-    const html = renderPage({ title: '订阅 GitHub 热榜简报', body: '<p>x</p>' });
+    const html = renderPage({ title: '订阅 Pulse 简报', body: '<p>x</p>' });
 
     expect(html).toContain('data-brand="logo"');
-    expect(html).toContain('GitHub 热榜');
+    expect(html).toContain('Pulse');
     // 邮件客户端/离线打开都不该有外链图片：图标与 favicon 都内联。
     expect(html).not.toMatch(/<img[^>]+src="https?:/);
   });

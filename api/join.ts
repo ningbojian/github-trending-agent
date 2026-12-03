@@ -86,7 +86,7 @@ function wecomCard(options: JoinPageOptions): string {
     `<ul class="p-steps">${steps}</ul>
     ${qr ? `<div class="p-qr-grid">${qr}</div>` : ''}
     <div class="p-meta">
-      <div>· 每天自动收到 GitHub 热榜简报</div>
+      <div>· 每天自动收到 Pulse 简报</div>
       <div>· 直接在微信里提问、收藏仓库并同步到 GitHub</div>
       <div>· 随时发「推送时间」调整收简报的时间</div>
       <div>· 全程在微信内完成，无需下载企业微信</div>
@@ -122,11 +122,11 @@ export function renderJoinPage(options: JoinPageOptions): string {
     ? ''
     : '<div class="p-banner warn">企微名额已满，暂不开放；邮箱订阅照常。</div>';
 
-  const body = `<p class="p-lead">每天一份中文 GitHub 热榜简报，两个入口任选其一。</p>
+  const body = `<p class="p-lead">每天一份 Pulse 简报（中文 GitHub 热榜 + 为你精选），两个入口任选其一。</p>
   ${status}
   ${cards}`;
 
-  return renderAppPage({ title: '订阅 GitHub 热榜简报', body });
+  return renderAppPage({ title: '订阅 Pulse 简报', body });
 }
 
 export default async function handler(
@@ -159,7 +159,7 @@ export default async function handler(
     joinQrUrl,
     // 插件码短链已失效且没有稳定接口：默认隐藏，有有效地址时再通过 env 打开。
     pluginQrUrl: process.env.WECOM_PLUGIN_QR_URL?.trim() || undefined,
-    appName: process.env.WECOM_APP_NAME?.trim() || 'GitHub 热榜',
+    appName: process.env.WECOM_APP_NAME?.trim() || 'Pulse',
   });
   // 公开页面，内容变化慢：让 Vercel CDN 缓存 60 秒，减少函数调用与 Neon 唤醒。
   res.setHeader('cache-control', 'public, s-maxage=60, stale-while-revalidate=300');

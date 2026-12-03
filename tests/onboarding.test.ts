@@ -214,7 +214,7 @@ beforeEach(() => {
   // 礼包里的首日简报：固定一份最简结果，避免走真实 DB/摘要链路。
   digestMock.buildDigestWithEntries.mockReset();
   digestMock.buildDigestWithEntries.mockResolvedValue({
-    content: '📊 今日 GitHub 热榜简报',
+    content: '📊 Pulse · 今日 GitHub 热榜',
     entries: [{ fullName: 'a/one' }],
   });
   digestMock.saveRecentResults.mockReset();
@@ -311,7 +311,7 @@ describe('首条消息 onboarding — 欢迎语', () => {
     expect(apiMock.sendWeComText).toHaveBeenCalledTimes(3);
     const calls = apiMock.sendWeComText.mock.calls as [string, string][];
     expect(calls[0]).toEqual(['alice', WELCOME_MESSAGE]);
-    expect(calls[1]).toEqual(['alice', '📊 今日 GitHub 热榜简报']);
+    expect(calls[1]).toEqual(['alice', '📊 Pulse · 今日 GitHub 热榜']);
     expect(calls[2]).toEqual(['alice', '（搜索结果）']);
     expect(search).toHaveBeenCalledTimes(1);
   });
@@ -352,7 +352,7 @@ describe('首条消息 onboarding — 欢迎语', () => {
   it('欢迎语压缩到 3 行以内：身份/自动简报 + 示例 + 「帮助」入口（不再整屏说明书）', () => {
     const lines = WELCOME_MESSAGE.split('\n');
     expect(lines.length).toBeLessThanOrEqual(4);
-    expect(lines[0]).toContain('GitHub 热榜助手');
+    expect(lines[0]).toContain('Pulse');
     expect(WELCOME_MESSAGE).toContain('每日简报');
     expect(WELCOME_MESSAGE).toContain('本周 python 的 ai 项目');
     expect(WELCOME_MESSAGE).toContain('帮助');

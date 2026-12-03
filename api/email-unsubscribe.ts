@@ -30,7 +30,7 @@ function firstParam(
 function donePage(baseUrl: string): string {
   return renderMessagePage({
     title: '已退订',
-    message: '你已不再收到 GitHub 热榜简报。',
+    message: '你已不再收到 Pulse 简报。',
     tone: 'ok',
     extraHtml: `<div class="p-actions">
       <a class="p-btn ghost" href="${escapeHtml(`${baseUrl}/api/subscribe`)}">重新订阅</a>

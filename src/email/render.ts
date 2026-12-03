@@ -73,11 +73,16 @@ function formatNumber(value: number): string {
   return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-/** 主题固定格式：`GitHub 热榜简报 · 10-25`（无 emoji、无营销词）。 */
-export function emailSubject(date: string): string {
+/**
+ * 邮件主题：有行为的用户「Pulse · 为你精选」，新用户「Pulse · 今日 GitHub 热榜」。
+ * 动态标题和内容分流保持一致——用户打开前就知道这封是不是专门为他挑的。
+ * 无 emoji、无营销词（送达率考虑）。
+ */
+export function emailSubject(date: string, personalized = false): string {
   const parts = date.split('-');
   const monthDay = parts.length === 3 ? `${parts[1]}-${parts[2]}` : date;
-  return `${BRAND.name}简报 · ${monthDay}`;
+  const lead = personalized ? '为你精选' : '今日 GitHub 热榜';
+  return `${BRAND.name} · ${lead} · ${monthDay}`;
 }
 
 function settingsUrl(baseUrl: string, unsubToken: string): string {
@@ -118,7 +123,7 @@ function renderItemHtml(
 /** 渲染邮件（HTML + 纯文本双版本）。 */
 export function renderDigestEmail(input: DigestEmailInput): RenderedEmail {
   const { date, pushTime, abstract, items, baseUrl, unsubToken, poolSize, opportunities } = input;
-  const subject = emailSubject(date);
+  const subject = emailSubject(date, (opportunities?.length ?? 0) > 0);
   const settings = settingsUrl(baseUrl, unsubToken);
   const unsubscribe = unsubscribeUrl(baseUrl, unsubToken);
 
@@ -361,7 +366,7 @@ export function renderManageEmail(input: {
   settingsUrl: string;
   unsubscribeUrl: string;
 }): string {
-  const body = `<div style="font-size:14px;line-height:1.65;">你好，这是你的 GitHub 热榜简报订阅管理链接。</div>
+  const body = `<div style="font-size:14px;line-height:1.65;">你好，这是你的 Pulse 简报订阅管理链接。</div>
 <table role="presentation" cellpadding="0" cellspacing="0" style="margin-top:12px;">
   <tr>
     <td style="padding:0 0 8px;font-size:14px;">

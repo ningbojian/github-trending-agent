@@ -577,7 +577,7 @@ describe('buildDigestForSubscriber — 简报内容', () => {
       new Date('2026-10-22T16:30:00Z'),
     );
 
-    expect(digest.startsWith('📊 今日 GitHub 热榜简报（2026-10-23）\n')).toBe(true);
+    expect(digest.startsWith('📊 Pulse · 今日 GitHub 热榜（2026-10-23）\n')).toBe(true);
   });
 
   it('空榜锁定：只有头部 + 占位文案，且不带收藏页脚（无可收藏条目）', async () => {
@@ -590,7 +590,7 @@ describe('buildDigestForSubscriber — 简报内容', () => {
     );
 
     expect(digest).toBe(
-      '📊 今日 GitHub 热榜简报（2026-10-23）\n\n今日暂无符合条件的热榜项目。',
+      '📊 Pulse · 今日 GitHub 热榜（2026-10-23）\n\n今日暂无符合条件的热榜项目。',
     );
     expect(digest).not.toContain(DIGEST_FOOTER);
   });
@@ -662,7 +662,7 @@ describe('buildDigestForSubscriber — 简报内容', () => {
       '2. rust-lang/rust ★99000 (+100)（新上榜）',
     );
     expect(digest).not.toContain(' — ');
-    expect(digest).toContain('📊 今日 GitHub 热榜简报（');
+    expect(digest).toContain('📊 Pulse · 今日 GitHub 热榜（');
   });
 
   it('loadRepoSummaries 抛错 → 降级输出 repo 列表（摘要失败不吞简报）', async () => {
@@ -827,7 +827,7 @@ describe('buildDigestWithEntries — entries 与消息展示一致', () => {
     const { content } = await buildDigestWithEntries(makeSub());
 
     const lines = content.split('\n');
-    expect(lines[0]).toContain('📊 今日 GitHub 热榜简报');
+    expect(lines[0]).toContain('📊 Pulse · 今日 GitHub 热榜');
     expect(lines[1]).toBe('');
     expect(lines[2]).toBe('今天的榜单集中在 AI 工具上。');
     expect(lines[3]).toBe('');
@@ -841,7 +841,7 @@ describe('buildDigestWithEntries — entries 与消息展示一致', () => {
 
     expect(entries).toEqual([]);
     expect(content).toBe(
-      '📊 今日 GitHub 热榜简报（2026-10-23）\n\n今日暂无符合条件的热榜项目。',
+      '📊 Pulse · 今日 GitHub 热榜（2026-10-23）\n\n今日暂无符合条件的热榜项目。',
     );
   });
 });
@@ -886,7 +886,7 @@ describe('buildDigestFromSnapshot — 快照优先', () => {
       snapshot,
     );
 
-    expect(content).toContain('📊 今日 GitHub 热榜简报（2026-10-25）');
+    expect(content).toContain('📊 Pulse · 今日 GitHub 热榜（2026-10-25）');
     expect(content).toContain('今天的主题是 AI 工具。');
     expect(content).toContain('s/one');
     expect(content).toContain('s/one 的中文简介。');

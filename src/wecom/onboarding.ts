@@ -92,7 +92,7 @@ export const INTERVAL_FAILURE_REPLY = '推送间隔设置失败，请稍后再�
  * 不检索、不写 search_caches —— 「收藏 N」必须始终指向最后一次真实列表。
  */
 export const ABOUT_REPLY = [
-  '我是 GitHub 热榜助手：每天把你关注方向里增长最快的开源项目整理成简报推给你，也可以直接向我提问。',
+  '我是 Pulse：每天把你关注方向里增长最快的开源项目整理成简报推给你，也可以直接向我提问。',
   '可以这样问：「本周 python 的 ai 项目」「star 增长最快的 rust 项目」「前 5 个新项目」。',
   '发「帮助」看常用指令、「帮助 全部」看完整清单。',
 ].join('\n');
@@ -144,7 +144,7 @@ export const HELP_MESSAGE = [
 
 /** 「帮助」短菜单：只放最常用的入口，完整清单用「帮助 全部」。 */
 export const HELP_SHORT_MESSAGE = [
-  '📊 GitHub 热榜助手',
+  '📊 Pulse',
   '每天 09:00 推热榜简报；观察在面板历史里看。',
   '',
   '🔍 找项目：直接说需求，如「本周 python 的 ai 项目」',

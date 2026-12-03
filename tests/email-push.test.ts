@@ -400,7 +400,7 @@ describe('pushEmailDigests — sending', () => {
     expect(mailState.sendCalls).toHaveLength(1);
     const sent = mailState.sendCalls[0];
     expect(sent.to).toBe('reader@example.com');
-    expect(sent.subject).toBe('GitHub 热榜简报 · 10-25');
+    expect(sent.subject).toBe('Pulse · 今日 GitHub 热榜 · 10-25');
     expect(sent.text).toContain('a/rust-one');
     expect(sent.headers).toEqual({
       'List-Unsubscribe':

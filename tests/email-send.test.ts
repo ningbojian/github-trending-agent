@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  */
 const EMAIL_ENV = vi.hoisted(() => ({
   RESEND_API_KEY: 're_unit_test_key' as string | undefined,
-  EMAIL_FROM: 'GitHub 热榜 <digest@mail.example.com>' as string | undefined,
+  EMAIL_FROM: 'Pulse <digest@mail.example.com>' as string | undefined,
 }));
 
 vi.mock('../src/config', () => ({ env: EMAIL_ENV }));
@@ -31,14 +31,14 @@ function stubFetch(steps: FetchStep[]): ReturnType<typeof vi.fn> {
 
 const MESSAGE = {
   to: 'reader@example.com',
-  subject: 'GitHub 热榜简报 · 10-25',
+  subject: 'Pulse · 今日 GitHub 热榜 · 10-25',
   text: '纯文本正文',
   html: '<p>HTML 正文</p>',
 };
 
 beforeEach(() => {
   EMAIL_ENV.RESEND_API_KEY = 're_unit_test_key';
-  EMAIL_ENV.EMAIL_FROM = 'GitHub 热榜 <digest@mail.example.com>';
+  EMAIL_ENV.EMAIL_FROM = 'Pulse <digest@mail.example.com>';
 });
 
 afterEach(() => {
@@ -80,7 +80,7 @@ describe('sendEmail', () => {
     expect(init.headers.authorization).toBe('Bearer re_unit_test_key');
     expect(init.headers['content-type']).toBe('application/json');
     expect(JSON.parse(init.body)).toEqual({
-      from: 'GitHub 热榜 <digest@mail.example.com>',
+      from: 'Pulse <digest@mail.example.com>',
       to: ['reader@example.com'],
       subject: MESSAGE.subject,
       text: MESSAGE.text,

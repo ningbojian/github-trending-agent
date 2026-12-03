@@ -1,4 +1,5 @@
 import { and, eq, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { BRAND } from '../brand.js';
 import { productionBaseUrl } from '../http/base-url.js';
 import { buildClickLink } from '../panel/click.js';
 import { signPanelToken } from '../panel/token.js';
@@ -109,8 +110,10 @@ function byteLength(text: string): number {
   return Buffer.byteLength(text, 'utf8');
 }
 
-function headerLine(date: string): string {
-  return `📊 今日 GitHub 热榜简报（${date}）`;
+function headerLine(date: string, personalized = false): string {
+  // 和内容分流同口径：有行为的用户第一眼就知道「为你挑的」在里面。
+  const lead = personalized ? '为你精选' : '今日 GitHub 热榜';
+  return `📊 ${BRAND.name} · ${lead}（${date}）`;
 }
 
 /**
@@ -334,6 +337,7 @@ export async function buildDigestFromSnapshot(
   },
   snapshot: DigestSnapshot,
   accept?: (item: DigestSnapshotItem) => boolean,
+  personalized = false,
 ): Promise<{ content: string; entries: { fullName: string }[] }> {
   const { languages, keywords, topics, digestCount } = normalizePreferences(
     sub.preferences,
@@ -353,7 +357,7 @@ export async function buildDigestFromSnapshot(
     formatEntryLine(index + 1, item, item.summary),
   );
   const { text, keptCount } = assemble(
-    headerLine(snapshot.date),
+    headerLine(snapshot.date, personalized),
     lines,
     snapshot.abstract,
   );
@@ -919,6 +923,7 @@ export async function pushDigests(
       let articles: NewsArticle[] | null = null;
       let entries: { fullName: string }[];
       let newsSource: { snapshot: DigestSnapshot; pool: DigestSnapshotItem[] } | null = null;
+      let hasPersonalized = false; // news 回退纯文本时，标题要和分流口径一致
 
       if (snapshot) {
         const pool = rankByTaste(
@@ -949,6 +954,7 @@ export async function pushDigests(
               })),
               panelUrl: `${digestBase}/api/panel?view=mobile&t=${encodeURIComponent(panelToken)}`,
             };
+            hasPersonalized = opportunities.length > 0;
             note('personalized', `opportunities ${opportunities.length}`);
           } catch (err) {
             console.warn('[digest] personalized build failed:', err instanceof Error ? err.message : err);
@@ -1010,6 +1016,7 @@ export async function pushDigests(
             sub,
             { ...newsSource.snapshot, items: newsSource.pool },
             accept,
+            hasPersonalized,
           );
           if (fallback.entries.length === 0) throw err;
           content = fallback.content;

@@ -65,7 +65,7 @@ function makeMsg(overrides: Partial<InboundMessage> = {}): InboundMessage {
 
 const ENTRIES = [{ fullName: 'a/one' }, { fullName: 'b/two' }];
 
-const DIGEST_CONTENT = '📊 今日 GitHub 热榜简报（2026-10-25）';
+const DIGEST_CONTENT = '📊 Pulse · 今日 GitHub 热榜（2026-10-25）';
 
 /**
  * 欢迎语与首日简报走同一个发送函数（都是 text，markdown 在个人微信里不可见），

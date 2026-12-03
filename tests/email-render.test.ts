@@ -29,12 +29,16 @@ const BASE = {
 
 describe('emailSubject', () => {
   it('uses the fixed `品牌简报 · MM-DD` format', () => {
-    expect(emailSubject('2026-10-25')).toBe('GitHub 热榜简报 · 10-25');
-    expect(emailSubject('2026-01-02')).toBe('GitHub 热榜简报 · 01-02');
+    expect(emailSubject('2026-10-25')).toBe('Pulse · 今日 GitHub 热榜 · 10-25');
+    expect(emailSubject('2026-01-02')).toBe('Pulse · 今日 GitHub 热榜 · 01-02');
   });
 
   it('falls back to the raw date when the shape is unexpected', () => {
-    expect(emailSubject('2026-10')).toBe('GitHub 热榜简报 · 2026-10');
+    expect(emailSubject('2026-10')).toBe('Pulse · 今日 GitHub 热榜 · 2026-10');
+  });
+
+  it('有行为的用户标题是「为你精选」，和内容分流一致', () => {
+    expect(emailSubject('2026-10-25', true)).toBe('Pulse · 为你精选 · 10-25');
   });
 });
 
@@ -109,7 +113,7 @@ describe('renderDigestEmail — HTML', () => {
   it('omits the abstract block when the snapshot has no abstract', () => {
     const { html, text } = renderDigestEmail({ ...BASE, abstract: null });
     expect(html).not.toContain(BASE.abstract);
-    expect(html).not.toContain('你好，这是今天的 GitHub 热榜简报。');
+    expect(html).not.toContain('你好，这是今天的 Pulse 简报。');
     // 纯文本同样不留空行占位。
     expect(text).not.toContain(BASE.abstract);
   });
@@ -243,8 +247,8 @@ describe('renderDigestEmail — plain text', () => {
 describe('确认信 / 管理信', () => {
   it('确认信使用 table 布局，不带 style 标签和外链图片', () => {
     const html = renderConfirmEmail({
-      subject: '确认订阅 GitHub 热榜简报',
-      lead: '你好，点击下面的按钮确认订阅 GitHub 热榜简报。',
+      subject: '确认订阅 Pulse 简报',
+      lead: '你好，点击下面的按钮确认订阅 Pulse 简报。',
       confirmUrl: 'https://agent.example.com/api/email-confirm?t=a%2Fb',
       actionLabel: '确认订阅',
     });
@@ -275,8 +279,8 @@ describe('确认信 / 管理信', () => {
 
 describe('邮件里的仓库链接', () => {
   const confirm = renderConfirmEmail({
-    subject: '确认订阅 GitHub 热榜简报',
-    lead: '你好，点击下面的按钮确认订阅 GitHub 热榜简报。',
+    subject: '确认订阅 Pulse 简报',
+    lead: '你好，点击下面的按钮确认订阅 Pulse 简报。',
     confirmUrl: 'https://agent.example.com/api/email-confirm?t=a%2Fb',
     actionLabel: '确认订阅',
   });

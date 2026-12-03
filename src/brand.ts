@@ -4,7 +4,7 @@
  */
 
 export const BRAND = {
-  name: 'GitHub 热榜',
+  name: 'Pulse',
   subtitle: '每日简报',
   /** 公开仓库：网页页脚、邮件页脚与面板「关于」共用同一个入口。 */
   repoUrl: 'https://github.com/ningbojian/github-trending-agent',

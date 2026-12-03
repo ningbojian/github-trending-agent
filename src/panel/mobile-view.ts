@@ -1,6 +1,7 @@
 import { readAssociationArchives } from '../agent/association-archive.js';
 import { escapeHtml } from '../http/html.js';
 import { displayRepoName } from '../shared/repo-display.js';
+import { pixelIcon } from './pixel-icons.js';
 
 /**
  * 移动端面板（v11 定稿）：机会/热榜/收藏/我的 四 Tab，机会页按日期往下堆。
@@ -44,34 +45,6 @@ const MOBILE_CSS = `
   .legacy{margin:16px 12px;padding:12px;background:#fff;border:2px solid var(--ink);}
   .legacy a{display:block;padding:6px 0;color:var(--ink);text-decoration:none;font-size:13px;border-bottom:1px solid #eee;}
 `;
-
-// 像素图标：8x8 矩阵（和原型一致）
-const PAL: Record<string, Record<string, string>> = {
-  gem: { D: '#1e3a8a', A: '#60a5fa', B: '#bfdbfe' },
-  fire: { D: '#b45309', A: '#f97316', B: '#fde047' },
-  bookmark: { D: '#92400e', A: '#fbbf24', B: '#fef3c7' },
-  person: { D: '#1a1c2c', A: '#fcd9b6', B: '#2563eb' },
-};
-const ICONS: Record<string, string[]> = {
-  gem: ['..DDDD..', '.DABBBAD', 'DABBBBBAD', 'DABBBBBAD', '.DABBABD', '..DABAD.', '...DD...', '........'],
-  fire: ['...D....', '..DADD..', '.DABADD.', '.DABBAD.', 'DABBBBAD', 'DABBBAD.', '.DABAD..', '..DD....'],
-  bookmark: ['.DDDDDD.', '.DBBBBD.', '.DBAABD.', '.DBAABD.', '.DBBBBD.', '.DAAABD.', '..DDDD..', '...DD...'],
-  person: ['..DDDD..', '.DAAAAD.', '.DABABD.', '.DAAAAD.', '.DABBAD.', 'DBBBBBBD', 'DBBBBBBD', '.DD..DD.'],
-};
-
-function pixelIcon(name: string): string {
-  const m = ICONS[name] ?? ICONS.gem!;
-  const p = PAL[name] ?? PAL.gem!;
-  let rects = '';
-  for (let y = 0; y < 8; y++) {
-    for (let x = 0; x < 8; x++) {
-      const c = m[y]![x];
-      if (c === '.') continue;
-      rects += `<rect x="${x}" y="${y}" width="1" height="1" fill="${p[c] ?? '#fff'}"/>`;
-    }
-  }
-  return `<svg viewBox="0 0 8 8" width="22" height="22" shape-rendering="crispEdges" xmlns="http://www.w3.org/2000/svg">${rects}</svg>`;
-}
 
 function tabs(current: string, token: string): string {
   const items: Array<[string, string, string]> = [

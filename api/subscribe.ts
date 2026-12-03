@@ -7,6 +7,7 @@ import { resolveBaseUrl, randomToken } from '../src/email/tokens.js';
 import { readBodyFields } from '../src/http/body.js';
 import { escapeHtml, sendHtml, type HtmlResponse } from '../src/http/html.js';
 import { renderAppPage, renderMessagePage, type MessageTone } from '../src/ui/page.js';
+import { renderSubscribeForm } from '../src/panel/landing-view.js';
 import { shanghaiToday } from '../src/agent/time.js';
 import { invalidateDueState } from '../src/agent/due-state-cache.js';
 
@@ -84,17 +85,11 @@ async function releaseConfirmSlot(date: string): Promise<void> {
 }
 
 function formPage(email = ''): string {
-  const body = `<p class="p-lead">填写邮箱后，我们会先发一封确认邮件。确认后每天在固定时间收到 Pulse 简报。</p>
-  <form method="post" action="/api/subscribe">
-    <div class="p-field">
-      <label class="p-label" for="email">邮箱地址</label>
-      <input class="p-input" id="email" name="email" type="email" required
-        autocomplete="email" value="${escapeHtml(email)}">
-    </div>
-    <button class="p-btn block" type="submit">订阅</button>
-  </form>
-  <p class="p-hint">我们只发送简报，不发其他邮件；每封邮件都带退订链接。</p>`;
-  return renderAppPage({ title: '订阅 Pulse 简报', body });
+  return renderSubscribeForm({
+    lead: '填写邮箱后，我们会先发一封确认邮件。确认后每天在固定时间收到 Pulse 简报。',
+    email,
+    hint: '我们只发送简报，不发其他邮件；每封邮件都带退订链接。',
+  });
 }
 
 function messagePage(

@@ -197,8 +197,9 @@ describe('renderJoinPage', () => {
       emailReady: true,
       appName: 'Pulse',
     });
-    expect(html).toContain(`--p-accent:${BRAND.dark.accent}`);
-    expect(html).toContain('class="p-btn"');
+    // 新落地页用像素风主题：主 CTA 是深墨底（--ink），不是写死的绿色
+    expect(html).toContain('--ink:#1a1c2c');
+    expect(html).toContain('class="go"');
     expect(html).not.toContain(`background:${BRAND.colors.growth}`);
     expect(html).not.toContain(`background:${BRAND.colors.growthBg}`);
   });

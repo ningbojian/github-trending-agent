@@ -113,6 +113,28 @@ export function hashUseridStrong(userid: string): string {
 }
 
 /**
+ * A/B 测试用：mode=js 的跳转页。
+ * 200 + meta refresh + JS location.replace + 手动链接兜底——
+ * 微信内置浏览器对「备案中间页之后的 302」有时会吞掉，页面内跳转可能更宽容。
+ * target 已由调用方写死为 github.com/<归一化repo>，这里只做 HTML 转义。
+ */
+export function renderJsRedirect(target: string, repo: string): string {
+  const safe = target.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+  const safeRepo = repo.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  return (
+    `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">` +
+    `<meta name="viewport" content="width=device-width, initial-scale=1">` +
+    `<meta http-equiv="refresh" content="0;url=${safe}">` +
+    `<title>正在打开 ${safeRepo}</title></head>` +
+    `<body style="font-family:system-ui,sans-serif;padding:24px;text-align:center">` +
+    `<p>正在打开 GitHub…</p>` +
+    `<p><a href="${safe}" style="color:#2563eb">如果没有自动跳转，点这里</a></p>` +
+    `<script>location.replace(${JSON.stringify(target)});</script>` +
+    `</body></html>`
+  );
+}
+
+/**
  * 生成短链：/api/panel?view=go&t=<token>&to=<repo>
  * `to` 明文放在 URL 里便于排查，但真正的信任锚点是 token 里的 repo（验签时比对）。
  */
@@ -121,10 +143,12 @@ export function buildClickLink(
   userid: string,
   repo: string,
   now: Date = new Date(),
+  options: { mode?: 'js' } = {},
 ): string {
   const normalized = normalizeRepo(repo) ?? repo.toLowerCase();
   const token = signClickToken(userid, normalized, now);
-  return `${baseUrl.replace(/\/+$/, '')}/api/panel?view=go&t=${encodeURIComponent(token)}&to=${encodeURIComponent(normalized)}`;
+  const mode = options.mode === 'js' ? '&mode=js' : '';
+  return `${baseUrl.replace(/\/+$/, '')}/api/panel?view=go&t=${encodeURIComponent(token)}&to=${encodeURIComponent(normalized)}${mode}`;
 }
 
 /**

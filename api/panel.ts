@@ -73,6 +73,7 @@ import { signPanelToken, verifyPanelToken } from '../src/panel/token.js';
 import {
   normalizeRepo,
   recordClick,
+  renderJsRedirect,
   verifyClickToken,
 } from '../src/panel/click.js';
 
@@ -1330,8 +1331,17 @@ export default async function handler(
       }),
     );
     // 目标域名写死 github.com + 归一化 repo；绝不拼接未经校验的输入。
+    // A/B：mode=js 走 200 + meta refresh + JS 跳转（微信备案页后更宽容？），
+    // 默认仍是 302。两种模式共用同一套验签与点击记录，只有跳转方式不同。
+    const target = `https://github.com/${repo}`;
+    if (queryParam(req, 'mode') === 'js') {
+      res.status(200);
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      res.send(renderJsRedirect(target, repo));
+      return;
+    }
     res.status(302);
-    res.setHeader('Location', `https://github.com/${repo}`);
+    res.setHeader('Location', target);
     res.send('');
     return;
   }

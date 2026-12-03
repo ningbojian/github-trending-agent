@@ -77,6 +77,17 @@ describe('buildClickLink — 短链形状', () => {
     const token = parsed.searchParams.get('t') as string;
     expect(verifyClickToken(token, NOW)?.repo).toBe('owner/repo');
   });
+
+  it('A/B：mode=js 追加 &mode=js，默认不带', () => {
+    const plain = buildClickLink('https://agent.example.com', 'alice', 'Owner/Repo', NOW);
+    const js = buildClickLink('https://agent.example.com', 'alice', 'Owner/Repo', NOW, {
+      mode: 'js',
+    });
+    expect(plain).not.toContain('mode=js');
+    expect(js).toContain('&mode=js');
+    const token = new URL(js).searchParams.get('t') as string;
+    expect(verifyClickToken(token, NOW)?.repo).toBe('owner/repo');
+  });
 });
 
 describe('hashUseridStrong — 隐私哈希', () => {

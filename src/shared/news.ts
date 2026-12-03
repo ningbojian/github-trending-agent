@@ -1,4 +1,5 @@
 import { displayWidth } from '../text-width.js';
+import { displayRepoName } from './repo-display.js';
 
 /**
  * 企微 news 卡片的渲染规则（纯函数，无网络/DB）。
@@ -112,9 +113,10 @@ function clipToBytes(text: string, maxBytes: number): string {
 }
 
 /** 标题头：标记 + 序号 + 仓库 + 星标（一定可见的部分）。 */
-function titleHead(index: number, entry: NewsEntry, hot: boolean): string {
+function titleHead(index: number, entry: NewsEntry, hot: boolean, peerNames: readonly string[]): string {
   const marker = hot ? '🔥 ' : entry.isNew ? '🆕 ' : '';
-  return `${marker}${index + 1}. ${entry.fullName} ★${shortStars(entry.stars)} (+${entry.starsDelta})`;
+  const shown = displayRepoName(entry.fullName, peerNames);
+  return `${marker}${index + 1}. ${shown} ★${shortStars(entry.stars)} (+${entry.starsDelta})`;
 }
 
 /**
@@ -122,8 +124,8 @@ function titleHead(index: number, entry: NewsEntry, hot: boolean): string {
  * 头本身超限（极长仓库名）时硬截；加上简介会超限时**整段简介放弃**，
  * 不把短句切一半——用户已经明确说过半句话比没有更糟。
  */
-function buildTitle(index: number, entry: NewsEntry, hot: boolean): string {
-  const head = titleHead(index, entry, hot);
+function buildTitle(index: number, entry: NewsEntry, hot: boolean, peerNames: readonly string[]): string {
+  const head = titleHead(index, entry, hot, peerNames);
   if (Buffer.byteLength(head, 'utf8') > TITLE_MAX_BYTES) {
     return clipToBytes(head, TITLE_MAX_BYTES);
   }
@@ -166,13 +168,14 @@ export function buildNewsArticles(
 ): NewsArticle[] {
   const limited = entries.slice(0, NEWS_MAX_ARTICLES);
   const hot = hotIndexes(limited);
+  const peerNames = limited.map((e) => e.fullName);
   return limited.map((entry, index) => {
     const htmlUrl = options.htmlUrlOf?.(entry)?.trim();
     // 电脑端新闻卡片的 description 会被右侧缩略图挤占：放短句（≤18 字），
     // 完整上下文在「今日观察」里；放 28 字完整简介会被截断。
     const description = entry.short?.trim() || entry.summary?.trim();
     return {
-      title: buildTitle(index, entry, hot.has(index)),
+      title: buildTitle(index, entry, hot.has(index), peerNames),
       ...(description ? { description } : {}),
       url: htmlUrl !== undefined && htmlUrl !== '' ? htmlUrl : `https://github.com/${entry.fullName}`,
       ...(index === 0

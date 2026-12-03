@@ -228,8 +228,8 @@ describe('formatSearchReply（纯文本单行 + 裸链接 + 摘要注入）', ()
     ]);
     expect(formatSearchReply(items, summaries)).toBe(
       [
-        '1. vercel/next.js ★128000 (+321) — React 全栈框架 https://github.com/vercel/next.js',
-        '2. rust-lang/rust ★99000 (+123)（新上榜） — 系统级编程语言 https://github.com/rust-lang/rust',
+        '1. next.js ★128000 (+321) — React 全栈框架 https://github.com/vercel/next.js',
+        '2. rust ★99000 (+123)（新上榜） — 系统级编程语言 https://github.com/rust-lang/rust',
         GUIDANCE_FOOTER,
       ].join('\n'),
     );
@@ -248,7 +248,7 @@ describe('formatSearchReply（纯文本单行 + 裸链接 + 摘要注入）', ()
     );
     expect(out).toBe(
       [
-        '1. x/blank ★128000 (+321) https://github.com/x/blank',
+        '1. blank ★128000 (+321) https://github.com/x/blank',
         GUIDANCE_FOOTER,
       ].join('\n'),
     );
@@ -279,9 +279,9 @@ describe('formatSearchReply（纯文本单行 + 裸链接 + 摘要注入）', ()
       ],
       new Map(),
     );
-    expect(out).toContain('1. a/a');
-    expect(out).toContain('2. b/b');
-    expect(out).toContain('3. c/c');
+    expect(out).toContain('1. a');
+    expect(out).toContain('2. b');
+    expect(out).toContain('3. c');
   });
 
   it('页脚固定在末尾，教会「序号精确反馈」', () => {
@@ -332,7 +332,7 @@ describe(`formatSearchReply 超长截断（MAX_TEXT_BYTES = ${MAX_TEXT_BYTES}）
 
   it('截断保留靠前条目、丢弃靠后条目', () => {
     const out = formatSearchReply(makeManyItems(40), longSummaries(40));
-    expect(out).toContain('1. owner0/repo-0');
+    expect(out).toContain('1. repo-0');
     expect(out).not.toContain('owner39/repo-39');
   });
 
@@ -383,8 +383,8 @@ describe('handleSearch（全链：LLM 解析 → 检索 → 摘要 → 文本发
     expect(apiMock.sendWeComText).toHaveBeenCalledWith(
       'alice',
       [
-        '1. alice/py-ai ★1000 (+100) — Python AI 框架 https://github.com/alice/py-ai',
-        '2. bob/rs-ai ★2000 (+200)（新上榜） https://github.com/bob/rs-ai',
+        '1. py-ai ★1000 (+100) — Python AI 框架 https://github.com/alice/py-ai',
+        '2. rs-ai ★2000 (+200)（新上榜） https://github.com/bob/rs-ai',
         GUIDANCE_FOOTER,
       ].join('\n'),
     );
@@ -699,7 +699,7 @@ describe('handleSearch Token 归属', () => {
       { kind: 'none' },
     );
     expect(apiMock.sendWeComText).toHaveBeenCalledTimes(1);
-    expect(String(apiMock.sendWeComText.mock.calls[0]?.[1])).toContain('1. a/b');
+    expect(String(apiMock.sendWeComText.mock.calls[0]?.[1])).toContain('1. b');
   });
 
   it('没配 Key 时规则解析仍能识别语言与关键词（不至于完全退化）', async () => {
@@ -901,6 +901,6 @@ describe('handleSearch 搜索结果卡片化', () => {
     await handleSearch(makeMsg({ content: 'python' }));
 
     expect(apiMock.sendWeComText).toHaveBeenCalledTimes(1);
-    expect(String(apiMock.sendWeComText.mock.calls[0]?.[1])).toContain('1. a/b');
+    expect(String(apiMock.sendWeComText.mock.calls[0]?.[1])).toContain('1. b');
   });
 });

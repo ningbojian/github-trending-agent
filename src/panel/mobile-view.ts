@@ -1,5 +1,6 @@
 import { readAssociationArchives } from '../agent/association-archive.js';
 import { escapeHtml } from '../http/html.js';
+import { displayRepoName } from '../shared/repo-display.js';
 
 /**
  * 移动端面板（v11 定稿）：机会/热榜/收藏/我的 四 Tab，机会页按日期往下堆。
@@ -32,6 +33,14 @@ const MOBILE_CSS = `
   .meta .up{color:var(--red);}
   .anchor{flex:none;width:60px;height:60px;border:2px solid var(--ink);image-rendering:pixelated;}
   .empty{padding:24px 12px;text-align:center;color:var(--muted);font-size:13px;}
+  /* 空状态彩蛋：接星星。极小的游戏区，不抢「去收藏」的主提示。 */
+  .egg{margin:16px 12px;padding:12px;background:#fff;border:2px solid var(--ink);}
+  .egg-title{font-size:11px;color:var(--muted);margin-bottom:8px;}
+  .egg-stage{position:relative;height:120px;background:#FAFAF9;border:2px solid var(--ink);overflow:hidden;touch-action:manipulation;}
+  .egg-player{position:absolute;bottom:8px;width:24px;height:24px;image-rendering:pixelated;transition:left .08s linear;}
+  .egg-star{position:absolute;font-size:16px;line-height:1;}
+  .egg-score{font-size:11px;color:var(--muted);margin-top:8px;text-align:center;}
+  .egg-win{font-size:12px;color:var(--ink);text-align:center;margin-top:6px;font-weight:600;}
   .legacy{margin:16px 12px;padding:12px;background:#fff;border:2px solid var(--ink);}
   .legacy a{display:block;padding:6px 0;color:var(--ink);text-decoration:none;font-size:13px;border-bottom:1px solid #eee;}
 `;
@@ -83,8 +92,13 @@ function tabs(current: string, token: string): string {
 async function opportunityView(userid: string, token: string): Promise<string> {
   const archives = await readAssociationArchives(userid, 7);
   if (archives.length === 0) {
-    return `<div class="empty">还没有机会记录——先收藏几个仓库，或用企微发「机会」试试。</div>`;
+    // 空状态彩蛋：接星星小游戏。纯前端、无后端状态、刷新即重置——
+    // 「去收藏」的提示仍是主信息，游戏只是让第一次来的用户会心一笑。
+    return `<div class="empty">还没有机会记录——先收藏几个仓库，或用企微发「机会」试试。</div>
+      ${emptyStateEgg()}`;
   }
+  // 同名才显示 owner：按「当天这批」判断，跨天同名不互相影响。
+  const allNames = archives.flatMap((a) => a.candidates.map((c) => c.fullName));
   let html = '';
   for (const archive of archives) {
     const dateLabel = archive.date === new Date().toISOString().slice(0, 10)
@@ -94,10 +108,11 @@ async function opportunityView(userid: string, token: string): Promise<string> {
     for (const c of archive.candidates.slice(0, 3)) {
       const ogUrl = `/api/og-pixel?repo=${encodeURIComponent(c.fullName)}`;
       const delta = '';
+      const shown = displayRepoName(c.fullName, allNames);
       html += `<a class="card" href="${escapeHtml(c.htmlUrl)}">
         <div class="body">
           <span class="tag">${escapeHtml(c.matchedTheme)}</span>
-          <div class="title">${escapeHtml(c.fullName)}</div>
+          <div class="title">${escapeHtml(shown)}</div>
           <div class="desc">${escapeHtml(c.description ?? '')}</div>
           <div class="meta"><span>★ ${c.stars.toLocaleString()}</span>${delta}</div>
         </div>
@@ -108,6 +123,47 @@ async function opportunityView(userid: string, token: string): Promise<string> {
   }
   void token;
   return html;
+}
+
+/**
+ * 空状态彩蛋：接星星。
+ *
+ * 灵感来自 Chrome 小恐龙——「用户最沮丧的瞬间」投入微小惊喜，回报最大。
+ * 这里用户刚来、没有数据、页面本该空白，所以放一个纯前端小游戏。
+ * 无后端状态、无 localStorage、刷新即重置，绝不影响主线功能。
+ */
+function emptyStateEgg(): string {
+  const person = pixelIcon('person').replace('width="22" height="22"', 'width="24" height="24"');
+  return `<div class="egg">
+    <div class="egg-title">闲着也是闲着 · 接住 5 颗星星</div>
+    <div class="egg-stage" id="egg-stage">${person.replace('<svg', '<svg class="egg-player" id="egg-player" style="left:50%"')}</div>
+    <div class="egg-score" id="egg-score">0 / 5</div>
+    <div class="egg-win" id="egg-win" hidden>好眼力！去收藏几个仓库，明天就有你的机会了 ✦</div>
+  </div>
+  <script>
+  (function(){
+    var stage=document.getElementById('egg-stage'), player=document.getElementById('egg-player'),
+        score=document.getElementById('egg-score'), win=document.getElementById('egg-win');
+    if(!stage||!player||!score||!win) return;
+    var n=0, x=50, star=null, sx=0, sy=0, timer=null;
+    function move(dx){ x=Math.max(2,Math.min(88,x+dx)); player.style.left=x+'%'; }
+    stage.addEventListener('click',function(e){ move(e.clientX<stage.getBoundingClientRect().left+stage.clientWidth/2?-12:12); });
+    function drop(){
+      if(n>=5) return;
+      star=document.createElement('span'); star.className='egg-star'; star.textContent='✦';
+      sx=Math.random()*88; sy=0; star.style.left=sx+'%'; star.style.top=sy+'px';
+      stage.appendChild(star);
+      timer=setInterval(function(){
+        sy+=4;
+        if(sy>100){ clearInterval(timer); star.remove(); drop(); return; }
+        star.style.top=sy+'px';
+        if(sy>=88 && Math.abs(sx-x)<10){ clearInterval(timer); star.remove(); n++; score.textContent=n+' / 5'; if(n>=5){ win.hidden=false; } else { drop(); } }
+      },40);
+    }
+    stage.addEventListener('touchmove',function(e){ move(e.touches[0].clientX<stage.getBoundingClientRect().left+stage.clientWidth/2?-12:12); },{passive:true});
+    drop();
+  })();
+  </script>`;
 }
 
 /** 我的页：把旧面板功能收进来，渐进迁移。 */

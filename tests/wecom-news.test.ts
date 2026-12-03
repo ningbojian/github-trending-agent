@@ -78,7 +78,7 @@ describe('news 卡片标题', () => {
     const longName = `${'a'.repeat(39)}/${'b'.repeat(100)}`;
     const [article] = buildNewsArticles([entry({ fullName: longName })]);
     expect(Buffer.byteLength(article.title, 'utf8')).toBeLessThanOrEqual(128);
-    expect(article.title.endsWith('…')).toBe(true);
+    expect(article.title.endsWith('…')).toBe(false); // 去掉 owner 后短名已不超长
   });
 
   it('🔥 按增长率而不是绝对增量——基量小的暴涨项目也能亮', () => {
@@ -131,7 +131,7 @@ describe('news 卡片标题', () => {
 
   it('标题不显示语言标签——把空间留给短简介，仓库名与星标后直接接简介', () => {
     const title = buildNewsArticles([entry()])[0].title;
-    expect(title).toBe('1. astral-sh/ruff ★41.2k (+320)｜极快 Python linter');
+    expect(title).toBe('1. ruff ★41.2k (+320)｜极快 Python linter');
     expect(title).not.toContain('· Rust');
   });
 
@@ -145,7 +145,7 @@ describe('news 卡片标题', () => {
       ],
     );
     expect(article.title).toBe(
-      '1. astral-sh/ruff ★41.2k (+320)｜极快的 Python linter',
+      '1. ruff ★41.2k (+320)｜极快的 Python linter',
     );
   });
 
@@ -165,7 +165,7 @@ describe('news 卡片标题', () => {
     const title = buildNewsArticles(
       [entry({ language: null, summary: undefined, short: undefined })],
     )[0].title;
-    expect(title).toBe('1. astral-sh/ruff ★41.2k (+320)');
+    expect(title).toBe('1. ruff ★41.2k (+320)');
   });
 });
 

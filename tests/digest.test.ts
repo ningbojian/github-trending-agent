@@ -495,8 +495,8 @@ describe('buildDigestForSubscriber — 偏好过滤', () => {
 
     const digest = await buildDigestForSubscriber(makeSub());
 
-    expect(digest).toContain('8. o/r8');
-    expect(digest).not.toContain('o/r9');
+    expect(digest).toContain('8. r8');
+    expect(digest).not.toContain('r9');
   });
 });
 
@@ -513,8 +513,8 @@ describe('buildDigestForSubscriber — digestCount 用户自定义', () => {
       makeSub({ preferences: { languages: [], keywords: [], digestCount: 3 } }),
     );
 
-    expect(digest).toContain('3. o/r3');
-    expect(digest).not.toContain('o/r4');
+    expect(digest).toContain('3. r3');
+    expect(digest).not.toContain('r4');
   });
 
   it('digestCount=0 → clamp 到下限 1', async () => {
@@ -526,8 +526,8 @@ describe('buildDigestForSubscriber — digestCount 用户自定义', () => {
       makeSub({ preferences: { languages: [], keywords: [], digestCount: 0 } }),
     );
 
-    expect(digest).toContain('1. o/r1');
-    expect(digest).not.toContain('o/r2');
+    expect(digest).toContain('1. r1');
+    expect(digest).not.toContain('r2');
   });
 
   it('digestCount=99 → clamp 到上限 8（news 一条最多 8 篇）', async () => {
@@ -541,8 +541,8 @@ describe('buildDigestForSubscriber — digestCount 用户自定义', () => {
       }),
     );
 
-    expect(digest).toContain('8. o/r8');
-    expect(digest).not.toContain('o/r9');
+    expect(digest).toContain('8. r8');
+    expect(digest).not.toContain('r9');
   });
 
   it('digestCount 为字符串等非法类型 → 回退默认 8', async () => {
@@ -560,8 +560,8 @@ describe('buildDigestForSubscriber — digestCount 用户自定义', () => {
       }),
     );
 
-    expect(digest).toContain('8. o/r8');
-    expect(digest).not.toContain('o/r9');
+    expect(digest).toContain('8. r8');
+    expect(digest).not.toContain('r9');
   });
 });
 
@@ -615,10 +615,10 @@ describe('buildDigestForSubscriber — 简报内容', () => {
     const digest = await buildDigestForSubscriber(makeSub());
 
     expect(digest).toContain(
-      '1. a/fresh ★1000 (+500)（新上榜）',
+      '1. fresh ★1000 (+500)（新上榜）',
     );
     expect(digest).toContain(
-      '2. b/veteran ★1000 (+800)',
+      '2. veteran ★1000 (+800)',
     );
     expect(digest).not.toContain('为什么上榜');
     // 单行纪律：除头部/空行/页脚外，每条条目不产生额外换行
@@ -638,11 +638,11 @@ describe('buildDigestForSubscriber — 简报内容', () => {
 
     expect(summaryMock.loadRepoSummaries).toHaveBeenCalledTimes(1);
     expect(digest).toContain(
-      '1. a/fresh ★1000 (+500) — 新锐 AI 框架',
+      '1. fresh ★1000 (+500) — 新锐 AI 框架',
     );
     // 未命中的仓库省略破折号后段（链接仍然在行尾）
     expect(digest).toContain(
-      '2. b/veteran ★1000 (+800) https://github.com/b/veteran',
+      '2. veteran ★1000 (+800) https://github.com/b/veteran',
     );
   });
 
@@ -656,10 +656,10 @@ describe('buildDigestForSubscriber — 简报内容', () => {
     const digest = await buildDigestForSubscriber(makeSub());
 
     expect(digest).toContain(
-      '1. vercel/next.js ★128000 (+321)',
+      '1. next.js ★128000 (+321)',
     );
     expect(digest).toContain(
-      '2. rust-lang/rust ★99000 (+100)（新上榜）',
+      '2. rust ★99000 (+100)（新上榜）',
     );
     expect(digest).not.toContain(' — ');
     expect(digest).toContain('📊 Pulse · 今日 GitHub 热榜（');
@@ -671,7 +671,7 @@ describe('buildDigestForSubscriber — 简报内容', () => {
 
     const digest = await buildDigestForSubscriber(makeSub());
 
-    expect(digest).toContain('1. x/y ★10 (+5');
+    expect(digest).toContain('1. y ★10 (+5');
   });
 
   it('超长内容截断到 1900 字节内并标注，首条保留', async () => {

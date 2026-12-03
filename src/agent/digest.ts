@@ -307,7 +307,7 @@ export async function buildDigestWithEntries(
   );
   const summaries = await loadSummariesSafe(shownEntries);
   const lines = shownEntries.map((entry, index) =>
-    formatEntryLine(index + 1, entry, summaries.get(entry.fullName)),
+    formatEntryLine(index + 1, entry, summaries.get(entry.fullName), shownEntries.map(e => e.fullName)),
   );
   // 与快照路径同口径的开头概览：只在真正有列表时生成，失败为 null（简报照常发）。
   const intro = await loadAbstractSafe(shownEntries, summaries);
@@ -354,7 +354,7 @@ export async function buildDigestFromSnapshot(
     accept,
   );
   const lines = selected.map((item, index) =>
-    formatEntryLine(index + 1, item, item.summary),
+    formatEntryLine(index + 1, item, item.summary, selected.map(e => e.fullName)),
   );
   const { text, keptCount } = assemble(
     headerLine(snapshot.date, personalized),

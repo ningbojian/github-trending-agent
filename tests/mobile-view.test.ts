@@ -41,16 +41,38 @@ describe('移动端面板（v11 定稿）', () => {
     expect(html).toContain('o/r');
   });
 
-  it('无归档时给明确提示，不白屏', async () => {
+  it('无归档时给明确提示 + 接星星彩蛋，不白屏', async () => {
     hoisted.archives = [];
     const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity');
     expect(html).toContain('还没有机会记录');
+    expect(html).toContain('egg-stage');
+    expect(html).toContain('接住 5 颗星星');
   });
 
   it('OG 图走像素化端点', async () => {
     hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
     const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity');
     expect(html).toContain('/api/og-pixel?repo=o%2Fr');
+  });
+
+  it('展示去掉 owner，但卡片链接仍是完整名', async () => {
+    hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
+    const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity');
+    expect(html).toContain('<div class="title">r</div>'); // 只显示 repo
+    expect(html).toContain('href="https://github.com/o/r"'); // 链接完整
+  });
+
+  it('同名时保留 owner', async () => {
+    hoisted.archives = [{
+      date: '2026-12-02',
+      candidates: [
+        { ...CAND, fullName: 'foo/agent' },
+        { ...CAND, fullName: 'bar/agent', htmlUrl: 'https://github.com/bar/agent' },
+      ],
+    }];
+    const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity');
+    expect(html).toContain('<div class="title">foo/agent</div>');
+    expect(html).toContain('<div class="title">bar/agent</div>');
   });
 
   it('我的 Tab 保留旧面板入口（渐进迁移）', () => {

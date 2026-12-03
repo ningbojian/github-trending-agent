@@ -100,7 +100,7 @@ export function formatSearchReply(
     return '';
   }
   const allLines = items.map((item, i) =>
-    formatEntryLine(i + 1, item, summaries.get(item.fullName)),
+    formatEntryLine(i + 1, item, summaries.get(item.fullName), items.map(e => e.fullName)),
   );
   const full = buildReply(allLines, false);
   if (byteLength(full) <= MAX_TEXT_BYTES) {

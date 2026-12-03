@@ -11,6 +11,8 @@
  * - 仓库名来自抓取数据（GitHub 命名只允许字母数字 - _ .），URL 段原样拼接。
  */
 
+import { displayRepoName } from './repo-display.js';
+
 /** 换行与制表符：连续折叠为单个空格，保证展示文本恒为单行（不会破坏列表版式）。 */
 const WHITESPACE_RUN = /[\r\n\t]+/g;
 
@@ -40,15 +42,18 @@ export interface DisplayEntry {
 }
 
 /**
- * 单条一行：`1. owner/repo ★1234 (+567)（新上榜） — 中文简介 https://github.com/owner/repo`。
+ * 单条一行：`1. repo ★1234 (+567)（新上榜） — 中文简介 https://github.com/owner/repo`。
+ * 显示名默认去掉 owner（传 peerNames 时同名才保留）；链接始终用完整名，在行尾。
  * 无简介（缺失/空白）时省略破折号后段；链接始终在行尾，方便直接点开。
  */
 export function formatEntryLine(
   index: number,
   entry: DisplayEntry,
   summary?: string,
+  peerNames?: readonly string[],
 ): string {
-  let line = `${index}. ${singleLine(entry.fullName)} ★${entry.stars} (+${entry.starsDelta})`;
+  const shown = peerNames === undefined ? entry.fullName : displayRepoName(entry.fullName, peerNames);
+  let line = `${index}. ${singleLine(shown)} ★${entry.stars} (+${entry.starsDelta})`;
   if (entry.isNew) {
     line += '（新上榜）';
   }

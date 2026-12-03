@@ -35,7 +35,7 @@ describe('handleMyPanel', () => {
     state.sent.length = 0;
     await handleMyPanel(msg());
     const text = state.sent[0]?.[1] ?? '';
-    expect(text).toContain('https://ghtrending.cyou/api/panel?t=tok123');
+    expect(text).toContain('https://ghtrending.cyou/api/panel?view=mobile&t=tok123');
     expect(text).toContain('7 天');
   });
 
@@ -55,7 +55,7 @@ describe('panel base url', () => {
     state.sent.length = 0;
     try {
       await handleMyPanel(msg());
-      expect(state.sent[0]?.[1]).toContain('https://ghtrending.cyou/api/panel?t=tok123');
+      expect(state.sent[0]?.[1]).toContain('https://ghtrending.cyou/api/panel?view=mobile&t=tok123');
     } finally {
       if (previous === undefined) delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
       else process.env.VERCEL_PROJECT_PRODUCTION_URL = previous;

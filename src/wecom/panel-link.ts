@@ -29,7 +29,7 @@ export async function handleMyPanel(msg: InboundMessage): Promise<void> {
       msg.fromUserName,
       [
         '🔗 你的控制面板（7 天有效）：',
-        `${base}/api/panel?t=${encodeURIComponent(token)}`,
+        `${base}/api/panel?view=mobile&t=${encodeURIComponent(token)}`,
         '可以管理跟踪、看历史简报、收藏与订阅设置；随时发「我的面板」可重新获取。',
       ].join('\n'),
     );

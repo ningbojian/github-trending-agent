@@ -18,7 +18,8 @@ const ICONS: Record<string, string[]> = {
   gem: ['..DDDD..', '.DABBBAD', 'DABBBBBAD', 'DABBBBBAD', '.DABBABD', '..DABAD.', '...DD...', '........'],
   fire: ['...D....', '..DADD..', '.DABADD.', '.DABBAD.', 'DABBBBAD', 'DABBBAD.', '.DABAD..', '..DD....'],
   bookmark: ['.DDDDDD.', '.DBBBBD.', '.DBAABD.', '.DBAABD.', '.DBBBBD.', '.DAAABD.', '..DDDD..', '...DD...'],
-  person: ['..DDDD..', '.DAAAAD.', '.DABABD.', '.DAAAAD.', '.DABBAD.', 'DBBBBBBD', 'DBBBBBBD', '.DD..DD.'],
+  // 眼睛(y=2)和嘴(y=4)用 D 深墨色——之前和衣服同为 B 蓝，五官糊成一片显阴沉
+  person: ['..DDDD..', '.DAAAAD.', '.DADADD.', '.DAAAAD.', '.DADDAD.', 'DBBBBBBD', 'DBBBBBBD', '.DD..DD.'],
   wecom: ['..DDDD..', '.DABBBAD', 'DABBBBBAD', 'DABBBBBAD', '.DABBABD', '..DABAD.', '...DD...', '........'],
   email: ['DDDDDDDD', 'DBBBBBBD', 'DABBBBAD', 'DABBABAD', 'DABBBBAD', 'DBBBBBBD', 'DDDDDDDD', '........'],
 };

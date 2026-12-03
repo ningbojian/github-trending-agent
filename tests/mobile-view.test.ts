@@ -30,11 +30,11 @@ describe('移动端面板（v11 定稿）', () => {
     expect(html).toContain('class="tab on"');
   });
 
-  it('Tab 是底部固定导航，含像素图标与选中滑动动效', () => {
+  it('Tab 是底部工具栏格子（星露谷式），选中格凸起点亮', () => {
     const html = renderMobilePanel('u1', 'tok', 'opportunity', '');
     expect(html).toContain('position:fixed;bottom:0');
-    expect(html).toContain('tab.on::before'); // 选中指示条
-    expect(html).toContain('tab.on svg'); // 选中图标上浮
+    expect(html).toContain('.tab.on{background:#f4f1ea'); // 选中格亮底
+    expect(html).toContain('-4px 4px 0 var(--ink)'); // 硬边凸起投影
     expect(html).toContain('shape-rendering="crispEdges"'); // 像素图标
   });
 

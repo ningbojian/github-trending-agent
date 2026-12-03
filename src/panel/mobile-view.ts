@@ -18,17 +18,20 @@ const MOBILE_CSS = `
   body{margin:0;background:#e4e4e2;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);line-height:1.7;}
   .wrap{max-width:420px;margin:0 auto;background:var(--page);border-left:3px solid var(--ink);border-right:3px solid var(--ink);min-height:100vh;padding-bottom:64px;}
   .status{height:34px;display:flex;align-items:center;justify-content:space-between;padding:0 18px;font-size:12px;border-bottom:2px solid var(--ink);}
-  /* 底部固定导航：拇指可达；选中态用滑动指示条 + 图标上浮，不用整块反色 */
-  .tabs{display:flex;border-top:2px solid var(--ink);background:var(--card);position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:420px;z-index:20;}
-  .tab{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 0 7px;color:var(--muted);text-decoration:none;position:relative;transition:color .18s ease;}
-  .tab.on{color:var(--ink);}
-  /* 选中指示条：像素方块从左滑入（transition 而非 keyframes，切换时自然） */
-  .tab::before{content:"";position:absolute;top:-2px;left:50%;width:0;height:3px;background:var(--ink);transform:translateX(-50%);transition:width .22s cubic-bezier(.22,1,.36,1);}
-  .tab.on::before{width:36px;}
-  .tab svg{transition:transform .2s cubic-bezier(.34,1.56,.64,1);}
-  .tab.on svg{transform:translateY(-3px) scale(1.08);}
-  .tab .txt{font-size:11px;transition:font-weight .18s ease;}
+  /* 底部工具栏（星露谷式格子槽位）：硬边框 + 偏移阴影，选中格凸起点亮，未选中凹陷 */
+  .tabs{display:flex;gap:6px;padding:7px 8px 9px;border-top:3px solid var(--ink);background:#dcd8cf;position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:420px;z-index:20;}
+  .tab{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;height:54px;text-decoration:none;color:var(--muted);
+    background:#b9b4a8;border:2px solid var(--ink);
+    box-shadow:inset 3px 3px 0 rgba(26,28,44,.28), inset -2px -2px 0 rgba(255,255,255,.35);
+    transition:transform .12s steps(2), background .12s steps(2);}
+  .tab svg{opacity:.72;}
+  .tab .txt{font-size:10px;}
+  /* 选中：格子抬起 + 硬边投影 + 亮底，像游戏工具栏里被点亮的那格 */
+  .tab.on{background:#f4f1ea;color:var(--ink);transform:translate(-2px,-3px);
+    box-shadow:-4px 4px 0 var(--ink), inset 2px 2px 0 rgba(255,255,255,.6);}
+  .tab.on svg{opacity:1;}
   .tab.on .txt{font-weight:600;}
+  .tab:active{transform:translate(-1px,-1px);}
   .daylabel{margin:14px 12px 8px;font-size:12px;font-weight:600;color:var(--muted);display:flex;align-items:center;gap:8px;}
   .daylabel::after{content:"";flex:1;height:2px;background:#e5e5e5;}
   .list{padding:0 12px;}

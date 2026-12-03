@@ -44,11 +44,11 @@ export function githubCatSvg(size: number, color = '#1a1c2c'): string {
 /** H5 用：末尾页脚（仅像素猫，点击跳仓库）。 */
 export function githubCatFooterH5(): string {
   return `<div class="ghcat-foot"><a href="${escapeHtml(BRAND.repoUrl)}" target="_blank" rel="noopener" aria-label="GitHub 仓库">
-    ${githubCatSvg(20)}
+    ${githubCatSvg(12)}
   </a></div>`;
 }
 
-/** H5 用：末尾页脚的 CSS（20px 小点缀，不抢内容）。 */
+/** H5 用：末尾页脚的 CSS（12px 微点缀，凑近才看清的彩蛋）。 */
 export const GHCAT_CSS = `
   .ghcat-foot{display:flex;justify-content:center;padding:16px 0 20px;border-top:1px solid #e5e5e5;}
   .ghcat-foot a{display:inline-block;line-height:0;image-rendering:pixelated;}
@@ -58,7 +58,7 @@ export const GHCAT_CSS = `
 export function githubCatFooterEmail(muted: string): string {
   return `<tr><td align="center" style="padding:14px 20px 8px;border-top:1px solid ${muted};">
     <a href="${escapeHtml(BRAND.repoUrl)}" target="_blank" rel="noopener" aria-label="GitHub 仓库" style="display:inline-block;line-height:0;">
-      ${githubCatSvg(20)}
+      ${githubCatSvg(12)}
     </a>
   </td></tr>`;
 }

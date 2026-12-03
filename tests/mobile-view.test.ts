@@ -30,6 +30,14 @@ describe('移动端面板（v11 定稿）', () => {
     expect(html).toContain('class="tab on"');
   });
 
+  it('Tab 是底部固定导航，含像素图标与选中滑动动效', () => {
+    const html = renderMobilePanel('u1', 'tok', 'opportunity', '');
+    expect(html).toContain('position:fixed;bottom:0');
+    expect(html).toContain('tab.on::before'); // 选中指示条
+    expect(html).toContain('tab.on svg'); // 选中图标上浮
+    expect(html).toContain('shape-rendering="crispEdges"'); // 像素图标
+  });
+
   it('每个 Tab 页面末尾都有可点击的 GitHub 像素猫', () => {
     for (const tab of ['opportunity', 'trending', 'favorites', 'account']) {
       const html = renderMobilePanel('u1', 'tok', tab, '');

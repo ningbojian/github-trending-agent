@@ -16,13 +16,19 @@ const MOBILE_CSS = `
   :root{color-scheme:light;--page:#FAFAF9;--card:#fff;--ink:#1a1c2c;--muted:#6b6b78;--red:#c0392b;--blue:#2563eb;}
   *{box-sizing:border-box;}
   body{margin:0;background:#e4e4e2;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);line-height:1.7;}
-  .wrap{max-width:420px;margin:0 auto;background:var(--page);border-left:3px solid var(--ink);border-right:3px solid var(--ink);min-height:100vh;}
+  .wrap{max-width:420px;margin:0 auto;background:var(--page);border-left:3px solid var(--ink);border-right:3px solid var(--ink);min-height:100vh;padding-bottom:64px;}
   .status{height:34px;display:flex;align-items:center;justify-content:space-between;padding:0 18px;font-size:12px;border-bottom:2px solid var(--ink);}
-  .tabs{display:flex;border-bottom:2px solid var(--ink);background:var(--card);position:sticky;top:0;z-index:5;}
-  .tab{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:9px 0 8px;border-right:2px solid var(--ink);color:var(--muted);text-decoration:none;}
-  .tab:last-child{border-right:none;}
-  .tab.on{background:var(--ink);color:#fff;}
-  .tab .txt{font-size:11px;}
+  /* 底部固定导航：拇指可达；选中态用滑动指示条 + 图标上浮，不用整块反色 */
+  .tabs{display:flex;border-top:2px solid var(--ink);background:var(--card);position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:420px;z-index:20;}
+  .tab{flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 0 7px;color:var(--muted);text-decoration:none;position:relative;transition:color .18s ease;}
+  .tab.on{color:var(--ink);}
+  /* 选中指示条：像素方块从左滑入（transition 而非 keyframes，切换时自然） */
+  .tab::before{content:"";position:absolute;top:-2px;left:50%;width:0;height:3px;background:var(--ink);transform:translateX(-50%);transition:width .22s cubic-bezier(.22,1,.36,1);}
+  .tab.on::before{width:36px;}
+  .tab svg{transition:transform .2s cubic-bezier(.34,1.56,.64,1);}
+  .tab.on svg{transform:translateY(-3px) scale(1.08);}
+  .tab .txt{font-size:11px;transition:font-weight .18s ease;}
+  .tab.on .txt{font-weight:600;}
   .daylabel{margin:14px 12px 8px;font-size:12px;font-weight:600;color:var(--muted);display:flex;align-items:center;gap:8px;}
   .daylabel::after{content:"";flex:1;height:2px;background:#e5e5e5;}
   .list{padding:0 12px;}

@@ -36,6 +36,10 @@ vi.mock('../src/panel/click', () => ({ loadUserClicks: hoisted.loadUserClicks })
 vi.mock('../src/agent/cooccurrence', () => ({
   loadCooccurringRepos: hoisted.loadCooccurringRepos,
 }));
+// 归档是展示增强，测试里 stub 掉避免 db mock 没有 insert 产生噪音
+vi.mock('../src/agent/association-archive', () => ({
+  writeAssociationArchive: vi.fn(async () => {}),
+}));
 vi.mock('../src/db/client', () => ({
   db: () => ({
     select: () => ({

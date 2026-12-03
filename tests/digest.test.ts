@@ -963,6 +963,54 @@ describe('buildDigestNewsFromSnapshot — news 卡片', () => {
 
     expect(entries.map((entry) => entry.fullName)).toEqual(['s/1', 's/2', 's/3', 's/4']);
   });
+
+  it('个性化：机会在前 + 热榜补足 + 末尾固定 H5 入口，共 8 篇', async () => {
+    const items = Array.from({ length: 10 }, (_, i) =>
+      makeSnapshotItem(`s/${i}`, { starsDelta: 1000 - i }),
+    );
+    const { articles, entries } = await buildDigestNewsFromSnapshot(
+      makeSub({ preferences: { languages: [], keywords: [], digestCount: 20 } }),
+      { date: '2026-10-28', dataDate: null, abstract: null, items },
+      {
+        personalized: {
+          opportunities: [
+            { fullName: 'opp/a', description: '机会 A', stars: 100,
+              htmlUrl: 'https://github.com/opp/a' },
+            { fullName: 'opp/b', description: '机会 B', stars: 200,
+              htmlUrl: 'https://github.com/opp/b' },
+          ],
+          panelUrl: 'https://ghtrending.cyou/api/panel?view=mobile&t=tok',
+        },
+      },
+    );
+
+    expect(articles).toHaveLength(8);
+    // 前 2 篇是机会，接着 5 篇热榜，最后 1 篇入口
+    expect(entries.slice(0, 2).map((e) => e.fullName)).toEqual(['opp/a', 'opp/b']);
+    expect(articles[7].title).toContain('打开完整面板');
+    expect(articles[7].url).toContain('view=mobile');
+    // 机会不和热榜重复占名额
+    expect(entries.filter((e) => e.fullName === 'opp/a')).toHaveLength(1);
+  });
+
+  it('个性化降级：无机会时全热榜 7 篇 + 入口', async () => {
+    const items = Array.from({ length: 10 }, (_, i) =>
+      makeSnapshotItem(`s/${i}`, { starsDelta: 1000 - i }),
+    );
+    const { articles } = await buildDigestNewsFromSnapshot(
+      makeSub({ preferences: { languages: [], keywords: [], digestCount: 20 } }),
+      { date: '2026-10-28', dataDate: null, abstract: null, items },
+      {
+        personalized: {
+          opportunities: [],
+          panelUrl: 'https://ghtrending.cyou/api/panel?view=mobile&t=tok',
+        },
+      },
+    );
+
+    expect(articles).toHaveLength(8);
+    expect(articles[7].title).toContain('打开完整面板');
+  });
 });
 
 describe('pushDigests — news 主格式与纯文本兜底', () => {

@@ -400,6 +400,7 @@ async function renderOverview(
     ${chips ? `<div class="p-chips">${chips}</div>` : ''}
     ${insight ? `<div class="p-taste">💡 ${escapeHtml(insight)}</div>` : ''}
     <div class="p-actions">
+      <a class="p-btn" href="${href(token, { view: 'mobile' })}">新版面板 →</a>
       <a class="p-btn" href="${href(token, { view: 'settings' })}">调整设置</a>
       ${subscriptionToggle(token, 'overview', sub !== undefined, active)}
     </div>
@@ -1307,6 +1308,43 @@ export default async function handler(
     return;
   }
 
+  // OG 图像素化：/api/panel?view=og-pixel&repo=owner/repo
+  // 合并在 panel.ts 里而非独立端点——Hobby 套餐 12 个函数已满，不能新增。
+  // 服务端 fetch 不受 CORS 限制；降采样到 16x16 再最近邻放大到 128x128。
+  // 失败降级为程序化像素图，绝不让卡片挂掉。
+  if (queryParam(req, 'view') === 'og-pixel') {
+    const rawRepo = req.query?.repo;
+    const repo = normalizeRepo(typeof rawRepo === 'string' ? rawRepo : '');
+    if (repo === null) {
+      res.status(400);
+      res.send('invalid repo');
+      return;
+    }
+    try {
+      const upstream = await fetch(`https://opengraph.githubassets.com/1/${repo}`, {
+        signal: AbortSignal.timeout(8000),
+        headers: { 'user-agent': 'ghtrending-agent/1.0' },
+      });
+      if (!upstream.ok) throw new Error(`upstream ${upstream.status}`);
+      const input = Buffer.from(await upstream.arrayBuffer());
+      const { pixelateOgImage } = await import('../src/panel/og-pixel.js');
+      const png = await pixelateOgImage(input);
+      res.setHeader('content-type', 'image/png');
+      res.setHeader('cache-control', 'public, max-age=604800, s-maxage=604800');
+      res.status(200);
+      res.send(png);
+    } catch (err) {
+      console.warn('[og-pixel] failed:', err instanceof Error ? err.message : err);
+      // 降级：1x1 透明 PNG（卡片 img 会显示空框但不破版；比假图更诚实）
+      res.setHeader('content-type', 'image/png');
+      res.setHeader('cache-control', 'public, max-age=86400');
+      res.status(200);
+      const { FALLBACK_PNG } = await import('../src/panel/og-pixel.js');
+      res.send(FALLBACK_PNG);
+    }
+    return;
+  }
+
   // 推送短链：用户从企微卡片点进仓库时走这里。用独立的 click token（绑定 repo），
   // 不走下面的 panel token 校验——两者用途与有效期不同。async 写点击，不阻塞跳转。
   if (queryParam(req, 'view') === 'go') {
@@ -1360,6 +1398,17 @@ export default async function handler(
 
   const userid = parsed.userid;
   const view = queryParam(req, 'view') || 'overview';
+
+  // 移动端面板（v11 定稿）：独立样式 + 机会时间流，不复用旧面板缓存/主题。
+  // 旧视图照常工作，通过「我的」Tab 里的链接渐进迁移。
+  if (view === 'mobile') {
+    const { renderMobilePanelAsync } = await import('../src/panel/mobile-view.js');
+    const html = await renderMobilePanelAsync(userid, token, queryParam(req, 'tab'));
+    res.status(200);
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    res.send(html);
+    return;
+  }
 
   // 30 秒短缓存：同一页面连点/返回直接回 HTML，连天气和 DB 都不用碰。
   // 带查询参数的视图（搜索 q、历史 date）不缓存。

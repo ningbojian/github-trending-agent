@@ -1,6 +1,9 @@
 import { and, eq, isNull, or, sql, type SQL } from 'drizzle-orm';
 import { productionBaseUrl } from '../http/base-url.js';
 import { buildClickLink } from '../panel/click.js';
+import { signPanelToken } from '../panel/token.js';
+import { getPanelVersion } from '../panel/version.js';
+import { buildAssociations } from './association.js';
 import { db } from '../db/client.js';
 import { repos, searchCaches, subscribers, trendingEntries } from '../db/schema.js';
 import { loadStarredNames } from '../github/starred-names.js';
@@ -381,17 +384,64 @@ export async function buildDigestNewsFromSnapshot(
   snapshot: DigestSnapshot,
   options: {
     accept?: (item: DigestSnapshotItem) => boolean;
+    /** 个性化推送：机会优先 + 热榜补足 + 末尾 H5 入口（共 8 条）。 */
+    personalized?: {
+      opportunities: Array<{
+        fullName: string;
+        description: string | null;
+        stars: number;
+        htmlUrl: string;
+      }>;
+      panelUrl: string;
+    };
   } = {},
 ): Promise<{ articles: NewsArticle[]; entries: { fullName: string }[] }> {
   const { languages, keywords, topics, digestCount } = normalizePreferences(sub.preferences);
-  const selected = selectEntriesForPreferences(
+  const trending = selectEntriesForPreferences(
     snapshot.items,
     { languages, keywords, topics, digestCount },
     DEFAULT_DIGEST_COUNT,
     options.accept,
-  ).slice(0, NEWS_MAX_ARTICLES);
+  );
 
+  // 个性化分流：机会在前（最多 3 条）+ 热榜补足 + 末尾固定 H5 入口。
+  // 无机会（新用户/无行为）→ 全热榜 7 条 + 入口，天然降级。
+  // 入口位置固定是产品决定——用户要「知道去哪找」，不轮播。
+  const personal = options.personalized;
+  const opportunityCount = Math.min(personal?.opportunities.length ?? 0, 3);
+  const trendingCount = Math.max(0, NEWS_MAX_ARTICLES - 1 - opportunityCount);
+  const opportunityNames = new Set(
+    (personal?.opportunities ?? []).map((o) => o.fullName.toLowerCase()),
+  );
   const byName = new Map(snapshot.items.map((item) => [item.fullName, item]));
+
+  // 机会条目补成 snapshot item 形状，让下游 buildNewsArticles 统一处理。
+  const opportunityItems: DigestSnapshotItem[] = (personal?.opportunities ?? [])
+    .slice(0, 3)
+    .map((o) => {
+      const fromSnapshot = byName.get(o.fullName);
+      return {
+        fullName: o.fullName,
+        description: o.description,
+        stars: o.stars,
+        htmlUrl: o.htmlUrl,
+        starsDelta: fromSnapshot?.starsDelta ?? 0,
+        isNew: fromSnapshot?.isNew ?? false,
+        language: fromSnapshot?.language ?? null,
+        topics: fromSnapshot?.topics ?? [],
+        summary: o.description ?? undefined,
+        short: o.description ?? undefined,
+      };
+    });
+  const selected = personal
+    ? [
+        ...opportunityItems,
+        ...trending
+          .filter((t) => !opportunityNames.has(t.fullName.toLowerCase()))
+          .slice(0, trendingCount),
+      ]
+    : trending.slice(0, NEWS_MAX_ARTICLES);
+
   // 企微推送的链接走短链：点一下记一次真实 attention（+ 曝光去重）。
   // 本地/无生产域名时回退裸 GitHub，保证卡片永远点得开。
   const base = productionBaseUrl();
@@ -402,7 +452,7 @@ export async function buildDigestNewsFromSnapshot(
     }
     return buildClickLink(base, sub.wecomUserid, entry.fullName);
   };
-  const articles = buildNewsArticles(
+  let articles = buildNewsArticles(
     selected.map((item) => ({
       fullName: item.fullName,
       stars: item.stars,
@@ -414,6 +464,19 @@ export async function buildDigestNewsFromSnapshot(
     })),
     { htmlUrlOf: linkOf },
   );
+
+  // 末尾固定 H5 面板入口卡（位置固定是产品决定，用户要「知道去哪找」）。
+  // 入口卡的 url 走面板 token 短链，不记 repo 点击。
+  if (personal && articles.length < NEWS_MAX_ARTICLES) {
+    articles = [
+      ...articles,
+      {
+        title: '打开完整面板 → 看全部机会与历史',
+        description: '每天的机会 · 热榜 · 收藏，都在里面',
+        url: personal.panelUrl,
+      },
+    ].slice(0, NEWS_MAX_ARTICLES);
+  }
 
   return {
     articles,
@@ -866,10 +929,35 @@ export async function pushDigests(
         note('dedup-before', String(snapshot.items.length));
         note('dedup-after', String(pool.length));
         newsSource = { snapshot, pool };
+
+        // 个性化分流：有行为的用户先生成机会（3 条，缓存/归档一天一次），
+        // 无行为的用户 buildAssociations 自然返回空 → 全热榜，无需额外判断。
+        type Personalized = NonNullable<Parameters<typeof buildDigestNewsFromSnapshot>[2]>['personalized'];
+        let personalized: Personalized;
+        const digestBase = productionBaseUrl();
+        if (digestBase !== null && sub.wecomUserid !== undefined && sub.wecomUserid !== '') {
+          try {
+            const opportunities = await buildAssociations(sub.wecomUserid, { limit: 3, now });
+            const version = await getPanelVersion(sub.wecomUserid);
+            const panelToken = signPanelToken(sub.wecomUserid, version, now);
+            personalized = {
+              opportunities: opportunities.map((o) => ({
+                fullName: o.fullName,
+                description: o.description,
+                stars: o.stars,
+                htmlUrl: o.htmlUrl,
+              })),
+              panelUrl: `${digestBase}/api/panel?view=mobile&t=${encodeURIComponent(panelToken)}`,
+            };
+            note('personalized', `opportunities ${opportunities.length}`);
+          } catch (err) {
+            console.warn('[digest] personalized build failed:', err instanceof Error ? err.message : err);
+          }
+        }
         const news = await buildDigestNewsFromSnapshot(
           sub,
           { ...snapshot, items: pool },
-          { accept },
+          { accept, personalized },
         );
         articles = news.articles;
         entries = news.entries;

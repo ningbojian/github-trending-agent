@@ -6,7 +6,9 @@ import { loadAttention, type AttentionEntry } from './attention.js';
 import {
   readAssociationCache,
   writeAssociationCache,
+  type CachedCandidate,
 } from './association-cache.js';
+import { writeAssociationArchive } from './association-archive.js';
 import { loadCooccurringRepos } from './cooccurrence.js';
 
 /**
@@ -195,10 +197,25 @@ export async function buildAssociations(
   const ranked = candidates.sort((a, b) => b.score - a.score);
   if (ranked.length === 0) return [];
 
+  // 同一份结果写两处：短期缓存（省钱）+ 长期归档（H5 时间流回看）。
+  // 显式主题（主动引导的回答）是当次探索，不入档——否则会污染历史。
+  const persist = async (result: AssociationCandidate[]): Promise<void> => {
+    const cached: CachedCandidate[] = result.map((c) => ({
+      fullName: c.fullName,
+      description: c.description,
+      stars: c.stars,
+      htmlUrl: c.htmlUrl,
+      matchedTheme: c.matchedTheme,
+      score: c.score,
+    }));
+    await writeAssociationCache(userid, cached, now);
+    if (extraThemes.length === 0) await writeAssociationArchive(userid, cached, now);
+  };
+
   // 省钱第一层：规则层已明显领先（或候选不够挑）→ 直接出，不发 LLM 请求。
   if (shouldSkipLlm(ranked, limit)) {
     const result = ranked.slice(0, limit).map(withRuleReason);
-    await writeAssociationCache(userid, result, now);
+    await persist(result);
     return result;
   }
 
@@ -212,7 +229,7 @@ export async function buildAssociations(
   const result =
     (await rerankBySemantics(semanticPool, seenRepos, limit)) ??
     ranked.slice(0, limit).map(withRuleReason);
-  await writeAssociationCache(userid, result, now);
+  await persist(result);
   return result;
 }
 

@@ -1,0 +1,68 @@
+import { describe, expect, it, vi } from 'vitest';
+
+const hoisted = vi.hoisted(() => ({
+  archives: [] as Array<{ date: string; candidates: Array<Record<string, unknown>> }>,
+}));
+
+vi.mock('../src/agent/association-archive', () => ({
+  readAssociationArchives: vi.fn(async () => hoisted.archives),
+}));
+
+import { renderMobilePanel, renderMobilePanelAsync } from '../src/panel/mobile-view.js';
+
+const CAND = {
+  fullName: 'o/r',
+  description: '一个测试仓库',
+  stars: 42000,
+  htmlUrl: 'https://github.com/o/r',
+  matchedTheme: 'agent',
+  score: 1,
+};
+
+describe('移动端面板（v11 定稿）', () => {
+  it('4 个 Tab，当前 Tab 高亮', () => {
+    const html = renderMobilePanel('u1', 'tok', 'opportunity', '');
+    expect(html).toContain('机会');
+    expect(html).toContain('热榜');
+    expect(html).toContain('收藏');
+    expect(html).toContain('我的');
+    expect(html).toContain('tab=opportunity');
+    expect(html).toContain('class="tab on"');
+  });
+
+  it('机会页按日期分组，今天的标签是「今天」', async () => {
+    hoisted.archives = [
+      { date: new Date().toISOString().slice(0, 10), candidates: [CAND] },
+      { date: '2026-12-02', candidates: [CAND] },
+    ];
+    const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity');
+    expect(html).toContain('今天');
+    expect(html).toContain('2026-12-02');
+    expect(html).toContain('o/r');
+  });
+
+  it('无归档时给明确提示，不白屏', async () => {
+    hoisted.archives = [];
+    const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity');
+    expect(html).toContain('还没有机会记录');
+  });
+
+  it('OG 图走像素化端点', async () => {
+    hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
+    const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity');
+    expect(html).toContain('/api/og-pixel?repo=o%2Fr');
+  });
+
+  it('我的 Tab 保留旧面板入口（渐进迁移）', () => {
+    const html = renderMobilePanel('u1', 'tok', 'account', '');
+    expect(html).toContain('历史简报');
+    expect(html).toContain('view=history');
+    expect(html).toContain('设置');
+  });
+
+  it('非法 tab 回落到机会', () => {
+    const html = renderMobilePanel('u1', 'tok', 'evil<script>', '');
+    expect(html).toContain('class="tab on"');
+    expect(html).not.toContain('evil<script>');
+  });
+});

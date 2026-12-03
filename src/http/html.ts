@@ -10,7 +10,7 @@ import { BRAND, BRAND_FAVICON, BRAND_ICON_SVG, GITHUB_MARK_SVG } from '../brand.
 export interface HtmlResponse {
   status(code: number): HtmlResponse;
   setHeader(name: string, value: string): HtmlResponse | void;
-  send(body: string): unknown;
+  send(body: string | Buffer): unknown;
 }
 
 /** 转义 HTML 文本与属性值（引号一并转义，可安全用于 href/title）。 */

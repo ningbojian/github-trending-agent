@@ -76,6 +76,7 @@ import {
   clearPending,
   interpretConfirmation,
   interpretKeyword,
+  parseInterest,
   readPending,
   setPending,
   suggestionText,
@@ -162,6 +163,29 @@ describe('pending 存取', () => {
   it('清空 → 删除整行', async () => {
     await clearPending('u1');
     expect(state.deletes).toEqual(['pending:v1:u1']);
+  });
+});
+
+describe('parseInterest — 把「机会」反问的回答解析成主题', () => {
+  it('命中选择方向时展开成关键词', () => {
+    const terms = parseInterest('Agent');
+    expect(terms).toContain('agent');
+    expect(terms).toContain('rag');
+    expect(terms.length).toBeGreaterThan(1);
+  });
+
+  it('中文别名同样命中', () => {
+    expect(parseInterest('大模型')).toContain('llm');
+    expect(parseInterest('数据库')).toContain('postgres');
+  });
+
+  it('自由关键词按标点切分', () => {
+    expect(parseInterest('codegraph, memory')).toEqual(['codegraph', 'memory']);
+  });
+
+  it('空回答返回空数组', () => {
+    expect(parseInterest('   ')).toEqual([]);
+    expect(parseInterest('')).toEqual([]);
   });
 });
 

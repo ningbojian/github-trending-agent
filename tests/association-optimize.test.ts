@@ -5,6 +5,7 @@ const hoisted = vi.hoisted(() => ({
   cacheRead: vi.fn(async () => null as unknown),
   cacheWrite: vi.fn(async () => {}),
   loadUserClicks: vi.fn(async () => [] as unknown[]),
+  loadCooccurringRepos: vi.fn(async () => [] as unknown[]),
   selectCalls: 0,
   reposRows: [] as Array<{
     fullName: string;
@@ -13,6 +14,13 @@ const hoisted = vi.hoisted(() => ({
     htmlUrl: string;
   }>,
   favRows: [] as Array<{ fullName: string; createdAt: Date }>,
+  cooccurRows: [] as Array<{
+    fullName: string;
+    description: string | null;
+    stars: number;
+    htmlUrl: string;
+    count: number;
+  }>,
 }));
 
 vi.mock('../src/agent/llm', () => ({ generateObjectSafe: hoisted.generateObjectSafe }));
@@ -25,6 +33,9 @@ vi.mock('../src/agent/association-cache', async (importOriginal) => {
   };
 });
 vi.mock('../src/panel/click', () => ({ loadUserClicks: hoisted.loadUserClicks }));
+vi.mock('../src/agent/cooccurrence', () => ({
+  loadCooccurringRepos: hoisted.loadCooccurringRepos,
+}));
 vi.mock('../src/db/client', () => ({
   db: () => ({
     select: () => ({
@@ -68,6 +79,8 @@ beforeEach(() => {
   hoisted.loadUserClicks.mockResolvedValue([]);
   hoisted.reposRows = [];
   hoisted.favRows = [];
+  hoisted.loadCooccurringRepos.mockReset();
+  hoisted.loadCooccurringRepos.mockResolvedValue([]);
   hoisted.selectCalls = 0;
 });
 
@@ -144,5 +157,84 @@ describe('buildAssociations — 省钱链路', () => {
     expect(listed).toHaveLength(21);
     expect(prompt).not.toContain('x'.repeat(61));
     expect(prompt).toContain('与他关注领域相关、且他还不知道');
+  });
+
+  it('历史共现补充候选：无字面命中时也能出结果', async () => {
+    hoisted.favRows = [{ fullName: 'o/agent-anchor', createdAt: now }];
+    // 字面候选池里没有任何匹配主题的行（描述都是无关词）
+    hoisted.reposRows = [
+      {
+        fullName: 'o/unrelated',
+        description: 'totally unrelated project',
+        stars: 5000,
+        htmlUrl: 'https://github.com/o/unrelated',
+      },
+    ];
+    hoisted.loadCooccurringRepos.mockResolvedValue([
+      {
+        fullName: 'o/cooccur-one',
+        description: 'a repo seen on the same trending day',
+        stars: 8000,
+        htmlUrl: 'https://github.com/o/cooccur-one',
+        count: 4,
+      },
+    ]);
+
+    const result = await buildAssociations('u1', { now, limit: 3 });
+    expect(result.map((c) => c.fullName)).toContain('o/cooccur-one');
+    expect(hoisted.loadCooccurringRepos).toHaveBeenCalledWith(
+      expect.arrayContaining(['o/agent-anchor']),
+      now,
+    );
+  });
+
+  it('共现仓库不覆盖字面命中，也不重复已看过的', async () => {
+    hoisted.favRows = [{ fullName: 'o/agent-anchor', createdAt: now }];
+    hoisted.reposRows = [
+      {
+        fullName: 'o/agent-direct',
+        description: 'agent skills for developers',
+        stars: 5000,
+        htmlUrl: 'https://github.com/o/agent-direct',
+      },
+    ];
+    hoisted.loadCooccurringRepos.mockResolvedValue([
+      {
+        fullName: 'o/agent-anchor',
+        description: 'already favorited',
+        stars: 9000,
+        htmlUrl: 'https://github.com/o/agent-anchor',
+        count: 5,
+      },
+      {
+        fullName: 'o/agent-direct',
+        description: 'duplicate of literal hit',
+        stars: 9000,
+        htmlUrl: 'https://github.com/o/agent-direct',
+        count: 5,
+      },
+    ]);
+
+    const result = await buildAssociations('u1', { now, limit: 3 });
+    const names = result.map((c) => c.fullName);
+    expect(names).toContain('o/agent-direct');
+    expect(names.filter((n) => n === 'o/agent-direct')).toHaveLength(1);
+    expect(names).not.toContain('o/agent-anchor');
+  });
+
+  it('LLM prompt 带 few-shot 案例（两正一反）', async () => {
+    hoisted.favRows = [{ fullName: 'o/agent-anchor', createdAt: now }];
+    hoisted.reposRows = Array.from({ length: 25 }, (_, i) => ({
+      fullName: `o/agent-${i}`,
+      description: 'x'.repeat(200),
+      stars: 5000,
+      htmlUrl: `https://github.com/o/agent-${i}`,
+    }));
+    await buildAssociations('u1', { now, limit: 3 });
+
+    const prompt = String(hoisted.generateObjectSafe.mock.calls[0]![1]);
+    expect(prompt).toContain('反例：superpowers');
+    expect(prompt).toContain('正例：OpenViking');
+    expect(prompt).toContain('正例：codegraph');
   });
 });

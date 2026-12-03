@@ -60,6 +60,7 @@ const pendingMock = vi.hoisted(() => ({
   handlePendingReply: vi.fn(),
   askSubscribeKeyword: vi.fn(),
   handleKeywordReply: vi.fn(),
+  handleInterestReply: vi.fn(),
 }));
 
 vi.mock('../src/agent/pending', async (importOriginal) => {
@@ -75,6 +76,11 @@ vi.mock('../src/wecom/pending', () => ({
   handlePendingReply: pendingMock.handlePendingReply,
   askSubscribeKeyword: pendingMock.askSubscribeKeyword,
   handleKeywordReply: pendingMock.handleKeywordReply,
+}));
+
+vi.mock('../src/agent/association-command', () => ({
+  handleAssociation: vi.fn(),
+  handleInterestReply: pendingMock.handleInterestReply,
 }));
 
 function makeMsg(overrides: Partial<InboundMessage> = {}): InboundMessage {
@@ -780,5 +786,30 @@ describe('多轮状态（pending）', () => {
 
     expect(pendingMock.handleKeywordReply).not.toHaveBeenCalled();
     expect(searchHandler).toHaveBeenCalledTimes(1);
+  });
+
+  it('interest 待办 + 自由文本 → 消费为关注方向，不再走搜索', async () => {
+    pendingMock.readPending.mockResolvedValue({
+      kind: 'interest',
+      at: '2026-12-03T01:00:00.000Z',
+    });
+
+    await routeMessage(makeMsg({ content: 'Agent 记忆' }));
+
+    expect(pendingMock.clearPending).toHaveBeenCalledWith('alice');
+    expect(pendingMock.handleInterestReply).toHaveBeenCalledTimes(1);
+    expect(searchHandler).not.toHaveBeenCalled();
+  });
+
+  it('interest 待办 + 命令词 → 清待办后按新命令执行，不吞命令', async () => {
+    pendingMock.readPending.mockResolvedValue({
+      kind: 'interest',
+      at: '2026-12-03T01:00:00.000Z',
+    });
+
+    await routeMessage(makeMsg({ content: '帮助' }));
+
+    expect(pendingMock.handleInterestReply).not.toHaveBeenCalled();
+    expect(helpHandler).toHaveBeenCalledTimes(1);
   });
 });

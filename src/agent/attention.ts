@@ -37,9 +37,22 @@ export function decayWeight(createdAt: Date, now: Date = new Date()): number {
 }
 
 /**
- * 合成注意力画像：用户点击（UA 过滤后）+ 收藏，按 repo 聚合。
- * 收藏无时间戳粒度（favorites.createdAt 有），同样套衰减。
- * 同一 repo 多次点击 → 权重累加（体现强度），但 seen 只置一次。
+ * 会话数的温和强度加成：1 + 0.2 * ln(sessions)。
+ *
+ * 为什么是对数而非线性：隔天回访说明兴趣持续，但回访 10 次不该压过
+ * 其它所有信号——线性累加会让「反复点一个仓库」变成噪音放大器。
+ * sessions=1→1.0、2→1.14、5→1.32，强度有体现但不喧宾夺主。
+ */
+export function sessionBoost(sessions: number): number {
+  return 1 + 0.2 * Math.log(Math.max(1, sessions));
+}
+
+/**
+ * 合成注意力画像：用户点击（已按会话折叠）+ 收藏，按 repo 聚合。
+ * - 点击：每个 repo 用「最近一次会话时间」算衰减（昨天的行为不被今天覆盖），
+ *   再乘会话数的对数加成（保留持续兴趣的强度）。
+ * - 收藏：同样套衰减；同 repo 既有点击又有收藏 → 权重相加、source=both。
+ * - seen 只置一次——它表示「看过」，与点了几次无关。
  */
 export async function loadAttention(
   userid: string,
@@ -72,7 +85,11 @@ export async function loadAttention(
   };
 
   for (const click of clicks) {
-    add(click.repo, decayWeight(click.createdAt, now), 'click');
+    add(
+      click.repo,
+      decayWeight(click.createdAt, now) * sessionBoost(click.sessions),
+      'click',
+    );
   }
   for (const fav of favs) {
     add(fav.fullName, decayWeight(fav.createdAt, now), 'favorite');

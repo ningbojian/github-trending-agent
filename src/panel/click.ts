@@ -1,5 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { env } from '../config.js';
 import { db } from '../db/client.js';
 import { repoClicks } from '../db/schema.js';
@@ -152,9 +152,17 @@ export function buildClickLink(
 }
 
 /**
- * 记录一次点击。UA 原样入库（仅用于过滤假点击），去重交给分析层。
- * 写失败只记日志——采集永远不能影响跳转。
+ * 采集去抖窗口：同一用户 + 同一仓库，60 秒内的重复点击只记第一条。
+ *
+ * 为什么必须在采集层做：微信「未备案」拦截页会让用户点一次卡片、再点一次
+ * 「继续访问」，浏览器因此两次请求同一个短链——服务端会记成两次真实兴趣。
+ * 画像层再怎么折叠也救不回被污染的原始流水，且流水是全链路的唯一真相源。
+ *
+ * 用一条原子 INSERT ... WHERE NOT EXISTS 完成，不是「先查再写」——
+ * 后者在并发点击下仍会双写。失败只记日志：采集永远不能影响跳转。
  */
+export const CLICK_DEDUP_WINDOW_MS = 60_000;
+
 export async function recordClick(input: {
   userid: string;
   repo: string;
@@ -162,13 +170,20 @@ export async function recordClick(input: {
   now?: Date;
 }): Promise<void> {
   try {
-    await db().insert(repoClicks).values({
-      userHash: hashUseridStrong(input.userid),
-      repo: normalizeRepo(input.repo) ?? input.repo.toLowerCase(),
-      source: 'wechat',
-      ua: input.ua.slice(0, 500),
-      createdAt: input.now ?? new Date(),
-    });
+    const userHash = hashUseridStrong(input.userid);
+    const repo = normalizeRepo(input.repo) ?? input.repo.toLowerCase();
+    const now = input.now ?? new Date();
+    const cutoff = new Date(now.getTime() - CLICK_DEDUP_WINDOW_MS);
+    await db().execute(sql`
+      insert into repo_clicks (user_hash, repo, source, ua, created_at)
+      select ${userHash}, ${repo}, 'wechat', ${input.ua.slice(0, 500)}, ${now}
+      where not exists (
+        select 1 from repo_clicks
+        where user_hash = ${userHash}
+          and repo = ${repo}
+          and created_at > ${cutoff}
+      )
+    `);
   } catch (err) {
     console.error('[click] write failed:', err instanceof Error ? err.message : err);
   }
@@ -181,19 +196,60 @@ export function isRealUserClick(ua: string): boolean {
   return WECHAT_UA.test(ua);
 }
 
-/** 供 attention 层查询：某用户的真实点击（已按 UA 过滤）。 */
-export async function loadUserClicks(userid: string): Promise<
-  Array<{ repo: string; createdAt: Date }>
-> {
+/**
+ * 画像层会话窗口：同一 repo 的两次点击间隔超过 30 分钟才算新会话。
+ *
+ * 采集层的 60 秒窗口挡掉的是备案页那种秒级抖动；这里的 30 分钟挡掉的是
+ * 「同一屏里来回点几次」，但保留「隔天再翻回来看」——后者是真实持续兴趣。
+ */
+export const CLICK_SESSION_GAP_MS = 30 * 60 * 1000;
+
+export interface UserClickSession {
+  repo: string;
+  /** 会话里最后一次点击的时间——决定新鲜度。 */
+  createdAt: Date;
+  /** 这个 repo 一共几次独立会话——决定兴趣强度（温和加成用）。 */
+  sessions: number;
+}
+
+/**
+ * 供 attention 层查询：某用户的真实点击，已按 UA 过滤 + 会话折叠。
+ *
+ * 折叠规则：按 repo 分组、按时间排序，间隔 ≤ CLICK_SESSION_GAP_MS 的连续点击
+ * 合并为一个会话；返回每个会话的最后时间点 + 该 repo 的会话总数。
+ * 原始流水仍全留在 repo_clicks 里，这里只是读时聚合，可追溯、不丢数据。
+ */
+export async function loadUserClicks(userid: string): Promise<UserClickSession[]> {
   try {
     const rows = await db()
       .select({ repo: repoClicks.repo, ua: repoClicks.ua, createdAt: repoClicks.createdAt })
       .from(repoClicks)
       .where(eq(repoClicks.userHash, hashUseridStrong(userid)))
       .orderBy(repoClicks.createdAt);
-    return rows
+    const real = rows
       .filter((r) => isRealUserClick(r.ua))
       .map((r) => ({ repo: r.repo, createdAt: r.createdAt }));
+
+    const byRepo = new Map<string, UserClickSession>();
+    for (const click of real) {
+      const prev = byRepo.get(click.repo);
+      if (
+        prev !== undefined &&
+        click.createdAt.getTime() - prev.createdAt.getTime() <= CLICK_SESSION_GAP_MS
+      ) {
+        // 同一会话：更新时间到最新，会话数不增加
+        prev.createdAt = click.createdAt;
+        continue;
+      }
+      // 新会话（或该 repo 第一次出现）
+      if (prev === undefined) {
+        byRepo.set(click.repo, { repo: click.repo, createdAt: click.createdAt, sessions: 1 });
+      } else {
+        prev.sessions += 1;
+        prev.createdAt = click.createdAt;
+      }
+    }
+    return [...byRepo.values()];
   } catch (err) {
     // 迁移未应用 / 表暂时不可用时：降级为「没有点击信号」，让收藏撑住联想。
     // 采集是辅助信号，绝不能因为读不到它就把整个联想功能打挂。

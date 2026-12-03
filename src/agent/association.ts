@@ -7,6 +7,7 @@ import {
   readAssociationCache,
   writeAssociationCache,
 } from './association-cache.js';
+import { loadCooccurringRepos } from './cooccurrence.js';
 
 /**
  * 联想引擎：基于用户 attention 找「相关且未知」的仓库（领域邻接探索）。
@@ -117,17 +118,26 @@ function withRuleReason(candidate: AssociationCandidate): AssociationCandidate {
 
 export async function buildAssociations(
   userid: string,
-  options: { limit?: number; now?: Date } = {},
+  options: { limit?: number; now?: Date; extraThemes?: string[] } = {},
 ): Promise<AssociationCandidate[]> {
   const limit = options.limit ?? 3;
   const now = options.now ?? new Date();
+  const extraThemes = options.extraThemes ?? [];
 
   // 缓存命中：一天内的重复提问直接走库，零 LLM 调用。
-  const cached = await readAssociationCache(userid, now);
-  if (cached !== null) return cached.slice(0, limit);
+  // 但用户刚显式回答了关注方向时不能吃缓存——否则回答被旧结果吞掉。
+  if (extraThemes.length === 0) {
+    const cached = await readAssociationCache(userid, now);
+    if (cached !== null) return cached.slice(0, limit);
+  }
 
   const attention = await loadAttention(userid, now);
-  const themes = extractThemes(attention);
+  const themes = [
+    ...extractThemes(attention),
+    ...extraThemes
+      .filter((t) => t.length >= 3 && !STOP_TOKENS.has(t.toLowerCase()))
+      .map((token) => ({ token, weight: 2 })),
+  ];
   if (themes.length === 0) return [];
 
   // 候选池：全表扫描后按主题匹配筛，而不是先按 star 取前 400——
@@ -160,6 +170,26 @@ export async function buildAssociations(
       matchedTheme: theme.token,
       score: theme.weight * starFactor,
     });
+  }
+
+  // ② 历史共现：用 trending_entries 的同日同榜关系扩展候选池。
+  // 零 API 成本；拿到的仓库即使字面撞不上主题，也可能是「同一批人关注」的邻接项目。
+  // 得分压在主题命中之下（0.6 vs 主题权重 ≥1），避免共现噪音盖过精准匹配。
+  const seenNames = new Set(candidates.map((c) => c.fullName.toLowerCase()));
+  const seeds = [...attention.values()].map((e) => e.repo);
+  const cooccurring = await loadCooccurringRepos(seeds, now);
+  for (const co of cooccurring) {
+    const key = co.fullName.toLowerCase();
+    if (attention.has(key) || seenNames.has(key)) continue; // 曝光去重 + 不与字面候选重复
+    candidates.push({
+      fullName: co.fullName,
+      description: co.description,
+      stars: co.stars,
+      htmlUrl: co.htmlUrl,
+      matchedTheme: '共现',
+      score: 0.6,
+    });
+    seenNames.add(key);
   }
 
   const ranked = candidates.sort((a, b) => b.score - a.score);
@@ -209,6 +239,14 @@ async function rerankBySemantics(
     '你在帮一位开发者发现「与他关注领域相关、且他还不知道」的仓库。',
     '他收藏/点击过的仓库（代表他的关注方向，不要重复推这些）：',
     seenRepos.map((r) => `- ${r}`).join('\n'),
+    '',
+    // few-shot：2026-12-01 用户亲自验证过的三个判断，两个正例一个反例。
+    // 放这里是为了让模型知道「相关」的具体尺度，而不只是抽象规则。
+    '这位用户验证过的判断标准（照着这个尺度挑）：',
+    '- 反例：superpowers（330k★）——他早就装过，再推就是噪音；',
+    '- 正例：OpenViking——和他关注的方向相同，但整合路径不同，愿意点开；',
+    '- 正例：codegraph（79k★）——不在热榜前列，但正好解决他的问题，最想点。',
+    '可见：他在意的是「同一片领域里还有哪些路」，不是更热门或更相似的项目。',
     '',
     '候选仓库：',
     candidateList,

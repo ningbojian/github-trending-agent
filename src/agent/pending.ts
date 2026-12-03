@@ -1,6 +1,7 @@
 import { eq, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { kvCache } from '../db/schema.js';
+import { DIRECTIONS } from './directions.js';
 
 /**
  * 多轮状态：只记一件「系统刚问过、等用户回一个字」的事。
@@ -26,7 +27,20 @@ export interface PendingProfileSuggestion {
   at: string;
 }
 
-export type Pending = PendingProfileSuggestion | PendingSubscribeKeyword | PendingUnsubscribe;
+/**
+ * 「机会」无 attention 信号时的反问：等用户回一个关注方向（如「Agent 记忆」）。
+ * 回答只当次使用、不写画像——用户没确认过，不能替他记长期偏好。
+ */
+export interface PendingInterest {
+  kind: 'interest';
+  at: string;
+}
+
+export type Pending =
+  | PendingProfileSuggestion
+  | PendingSubscribeKeyword
+  | PendingUnsubscribe
+  | PendingInterest;
 
 /** 「退订」后的二次确认：下一条必须是「确认退订」才真正写库。 */
 export interface PendingUnsubscribe {
@@ -51,6 +65,9 @@ function isPending(value: unknown): value is Pending {
     return typeof candidate.at === 'string';
   }
   if (candidate.kind === 'unsubscribe-confirm') {
+    return typeof candidate.at === 'string';
+  }
+  if (candidate.kind === 'interest') {
     return typeof candidate.at === 'string';
   }
   return (
@@ -159,6 +176,31 @@ export function interpretKeyword(text: string): string | null {
   const chars = Array.from(trimmed);
   if (chars.length > PENDING_KEYWORD_MAX_CHARS) return null;
   return trimmed;
+}
+
+/**
+ * 把「机会」反问的回答解析成联想可用的主题词。
+ *
+ * 确定性映射、不调模型：命中 DIRECTIONS 的 alias → 展开成该方向的 keywords；
+ * 否则把原话按标点切成短词（只留 ASCII 词或 2–8 字中文），作为自由关键词。
+ * 认不出来返回空数组——调用方必须提示重说，绝不静默丢弃。
+ */
+export function parseInterest(text: string): string[] {
+  const trimmed = text.trim();
+  if (trimmed === '') return [];
+  const lower = trimmed.toLowerCase();
+  const words: string[] = [];
+  for (const dir of DIRECTIONS) {
+    if (dir.aliases.some((a) => lower === a || lower.includes(a))) {
+      words.push(...dir.keywords);
+    }
+  }
+  if (words.length > 0) return [...new Set(words)].slice(0, 12);
+  const parts = trimmed
+    .split(/[\s,，、;；/]+/u)
+    .map((p) => p.trim())
+    .filter((p) => /^[a-z0-9_.-]{3,}$/iu.test(p) || /^[\u4e00-\u9fff]{2,8}$/u.test(p));
+  return [...new Set(parts)].slice(0, 12);
 }
 
 /** 把一周的净正/净负方向合成一句人话；没有信号就是空串。 */

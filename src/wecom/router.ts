@@ -47,7 +47,7 @@ import {
 import { sendWelcomeFlow } from './welcome.js';
 import { handleMyPanel } from './panel-link.js';
 import { handleOpportunities } from './opportunity.js';
-import { handleAssociation } from '../agent/association-command.js';
+import { handleAssociation, handleInterestReply } from '../agent/association-command.js';
 import { handleTodayDigest } from './today-digest.js';
 import { handleMoreDigest } from './more-digest.js';
 import {
@@ -412,6 +412,15 @@ async function routeMessageInner(msg: InboundMessage): Promise<void> {
       // 其它任何内容 = 放弃退订，按新消息处理。
       await clearPending(msg.fromUserName);
       note('pending-clear', 'unsubscribe-cancelled');
+    } else if (pending.kind === 'interest') {
+      // 「机会」反问的关注方向：只把自由文本当回答，命令词一律按新消息处理。
+      if (decision.kind === 'handler' && decision.handler === 'search') {
+        await clearPending(msg.fromUserName);
+        note('pending-consumed', 'interest');
+        return dispatchSafely((m) => handleInterestReply(m, m.content), normalized);
+      }
+      await clearPending(msg.fromUserName);
+      note('pending-clear', 'interest-superseded');
     } else {
       // 「对/不」对订阅追问没有意义：当作新消息，不把「对」订阅成关键词。
       const term =
@@ -458,7 +467,7 @@ async function routeMessageInner(msg: InboundMessage): Promise<void> {
 }
 
 /**
- * 「机会」命令的新入口：先走 attention 联想（同问题 × 不同解法）；
+ * 「机会」命令的新入口：先走 attention 联想（相关且未知）；
  * 联想报错时降级到旧机会池——旧代码完整保留，不删。
  */
 const handleOpportunityEntry: MessageHandler = async (msg) => {

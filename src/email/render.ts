@@ -1,5 +1,6 @@
 import { BRAND, GITHUB_MARK_SVG } from '../brand.js';
 import { escapeHtml } from '../http/html.js';
+import { githubCatFooterEmail } from '../panel/github-cat.js';
 import type { DigestSnapshotItem } from '../agent/digest-snapshot.js';
 import type { OpportunityItem } from '../opportunities/types.js';
 import {
@@ -198,6 +199,7 @@ export function renderDigestEmail(input: DigestEmailInput): RenderedEmail {
           </td>
         </tr>
         ${opportunitySection}
+        ${githubCatFooterEmail(EMAIL.divider)}
         <tr>
           <td style="padding:14px 20px 18px;border-top:1px solid ${EMAIL.divider};color:${EMAIL.muted};font-size:11px;line-height:1.6;">
             <div>数据来源：GitHub Trending（近 7 天）</div>

@@ -203,7 +203,7 @@ describe('renderDigestEmail — HTML', () => {
   it('contains no external images or tracking pixels', () => {
     const { html } = renderDigestEmail(BASE);
     expect(html).not.toContain('<img');
-    expect(html).not.toContain('width="1" height="1"');
+    expect(html).not.toMatch(/<img[^>]*width="1"[^>]*height="1"/i); // SVG 猫的 rect 也是 1x1，只拦真正的 img 追踪像素
   });
 });
 
@@ -289,7 +289,7 @@ describe('邮件里的仓库链接', () => {
     unsubscribeUrl: 'https://agent.example.com/api/email-unsubscribe?t=a',
   });
 
-  it('确认信、管理信保留图标按钮；简报用文字链接', () => {
+  it('确认信/管理信有仓库图标；简报末尾有像素猫 + 文字链接', () => {
     for (const html of [confirm, manage]) {
       expect(html).toContain(`href="${BRAND.repoUrl}"`);
       expect(html).toContain('aria-label="GitHub 仓库"');
@@ -300,8 +300,8 @@ describe('邮件里的仓库链接', () => {
     const digest = renderDigestEmail(BASE).html;
     expect(digest).toContain(`href="${BRAND.repoUrl}"`);
     expect(digest).toContain('>GitHub 仓库</a>');
-    expect(digest).not.toContain('aria-label="GitHub 仓库"');
-    expect(digest).not.toContain('<svg');
+    expect(digest).toContain('aria-label="GitHub 仓库"'); // 末尾像素猫
+    expect(digest).toContain('<svg'); // 像素猫内联 SVG
     expect(digest).not.toMatch(/<img/i);
   });
 

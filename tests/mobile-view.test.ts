@@ -30,6 +30,14 @@ describe('移动端面板（v11 定稿）', () => {
     expect(html).toContain('class="tab on"');
   });
 
+  it('每个 Tab 页面末尾都有可点击的 GitHub 像素猫', () => {
+    for (const tab of ['opportunity', 'trending', 'favorites', 'account']) {
+      const html = renderMobilePanel('u1', 'tok', tab, '');
+      expect(html).toContain('ghcat-foot');
+      expect(html).toContain('https://github.com/ningbojian/github-trending-agent');
+    }
+  });
+
   it('机会页按日期分组，今天的标签是「今天」', async () => {
     hoisted.archives = [
       { date: new Date().toISOString().slice(0, 10), candidates: [CAND] },

@@ -2,6 +2,7 @@ import { readAssociationArchives } from '../agent/association-archive.js';
 import { escapeHtml } from '../http/html.js';
 import { displayRepoName } from '../shared/repo-display.js';
 import { pixelIcon } from './pixel-icons.js';
+import { GHCAT_CSS, githubCatFooterH5 } from './github-cat.js';
 
 /**
  * 移动端面板（v11 定稿）：机会/热榜/收藏/我的 四 Tab，机会页按日期往下堆。
@@ -44,6 +45,7 @@ const MOBILE_CSS = `
   .egg-win{font-size:12px;color:var(--ink);text-align:center;margin-top:6px;font-weight:600;}
   .legacy{margin:16px 12px;padding:12px;background:#fff;border:2px solid var(--ink);}
   .legacy a{display:block;padding:6px 0;color:var(--ink);text-decoration:none;font-size:13px;border-bottom:1px solid #eee;}
+  ${GHCAT_CSS}
 `;
 
 function tabs(current: string, token: string): string {
@@ -170,7 +172,7 @@ export function renderMobilePanel(
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>机会 · 脉冲</title><style>${MOBILE_CSS}</style></head>
     <body><div class="wrap"><div class="status"><span>脉冲</span><span>▮▮▮</span></div>
-    ${tabs(current, token)}${body}</div></body></html>`;
+    ${tabs(current, token)}${body}${githubCatFooterH5()}</div></body></html>`;
 }
 
 /** 供 handler 调用：异步生成机会页内容再组装。 */

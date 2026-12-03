@@ -1,0 +1,108 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { eq } from 'drizzle-orm';
+import { db } from '../db/client.js';
+import { kvCache } from '../db/schema.js';
+import { env } from '../config.js';
+import { shanghaiToday } from '../agent/time.js';
+
+/**
+ * H5「顶金币领机会」的领取记录——防重入的核心。
+ *
+ * 设计原则：游戏是「揭晓动画」，不是「项目生成器」。
+ * 机会项目由服务端渲染时从当天归档里锁定，前端吃金币只是把它翻出来；
+ * 吃完后 POST 领取落这条记录，退出重进服务端读到记录就不再发同一个项目。
+ *
+ * key 按「用户 × 北京日」分片，TTL 和归档一致（14 天）；
+ * value 是已领的 fullName 列表，写入幂等（重复领同一个不重复记）。
+ * 读写异常一律降级：领取记录是展示增强，绝不能让面板挂掉。
+ */
+
+const CLAIM_PREFIX = 'opp-claim:v1:';
+const CLAIM_TTL_MS = 14 * 24 * 60 * 60 * 1000;
+
+export function claimKey(userid: string, date: string): string {
+  return `${CLAIM_PREFIX}${userid}:${date}`;
+}
+
+/**
+ * 服务端签发「锁定项目」凭证：签名绑 userid + fullName + 日期，
+ * 前端拿不到密钥，改项目名就验不过——用户没法领取服务端没锁定的项目。
+ */
+const SIGN_PREFIX = 'opp-claim-sign:v1:';
+
+function signPayload(payload: string): string {
+  return createHmac('sha256', `${SIGN_PREFIX}${env.TOKEN_ENCRYPT_KEY}`)
+    .update(payload, 'utf8')
+    .digest('base64url');
+}
+
+export function lockOpportunity(userid: string, fullName: string, now: Date = new Date()): string {
+  return signPayload(`${userid}:${shanghaiToday(now)}:${fullName}`);
+}
+
+export function verifyLock(
+  userid: string,
+  fullName: string,
+  lock: string,
+  now: Date = new Date(),
+): boolean {
+  const expected = signPayload(`${userid}:${shanghaiToday(now)}:${fullName}`);
+  const a = Buffer.from(expected);
+  const b = Buffer.from(lock);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** 读某用户某天已领的项目 fullName 集合。 */
+export async function readClaims(
+  userid: string,
+  now: Date = new Date(),
+): Promise<Set<string>> {
+  try {
+    const key = claimKey(userid, shanghaiToday(now));
+    const rows = await db()
+      .select({ value: kvCache.value, expiresAt: kvCache.expiresAt })
+      .from(kvCache)
+      .where(eq(kvCache.key, key))
+      .limit(1);
+    const row = rows[0];
+    if (!row) return new Set();
+    const expiresAt =
+      row.expiresAt instanceof Date ? row.expiresAt : new Date(String(row.expiresAt ?? ''));
+    if (Number.isFinite(expiresAt.getTime()) && expiresAt.getTime() <= now.getTime()) return new Set();
+    const value = row.value;
+    if (!Array.isArray(value)) return new Set();
+    return new Set(value.filter((v): v is string => typeof v === 'string'));
+  } catch (err) {
+    console.warn('[opp-claim] read failed:', err instanceof Error ? err.message : err);
+    return new Set();
+  }
+}
+
+/**
+ * 记录领取一个项目（幂等）：已领过则不动。
+ * 返回是否新写入——false 表示这次是重复领取（重放请求），前端无需重复提示。
+ */
+export async function claimOpportunity(
+  userid: string,
+  fullName: string,
+  now: Date = new Date(),
+): Promise<boolean> {
+  try {
+    const key = claimKey(userid, shanghaiToday(now));
+    const existing = await readClaims(userid, now);
+    if (existing.has(fullName)) return false;
+    const next = [...existing, fullName];
+    const expiresAt = new Date(now.getTime() + CLAIM_TTL_MS);
+    await db()
+      .insert(kvCache)
+      .values({ key, value: next, expiresAt })
+      .onConflictDoUpdate({
+        target: kvCache.key,
+        set: { value: next, expiresAt },
+      });
+    return true;
+  } catch (err) {
+    console.warn('[opp-claim] write failed:', err instanceof Error ? err.message : err);
+    return false;
+  }
+}

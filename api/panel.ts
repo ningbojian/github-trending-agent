@@ -1399,9 +1399,30 @@ export default async function handler(
   const userid = parsed.userid;
   const view = queryParam(req, 'view') || 'overview';
 
-  // 移动端面板（v11 定稿）：独立样式 + 机会时间流，不复用旧面板缓存/主题。
-  // 旧视图照常工作，通过「我的」Tab 里的链接渐进迁移。
+  // 移动端面板：独立样式 + 机会时间流，不复用旧面板缓存/主题。
   if (view === 'mobile') {
+    // 顶金币领机会：POST 领取（幂等），只接受服务端锁定的项目名。
+    // 重放请求/重复领取返回 ok:false，不重复计数——防用户刷机会。
+    if (method === 'POST' && queryParam(req, 'action') === 'claim') {
+      const fields = readBodyFields(req.body);
+      const fullName = fields.repo?.trim() ?? '';
+      const lock = fields.lock?.trim() ?? '';
+      const { claimOpportunity, verifyLock } = await import('../src/panel/opportunity-claim.js');
+      // 只认服务端签发的锁定凭证：改项目名/换日期/伪造 lock 一律 400
+      const ok =
+        /^[\w.-]+\/[\w.-]+$/.test(fullName) && verifyLock(userid, fullName, lock);
+      if (!ok) {
+        res.status(400);
+        res.setHeader('content-type', 'application/json; charset=utf-8');
+        res.send(JSON.stringify({ ok: false }));
+        return;
+      }
+      const fresh = await claimOpportunity(userid, fullName);
+      res.status(200);
+      res.setHeader('content-type', 'application/json; charset=utf-8');
+      res.send(JSON.stringify({ ok: true, fresh }));
+      return;
+    }
     const { renderMobilePanelAsync } = await import('../src/panel/mobile-view.js');
     const html = await renderMobilePanelAsync(userid, token, queryParam(req, 'tab'));
     res.status(200);

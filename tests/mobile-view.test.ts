@@ -15,6 +15,7 @@ const hoisted = vi.hoisted(() => ({
     pct: number;
     claimedToday: boolean;
   },
+  observation: null as null | { date: string; message: string; fresh: boolean },
   bound: true,
 }));
 
@@ -61,6 +62,7 @@ vi.mock('../src/panel/mobile-data', () => ({
     date: '2026-12-03',
     fresh: true,
   })),
+  mobileObservation: vi.fn(async () => hoisted.observation),
   mobileFavorites: vi.fn(async () => ({
     items: [
       { fullName: 'fav/repo', description: '收藏项目', stars: 200, htmlUrl: 'https://github.com/fav/repo', language: 'Go' },
@@ -98,6 +100,7 @@ describe('移动端面板', () => {
     hoisted.todayClaims = new Set<string>();
     hoisted.growth = null;
     hoisted.sent = [];
+    hoisted.observation = null;
     hoisted.shuffleLeft = 3;
     hoisted.bound = true;
   });
@@ -371,6 +374,40 @@ describe('移动端面板', () => {
     expect(html).toContain('class="fold" id="opp-fold-0"');
     expect(html).toContain('展开其余 3 个');
     expect(html).toContain('data-fold="opp-fold-0"');
+  });
+
+  it('今日观察：热榜顶部给出判断，标题只出现一次', async () => {
+    hoisted.observation = {
+      date: '2026-12-04',
+      message:
+        '今日观察（12-04）\n1. 社区在集中做本地推理｜ollama/ollama\n2. Rust 重写编辑器又热了｜zed-industries/zed',
+      fresh: true,
+    };
+    const html = await renderMobilePanelAsync('u1', 'tok', 'trending', 'https://ghtrending.cyou');
+    expect(html).toContain('class="obs"');
+    expect(html).toContain('社区在集中做本地推理');
+    expect(html).toContain('Rust 重写编辑器又热了');
+    // 归档里的第一行标题不重复渲染（页面已有 daylabel）
+    expect(html.match(/class="daylabel">今日观察/g)).toHaveLength(1);
+    expect(html).toContain('事实由代码算');
+  });
+
+  it('没有观察就不占位：不渲染空块', async () => {
+    hoisted.observation = null;
+    const html = await renderMobilePanelAsync('u1', 'tok', 'trending', 'https://ghtrending.cyou');
+    expect(html).not.toContain('class="obs"');
+    expect(html).not.toContain('class="daylabel">今日观察');
+  });
+
+  it('观察不是今天的 → 标出哪天的，不冒充今天', async () => {
+    hoisted.observation = {
+      date: '2026-12-03',
+      message: '今日观察（12-03）\n1. 昨天的判断｜a/b',
+      fresh: false,
+    };
+    const html = await renderMobilePanelAsync('u1', 'tok', 'trending', 'https://ghtrending.cyou');
+    expect(html).toContain('今天还没生成');
+    expect(html).toContain('12-03');
   });
 
   it('热榜不是当天的时候标日期，不冒充「今日」', async () => {

@@ -12,6 +12,11 @@ import type { InboundMessage } from '../src/wecom/router';
 
 const apiMock = vi.hoisted(() => ({
   sendWeComText: vi.fn(),
+  sendWeComTextCard: vi.fn(),
+}));
+
+const panelMock = vi.hoisted(() => ({
+  buildPanelUrl: vi.fn(),
 }));
 
 const digestMock = vi.hoisted(() => ({
@@ -35,6 +40,12 @@ vi.mock('../src/agent/push-history', () => ({
 
 vi.mock('../src/wecom/api', () => ({
   sendWeComText: apiMock.sendWeComText,
+  sendWeComTextCard: apiMock.sendWeComTextCard,
+}));
+
+// 面板卡要签名链接：这里只测「欢迎流程有没有给入口」，不重复测签名本身。
+vi.mock('../src/wecom/panel-link', () => ({
+  buildPanelUrl: panelMock.buildPanelUrl,
 }));
 
 vi.mock('../src/agent/digest', () => ({
@@ -80,6 +91,8 @@ function digestSend(): [string, string] | undefined {
 beforeEach(() => {
   vi.clearAllMocks();
   apiMock.sendWeComText.mockResolvedValue(undefined);
+  apiMock.sendWeComTextCard.mockResolvedValue(undefined);
+  panelMock.buildPanelUrl.mockResolvedValue('https://pulse.example/api/panel?view=mobile&t=tok');
   snapshotMock.getDailySnapshot.mockResolvedValue(null);
   digestMock.buildDigestWithEntries.mockResolvedValue({
     content: DIGEST_CONTENT,
@@ -98,7 +111,7 @@ describe('sendWelcomeFlow — 欢迎 + 首日简报', () => {
   it('先发欢迎语，再发简报；简报后写缓存并标记当日已发', async () => {
     await sendWelcomeFlow(makeMsg());
 
-    // 两次发送都走 text 通道：先欢迎语，后简报，顺序与内容一并钉死。
+    // 欢迎语与简报都是 text；面板卡走另一条通道，由下面的用例单独断言。
     expect(apiMock.sendWeComText.mock.calls).toEqual([
       ['alice', WELCOME_MESSAGE],
       ['alice', DIGEST_CONTENT],
@@ -150,12 +163,51 @@ describe('sendWelcomeFlow — 欢迎 + 首日简报', () => {
     expect(digestSend()).toEqual(['alice', DIGEST_CONTENT]);
   });
 
-  it('欢迎语压缩到 3 行以内：身份 + 自动简报 + 一个示例 + 帮助入口', () => {
+  it('欢迎语只留两行：我是谁 + 已开通，不再罗列命令', () => {
     const lines = WELCOME_MESSAGE.split('\n');
-    expect(lines.length).toBeLessThanOrEqual(4);
-    expect(WELCOME_MESSAGE).toContain('每日简报');
-    expect(WELCOME_MESSAGE).toContain('本周 python 的 ai 项目');
-    expect(WELCOME_MESSAGE).toContain('帮助');
+    expect(lines.length).toBeLessThanOrEqual(2);
+    expect(lines[0]).toContain('Pulse');
+    expect(lines[0]).toContain('09:00');
+    // 指令表搬进「帮助」：欢迎语里不再出现示例命令，也不催用户去看帮助
+    expect(WELCOME_MESSAGE).not.toContain('本周 python');
+    expect(WELCOME_MESSAGE).not.toContain('帮助');
+  });
+
+  it('欢迎后给一张面板卡：用户点卡片就进，不用抄链接', async () => {
+    await sendWelcomeFlow(makeMsg());
+
+    expect(apiMock.sendWeComTextCard).toHaveBeenCalledTimes(1);
+    const [to, card] = apiMock.sendWeComTextCard.mock.calls[0] as [
+      string,
+      { title: string; description: string; url: string; btntxt: string },
+    ];
+    expect(to).toBe('alice');
+    expect(card.url).toContain('/api/panel?view=mobile&t=');
+    expect(card.btntxt).toBe('打开面板');
+    expect(card.description).toContain('今日观察');
+  });
+
+  it('面板卡发不出去 → 退回一条带链接的文本，入口不丢', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    apiMock.sendWeComTextCard.mockRejectedValue(new Error('card down'));
+
+    await sendWelcomeFlow(makeMsg());
+
+    const texts = (apiMock.sendWeComText.mock.calls as [string, string][]).map(
+      ([, content]) => content,
+    );
+    expect(texts.some((text) => text.includes('https://pulse.example/api/panel'))).toBe(
+      true,
+    );
+    warnSpy.mockRestore();
+  });
+
+  it('没有公网域名（本地/测试）→ 不发点不开的卡片', async () => {
+    panelMock.buildPanelUrl.mockResolvedValue(null);
+
+    await sendWelcomeFlow(makeMsg());
+
+    expect(apiMock.sendWeComTextCard).not.toHaveBeenCalled();
   });
 
   it('欢迎语发送失败 → 简报照常送达（fail-open）', async () => {

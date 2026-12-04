@@ -13,4 +13,6 @@ export {
   postMessage,
   sendWeComNews,
   sendWeComText,
+  sendWeComTextCard,
 } from '../shared/wecom-api.js';
+export type { WeComTextCard } from '../shared/wecom-api.js';

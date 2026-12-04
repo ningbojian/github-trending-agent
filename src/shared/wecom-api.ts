@@ -234,3 +234,37 @@ export async function sendWeComText(userId: string, content: string): Promise<vo
     text: { content },
   });
 }
+
+/** 文本卡片：一张带按钮、可点开链接的卡。description 只认 div/br 这类极简 HTML。 */
+export interface WeComTextCard {
+  title: string;
+  description: string;
+  url: string;
+  /** 按钮文案，企微限制 4 个汉字，默认「详情」。 */
+  btntxt?: string;
+}
+
+/**
+ * 以文本卡片（textcard）推送给指定成员。errcode 非 0 时抛错。
+ *
+ * 为什么需要它：纯文本里的 URL 会被客户端当成「一长串字母」而不是按钮，
+ * 新用户第一屏最该做的事是「点开面板」，不是读一段说明再复制链接。
+ * 卡片在个人微信侧的插件里能正常显示（和 news 一路），失败由调用方回退文本，
+ * 不在这里兜——发送层只负责「发出去或抛错」。
+ */
+export async function sendWeComTextCard(
+  userId: string,
+  card: WeComTextCard,
+): Promise<void> {
+  await postMessage(userId, {
+    touser: userId,
+    msgtype: 'textcard',
+    agentid: Number(env.WECOM_AGENT_ID),
+    textcard: {
+      title: card.title,
+      description: card.description,
+      url: card.url,
+      btntxt: card.btntxt ?? '详情',
+    },
+  });
+}

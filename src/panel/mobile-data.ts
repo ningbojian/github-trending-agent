@@ -69,6 +69,55 @@ export async function mobileTrending(now: Date = new Date()): Promise<MobileTren
   }
 }
 
+export interface MobileObservation {
+  /** 观察属于哪一天（YYYY-MM-DD）。 */
+  date: string;
+  /** 渲染好的多行文本：第一行是标题，后面是编号判断。 */
+  message: string;
+  /** 是否今天生成。false = 今天还没生成，给的是最近一期。 */
+  fresh: boolean;
+}
+
+/**
+ * 今日观察：读当天归档，没有就往前找最近一期（最多 3 天）。
+ *
+ * 为什么读 `archive:v1` 而不是 `observation:v1`：前者是「给面板看的轻量副本」，
+ * TTL 30 天；后者 8 天且只为去重服务。观察只在推送链路里生成一次，
+ * 面板绝对不能在这里触发模型调用——那会把「看一页」变成一次付费请求。
+ */
+export async function mobileObservation(
+  now: Date = new Date(),
+  days = 3,
+): Promise<MobileObservation | null> {
+  const today = shanghaiToday(now);
+  const day = 24 * 60 * 60 * 1000;
+  const keys = Array.from(
+    { length: days },
+    (_, back) => `archive:v1:${shanghaiToday(new Date(now.getTime() - back * day))}`,
+  );
+  try {
+    const rows = await db()
+      .select({ value: kvCache.value })
+      .from(kvCache)
+      .where(inArray(kvCache.key, keys));
+    const found = rows
+      .map((row) => row.value as Partial<{ date: string; message: string | null }> | null)
+      .filter(
+        (value): value is { date: string; message: string } =>
+          typeof value?.date === 'string' &&
+          typeof value.message === 'string' &&
+          value.message.trim() !== '',
+      )
+      .sort((a, b) => b.date.localeCompare(a.date));
+    const latest = found[0];
+    if (!latest) return null;
+    return { date: latest.date, message: latest.message, fresh: latest.date === today };
+  } catch {
+    // 观察是加分项：读不到就不显示，不让热榜页跟着挂
+    return null;
+  }
+}
+
 /**
  * 收藏页一页多少条。
  *
@@ -76,7 +125,6 @@ export async function mobileTrending(now: Date = new Date()): Promise<MobileTren
  * 也没有任何「还有更多」的提示，像丢了。20 条一页，手机上滚两屏正好。
  */
 export const FAVORITES_PAGE_SIZE = 20;
-
 /** 收藏时抓元数据的超时：失败就算了，收藏本身已经成功。 */
 export const BACKFILL_TIMEOUT_MS = 2500;
 

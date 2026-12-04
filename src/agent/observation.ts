@@ -907,6 +907,31 @@ async function querySourceFacts(dataDate: string): Promise<SourceFactRow[]> {
 }
 
 /**
+ * 只读当天观察缓存：给 H5 面板用。
+ *
+ * 面板一天会被打开很多次，绝不能在这里触发模型调用——生成只发生在当天
+ * 第一次推送那条链路上，这里只读它写下的结果。
+ * 读失败不当异常：观察是加分项，读不到就不展示，不能让整页挂掉。
+ */
+export async function readDailyObservations(
+  date: string = shanghaiToday(),
+): Promise<DailyObservations | null> {
+  try {
+    const cached = await readObservationCache(date);
+    if (cached === null) return null;
+    return {
+      date: cached.date,
+      dataDate: cached.dataDate ?? null,
+      lines: cached.lines,
+      message: cached.message,
+    };
+  } catch (err) {
+    console.warn('readDailyObservations failed:', err);
+    return null;
+  }
+}
+
+/**
  * 生成当天观察（全局共享一次）。
  * - 无快照/无 dataDate/无候选 → 空结果（缓存，避免每小时重跑）；
  * - 历史读取失败 → fail closed，返回 null（不生成、不缓存）；

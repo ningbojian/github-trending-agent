@@ -6,18 +6,20 @@ import {
 } from '../agent/digest.js';
 import { getDailySnapshot } from '../agent/digest-snapshot.js';
 import { recordPush } from '../agent/push-history.js';
-import { sendWeComText } from './api.js';
+import { sendWeComText, sendWeComTextCard } from './api.js';
+import { buildPanelUrl } from './panel-link.js';
 import type { InboundMessage } from './router.js';
 
 /**
- * 新用户礼包：欢迎语 + 首日简报（Task 6）。
+ * 新用户礼包：欢迎语 + 面板入口卡 + 首日简报（Task 6）。
  *
  * 触发点有两处，行为一致：
  * - 用户从企业微信进入应用（event/enter_agent，含刚加入后的首次进入）；
  * - 用户直接发首条文本消息（router 的 ensureSubscriber 判定为新用户）。
  *
- * 产品决策（计划已定）：先发 3 行短欢迎（身份 + 已开通简报 + 一个示例 + 帮助入口），
- * 紧接着发今日简报——第一屏不长篇说明书，而是立刻给价值。
+ * 产品决策（2026-12 调整）：欢迎语不再罗列命令。新用户第一屏最该做的是
+ * 「点进去看」，不是读一张指令表——指令表放在「帮助」里，谁需要谁会问。
+ * 所以改成两行身份说明 + 一张可点的面板卡，紧接着发今日简报。
  *
  * 顺序不可交换：简报写 search_caches 必须发生在随后原消息的回复写缓存之前，
  * 这样「收藏 N」始终指向用户最后看到的那条消息（搜索回复覆盖简报缓存）。
@@ -25,12 +27,19 @@ import type { InboundMessage } from './router.js';
  * 全链路 fail-open：任一步失败只记日志，绝不让「送礼包」把聊天主链路带崩。
  */
 
-/** 欢迎语：身份 + 自动订阅说明 + 一个示例 + 帮助入口（3 行）。 */
+/** 欢迎语：我是谁 + 已开通 + 一个动作（去面板）。不列命令。 */
 export const WELCOME_MESSAGE = [
-  '你好！我是 Pulse，已为你自动开通每日简报（默认每天 09:00 北京时间推送）。',
-  '直接发自然语言就能搜项目，例如：本周 python 的 ai 项目',
-  '回复「帮助」看常用指令（「帮助 全部」看完整清单：收藏、口味、我的订阅、改推送时间等）。',
+  '你好，我是 Pulse，每日 09:00 的 GitHub 热榜简报已为你开通。',
+  '想搜项目直接说需求；想自己逛，点下面的卡片。',
 ].join('\n');
+
+/** 面板入口卡：一张能点的卡，比「文本 + 长链接」省事得多。 */
+const PANEL_CARD = {
+  title: 'Pulse · 今天看什么',
+  description:
+    '<div class="gray">每日 09:00 热榜简报</div><div class="normal">今日热榜 · 今日观察 · 机会 · 收藏</div>',
+  btntxt: '打开面板',
+};
 
 /**
  * 发送欢迎语与首日简报。
@@ -46,6 +55,22 @@ export async function sendWelcomeFlow(msg: InboundMessage): Promise<void> {
   } catch (err) {
     // 欢迎语失败不阻塞简报：用户拿到价值比看到自我介绍更重要。
     console.warn('welcome send failed:', err);
+  }
+
+  // 面板卡单独兜底：卡片发不出去时，至少退回一条带链接的文本——
+  // 微信里的裸 URL 仍然可点，只是不如按钮好看。
+  try {
+    const url = await buildPanelUrl(userId);
+    if (url !== null) {
+      try {
+        await sendWeComTextCard(userId, { ...PANEL_CARD, url });
+      } catch (err) {
+        console.warn('welcome card failed, fallback to link:', err);
+        await sendWeComText(userId, `面板入口：${url}`);
+      }
+    }
+  } catch (err) {
+    console.warn('welcome card skipped:', err);
   }
 
   let digest: { content: string; entries: { fullName: string }[] };

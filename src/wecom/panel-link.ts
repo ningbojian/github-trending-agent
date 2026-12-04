@@ -14,23 +14,39 @@ import type { InboundMessage } from './router.js';
 
 export const PANEL_UNAVAILABLE_REPLY = '面板链接暂时不可用，请稍后再试。';
 
-export async function handleMyPanel(msg: InboundMessage): Promise<void> {
+/**
+ * 生成面板链接；没有公网域名（本地/测试）时返回 null。
+ *
+ * 抽出来是为了让欢迎语也能给入口——那边要的是同一个地址、同一套签名，
+ * 而不是再拼一遍 URL（拼错了只会在线上才发现点不开）。
+ */
+export async function buildPanelUrl(userid: string): Promise<string | null> {
   try {
     // 优先正式生产域名；本地/测试没有公网域名时不发点不开的链接。
     const base = productionBaseUrl() ?? resolveBaseUrl();
-    // 本地/测试环境没有公网域名：不发点不开的 localhost 链接。
-    if (/localhost|127\.0\.0\.1/.test(base)) {
+    if (/localhost|127\.0\.0\.1/.test(base)) return null;
+    const version = await getPanelVersion(userid);
+    const token = signPanelToken(userid, version);
+    return `${base}/api/panel?view=mobile&t=${encodeURIComponent(token)}`;
+  } catch (err) {
+    console.error('buildPanelUrl failed:', err);
+    return null;
+  }
+}
+
+export async function handleMyPanel(msg: InboundMessage): Promise<void> {
+  try {
+    const url = await buildPanelUrl(msg.fromUserName);
+    if (url === null) {
       await sendWeComText(msg.fromUserName, PANEL_UNAVAILABLE_REPLY);
       return;
     }
-    const version = await getPanelVersion(msg.fromUserName);
-    const token = signPanelToken(msg.fromUserName, version);
     await sendWeComText(
       msg.fromUserName,
       [
         '🔗 你的控制面板（7 天有效）：',
-        `${base}/api/panel?view=mobile&t=${encodeURIComponent(token)}`,
-        '可以管理跟踪、看历史简报、收藏与订阅设置；随时发「我的面板」可重新获取。',
+        url,
+        '可以管理跟踪、看往期简报、收藏与订阅设置；随时发「我的面板」可重新获取。',
       ].join('\n'),
     );
   } catch (err) {

@@ -12,10 +12,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // ---------------------------------------------------------------------------
 const apiMock = vi.hoisted(() => ({
   sendWeComText: vi.fn(),
+  sendWeComTextCard: vi.fn(),
 }));
 
 vi.mock('../src/wecom/api', () => ({
   sendWeComText: apiMock.sendWeComText,
+  sendWeComTextCard: apiMock.sendWeComTextCard,
+}));
+
+// 欢迎流程会尝试给一张面板卡。本文件不测签名，也不该因为它多读几次库
+// （dbMock 按队列返回，多一次查询就会让后面的断言全部错位）。
+vi.mock('../src/wecom/panel-link', () => ({
+  buildPanelUrl: vi.fn(async () => 'https://pulse.example/api/panel?view=mobile&t=tok'),
+  PANEL_UNAVAILABLE_REPLY: '面板链接暂时不可用，请稍后再试。',
+  handleMyPanel: vi.fn(),
 }));
 
 const dueStateMock = vi.hoisted(() => ({
@@ -349,13 +359,13 @@ describe('首条消息 onboarding — 欢迎语', () => {
     expect(searchHandler).not.toHaveBeenCalled();
   });
 
-  it('欢迎语压缩到 3 行以内：身份/自动简报 + 示例 + 「帮助」入口（不再整屏说明书）', () => {
+  it('欢迎语只留两行：我是谁 + 已开通，命令都收进「帮助」', () => {
     const lines = WELCOME_MESSAGE.split('\n');
-    expect(lines.length).toBeLessThanOrEqual(4);
+    expect(lines.length).toBeLessThanOrEqual(2);
     expect(lines[0]).toContain('Pulse');
-    expect(WELCOME_MESSAGE).toContain('每日简报');
-    expect(WELCOME_MESSAGE).toContain('本周 python 的 ai 项目');
-    expect(WELCOME_MESSAGE).toContain('帮助');
+    expect(lines[0]).toContain('09:00');
+    expect(WELCOME_MESSAGE).not.toContain('本周 python');
+    expect(WELCOME_MESSAGE).not.toContain('帮助');
   });
 });
 

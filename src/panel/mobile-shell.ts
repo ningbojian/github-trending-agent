@@ -29,6 +29,11 @@ export const MOBILE_CSS = `
   .daylabel{margin:14px 12px 8px;font-size:12px;font-weight:600;color:var(--muted);display:flex;align-items:center;gap:8px;}
   .daylabel::after{content:"";flex:1;height:2px;background:#e5e5e5;}
   .daynote{margin:-2px 12px 10px;font-size:11px;color:var(--muted);line-height:1.5;}
+  /* 今日观察：热榜顶部一段判断，暖色底和项目卡分开，不抢列表 */
+  .obs{margin:0 12px 14px;padding:11px 13px;background:#fdf9ec;border:2px solid var(--ink);box-shadow:3px 3px 0 var(--ink);}
+  .obs-line{font-size:12.5px;line-height:1.65;padding-left:15px;text-indent:-15px;}
+  .obs-line+.obs-line{margin-top:5px;}
+  .obs-foot{margin-top:8px;padding-top:7px;border-top:1px dashed #ddd6c2;font-size:10px;color:var(--muted);}
   .list{padding:0 12px;}
   .card{background:var(--card);border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:12px;margin-bottom:12px;color:var(--ink);}
   .card-main{display:flex;gap:10px;color:var(--ink);text-decoration:none;}

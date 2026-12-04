@@ -19,8 +19,10 @@ import {
   ensureRepoMeta,
   mobileAccount,
   mobileFavorites,
+  mobileObservation,
   mobileTrending,
   TRENDING_HEAD,
+  type MobileObservation,
   type MobileRepo,
 } from './mobile-data.js';
 import { mobileDocument } from './mobile-shell.js';
@@ -594,15 +596,41 @@ function sentDigestBlock(digests: SentDigest[], today: string, ctx: CardCtx): st
     </div>`;
 }
 
+/**
+ * 今日观察：热榜最上面的一段判断，说明「社区今天在集中解决什么」。
+ *
+ * 放在这里而不是单独开一个 Tab：观察解释的是榜单，和列表是同一件事的两层，
+ * 分开会让用户两边来回切。没有观察就整块不出现——连续 3 天都没有才轮到空白，
+ * 而「今天没有变化」本身不是一个值得占一块屏幕的信息。
+ */
+function observationBlock(obs: MobileObservation | null): string {
+  if (obs === null) return '';
+  // 第一行是「今日观察（12-04）」，页面已经有 daylabel，不重复
+  const lines = obs.message
+    .split('\n')
+    .slice(1)
+    .filter((line) => line.trim() !== '');
+  if (lines.length === 0) return '';
+  return `<div class="daylabel">今日观察</div>
+    <div class="obs">
+      ${lines.map((line) => `<div class="obs-line">${escapeHtml(line)}</div>`).join('')}
+      <div class="obs-foot">${
+        obs.fresh ? '事实由代码算，模型只写一句话' : `今天还没生成 · 这是 ${escapeHtml(obs.date.slice(5))} 的`
+      }</div>
+    </div>`;
+}
+
 async function trendingView(userid: string, ctx: CardCtx): Promise<string> {
-  const [{ items, date, fresh }, sent] = await Promise.all([
+  const [{ items, date, fresh }, sent, obs] = await Promise.all([
     mobileTrending(),
     readSentDigests(userid, 7),
+    mobileObservation(),
   ]);
   const past = sentDigestBlock(sent, shanghaiToday(), ctx);
+  const observation = observationBlock(obs);
   if (items.length === 0) {
     const head = `<div class="empty">榜单还没生成。<br>每天 08:30 更新一次，晚点再来。</div>`;
-    return head + past;
+    return observation + head + past;
   }
   // 零点到 08:30 之间没有「今天」的榜，往上找最近一期并说清是哪天的
   const label = fresh ? '今日热榜' : `热榜 · ${date.slice(5)}`;
@@ -612,7 +640,7 @@ async function trendingView(userid: string, ctx: CardCtx): Promise<string> {
   const cards = items.map((r) =>
     repoCard(r, items.map((x) => x.fullName), ctx),
   );
-  return `<div class="daylabel">${escapeHtml(label)}</div>
+  return `${observation}<div class="daylabel">${escapeHtml(label)}</div>
     <div class="daynote">${escapeHtml(note)}</div>
     <div class="list">${folded(cards, TRENDING_HEAD, 'trend-fold')}</div>
     ${past}`;

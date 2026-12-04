@@ -1,0 +1,201 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="900" viewBox="0 0 1400 900" font-family="Inter, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif">
+  <rect width="1400" height="900" fill="#171a21"/>
+  <text x="40" y="50" font-size="26" font-weight="700" fill="#eef1f6">GitHub 热榜 Agent · 系统结构</text>
+  <text x="536" y="49" font-size="12.5" fill="#5f6b7d">12 个 Vercel 函数 · Neon + kv · 企微 / 邮件双通道</text>
+  <g>
+    <rect x="120" y="78" width="238.4" height="62" rx="6" fill="#232833" stroke="#3b4352" stroke-width="1"/>
+    <text x="134" y="101" font-size="13" font-weight="600" fill="#eef1f6">企业微信 / 个人微信</text>
+    <text x="134" y="121" font-size="10.5" fill="#99a3b4">回调消息 · message/send 主动推送</text>
+  </g><g>
+    <rect x="370.4" y="78" width="238.4" height="62" rx="6" fill="#232833" stroke="#3b4352" stroke-width="1"/>
+    <text x="384.4" y="101" font-size="13" font-weight="600" fill="#eef1f6">GitHub</text>
+    <text x="384.4" y="121" font-size="10.5" fill="#99a3b4">trending 页面 · REST API · OAuth</text>
+  </g><g>
+    <rect x="620.8" y="78" width="238.4" height="62" rx="6" fill="#232833" stroke="#3b4352" stroke-width="1"/>
+    <text x="634.8" y="101" font-size="13" font-weight="600" fill="#eef1f6">多源</text>
+    <text x="634.8" y="121" font-size="10.5" fill="#99a3b4">Hugging Face · HN · Lobsters</text>
+  </g><g>
+    <rect x="871.2" y="78" width="238.4" height="62" rx="6" fill="#232833" stroke="#3b4352" stroke-width="1"/>
+    <text x="885.2" y="101" font-size="13" font-weight="600" fill="#eef1f6">Resend</text>
+    <text x="885.2" y="121" font-size="10.5" fill="#99a3b4">邮件发送 · 确认 / 退订</text>
+  </g><g>
+    <rect x="1121.6" y="78" width="238.4" height="62" rx="6" fill="#232833" stroke="#3b4352" stroke-width="1"/>
+    <text x="1135.6" y="101" font-size="13" font-weight="600" fill="#eef1f6">LLM 网关</text>
+    <text x="1135.6" y="121" font-size="10.5" fill="#99a3b4">运营方 Key（推送）</text><text x="1135.6" y="136" font-size="10.5" fill="#99a3b4">用户 Key（互动）</text>
+  </g><text x="96" y="90.5" font-size="11" letter-spacing="1.5" fill="#5f6b7d" text-anchor="middle">外</text><text x="96" y="105.5" font-size="11" letter-spacing="1.5" fill="#5f6b7d" text-anchor="middle">部</text><text x="96" y="120.5" font-size="11" letter-spacing="1.5" fill="#5f6b7d" text-anchor="middle">世</text><text x="96" y="135.5" font-size="11" letter-spacing="1.5" fill="#5f6b7d" text-anchor="middle">界</text>
+  <g>
+    <rect x="120" y="154" width="195.83333333333334" height="62" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="134" y="177" font-size="13" font-weight="600" fill="#63e6d2">wecom-callback</text>
+    <text x="134" y="197" font-size="10.5" fill="#9db4b6">消息解密 → 路由</text><text x="134" y="212" font-size="10.5" fill="#9db4b6">5 秒内应答</text>
+  </g><g>
+    <rect x="328.83333333333337" y="154" width="195.83333333333334" height="62" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="342.83333333333337" y="177" font-size="13" font-weight="600" fill="#63e6d2">cron-push-digest</text>
+    <text x="342.83333333333337" y="197" font-size="10.5" fill="#9db4b6">定时推送 · 心跳</text><text x="342.83333333333337" y="212" font-size="10.5" fill="#9db4b6">240 秒预算</text>
+  </g><g>
+    <rect x="537.6666666666667" y="154" width="195.83333333333334" height="62" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="551.6666666666667" y="177" font-size="13" font-weight="600" fill="#63e6d2">panel</text>
+    <text x="551.6666666666667" y="197" font-size="10.5" fill="#9db4b6">H5 面板 SSR · 点击短链</text><text x="551.6666666666667" y="212" font-size="10.5" fill="#9db4b6">像素配图 · 领奖接口</text>
+  </g><g>
+    <rect x="746.5" y="154" width="195.83333333333334" height="62" rx="6" fill="#232833" stroke="#3b4352" stroke-width="1"/>
+    <text x="760.5" y="177" font-size="13" font-weight="600" fill="#eef1f6">join</text>
+    <text x="760.5" y="197" font-size="10.5" fill="#99a3b4">落地页 / 订阅入口</text><text x="760.5" y="212" font-size="10.5" fill="#99a3b4">名额满时换位</text>
+  </g><g>
+    <rect x="955.3333333333334" y="154" width="195.83333333333334" height="62" rx="6" fill="#232833" stroke="#3b4352" stroke-width="1"/>
+    <text x="969.3333333333334" y="177" font-size="13" font-weight="600" fill="#eef1f6">subscribe</text>
+    <text x="969.3333333333334" y="197" font-size="10.5" fill="#99a3b4">邮箱双重确认</text>
+  </g><g>
+    <rect x="1164.1666666666667" y="154" width="195.83333333333334" height="62" rx="6" fill="#232833" stroke="#3b4352" stroke-width="1"/>
+    <text x="1178.1666666666667" y="177" font-size="13" font-weight="600" fill="#eef1f6">email-confirm</text>
+    <text x="1178.1666666666667" y="197" font-size="10.5" fill="#99a3b4">确认后立即发简报</text>
+  </g><g>
+    <rect x="120" y="226" width="195.83333333333334" height="62" rx="6" fill="#232833" stroke="#3b4352" stroke-width="1"/>
+    <text x="134" y="249" font-size="13" font-weight="600" fill="#eef1f6">email-settings</text>
+    <text x="134" y="269" font-size="10.5" fill="#99a3b4">时间 / 方向 / 条数</text>
+  </g><g>
+    <rect x="328.83333333333337" y="226" width="195.83333333333334" height="62" rx="6" fill="#232833" stroke="#3b4352" stroke-width="1"/>
+    <text x="342.83333333333337" y="249" font-size="13" font-weight="600" fill="#eef1f6">email-unsubscribe</text>
+    <text x="342.83333333333337" y="269" font-size="10.5" fill="#99a3b4">确认页 + RFC 8058</text>
+  </g><g>
+    <rect x="537.6666666666667" y="226" width="195.83333333333334" height="62" rx="6" fill="#232833" stroke="#3b4352" stroke-width="1"/>
+    <text x="551.6666666666667" y="249" font-size="13" font-weight="600" fill="#eef1f6">oauth-github</text>
+    <text x="551.6666666666667" y="269" font-size="10.5" fill="#99a3b4">一次性 state 回调</text>
+  </g><g>
+    <rect x="746.5" y="226" width="195.83333333333334" height="62" rx="6" fill="#232833" stroke="#3b4352" stroke-width="1"/>
+    <text x="760.5" y="249" font-size="13" font-weight="600" fill="#eef1f6">set-key</text>
+    <text x="760.5" y="269" font-size="10.5" fill="#99a3b4">用户 AI Key 表单</text><text x="760.5" y="284" font-size="10.5" fill="#99a3b4">H5 与老页面双壳</text>
+  </g><g>
+    <rect x="955.3333333333334" y="226" width="195.83333333333334" height="62" rx="6" fill="#232833" stroke="#3b4352" stroke-width="1"/>
+    <text x="969.3333333333334" y="249" font-size="13" font-weight="600" fill="#eef1f6">metrics</text>
+    <text x="969.3333333333334" y="269" font-size="10.5" fill="#99a3b4">运营指标（只读）</text>
+  </g><g>
+    <rect x="1164.1666666666667" y="226" width="195.83333333333334" height="62" rx="6" fill="#232833" stroke="#3b4352" stroke-width="1"/>
+    <text x="1178.1666666666667" y="249" font-size="13" font-weight="600" fill="#eef1f6">trace</text>
+    <text x="1178.1666666666667" y="269" font-size="10.5" fill="#99a3b4">运行日志（只读）</text>
+  </g><text x="96" y="210" font-size="11" letter-spacing="1.5" fill="#5f6b7d" text-anchor="middle">入</text><text x="96" y="225" font-size="11" letter-spacing="1.5" fill="#5f6b7d" text-anchor="middle">口</text><text x="96" y="240" font-size="11" letter-spacing="1.5" fill="#5f6b7d" text-anchor="middle">层</text>
+  <g>
+    <rect x="120" y="302" width="298" height="66" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="134" y="325" font-size="13" font-weight="600" fill="#63e6d2">digest.ts</text>
+    <text x="134" y="345" font-size="10.5" fill="#9db4b6">选择 · 跳过 · 口味 · 7 天去重</text><text x="134" y="360" font-size="10.5" fill="#9db4b6">企微 1900B 截断，邮件不截断</text>
+  </g><g>
+    <rect x="434" y="302" width="298" height="66" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="448" y="325" font-size="13" font-weight="600" fill="#63e6d2">digest-snapshot.ts</text>
+    <text x="448" y="345" font-size="10.5" fill="#9db4b6">当日快照：候选池 + 一次模型摘要</text><text x="448" y="360" font-size="10.5" fill="#9db4b6">只读缓存，不重建</text>
+  </g><g>
+    <rect x="748" y="302" width="298" height="66" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="762" y="325" font-size="13" font-weight="600" fill="#63e6d2">tools + tool-loop</text>
+    <text x="762" y="345" font-size="10.5" fill="#9db4b6">工具循环：搜索 / 深挖 / 健康度</text><text x="762" y="360" font-size="10.5" fill="#9db4b6">最多 3 步，普通搜索不进链</text>
+  </g><g>
+    <rect x="1062" y="302" width="298" height="66" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="1076" y="325" font-size="13" font-weight="600" fill="#63e6d2">parse-query</text>
+    <text x="1076" y="345" font-size="10.5" fill="#9db4b6">意图与检索参数</text><text x="1076" y="360" font-size="10.5" fill="#9db4b6">LLM 解析，规则兜底；30 天缓存</text>
+  </g><g>
+    <rect x="120" y="378" width="298" height="66" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="134" y="401" font-size="13" font-weight="600" fill="#63e6d2">attention</text>
+    <text x="134" y="421" font-size="10.5" fill="#9db4b6">点击 + 收藏 → 权重表</text><text x="134" y="436" font-size="10.5" fill="#9db4b6">0.5^(天数/30)，现场算不落库</text>
+  </g><g>
+    <rect x="434" y="378" width="298" height="66" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="448" y="401" font-size="13" font-weight="600" fill="#63e6d2">association</text>
+    <text x="448" y="421" font-size="10.5" fill="#9db4b6">缓存 → 规则 → 可选 LLM 重排</text><text x="448" y="436" font-size="10.5" fill="#9db4b6">Top-20 交模型，失败降级规则</text>
+  </g><g>
+    <rect x="748" y="378" width="298" height="66" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="762" y="401" font-size="13" font-weight="600" fill="#63e6d2">opportunity-claim</text>
+    <text x="762" y="421" font-size="10.5" fill="#9db4b6">领奖原子 claim，防重入</text><text x="762" y="436" font-size="10.5" fill="#9db4b6">奖品服务端锁定，前端只揭晓</text>
+  </g><g>
+    <rect x="1062" y="378" width="298" height="66" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="1076" y="401" font-size="13" font-weight="600" fill="#63e6d2">opportunity-shuffle</text>
+    <text x="1076" y="421" font-size="10.5" fill="#9db4b6">换一批：10 分钟冷却 + 每天 3 次</text><text x="1076" y="436" font-size="10.5" fill="#9db4b6">绕开缓存重跑联想</text>
+  </g><g>
+    <rect x="120" y="454" width="298" height="66" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="134" y="477" font-size="13" font-weight="600" fill="#63e6d2">growth</text>
+    <text x="134" y="497" font-size="10.5" fill="#9db4b6">连续天数 → 五档成长</text><text x="134" y="512" font-size="10.5" fill="#9db4b6">数 opp-claim 记录，零新表</text>
+  </g><g>
+    <rect x="434" y="454" width="298" height="66" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="448" y="477" font-size="13" font-weight="600" fill="#63e6d2">profile · taste</text>
+    <text x="448" y="497" font-size="10.5" fill="#9db4b6">长期记忆只影响措辞</text><text x="448" y="512" font-size="10.5" fill="#9db4b6">收藏 + 反馈 → 口味排序</text>
+  </g><g>
+    <rect x="748" y="454" width="298" height="66" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="762" y="477" font-size="13" font-weight="600" fill="#63e6d2">push-history · sent-digest</text>
+    <text x="762" y="497" font-size="10.5" fill="#9db4b6">7 天仓库去重（渠道各自独立）</text><text x="762" y="512" font-size="10.5" fill="#9db4b6">按人按天存根，TTL 30 天</text>
+  </g><g>
+    <rect x="1062" y="454" width="298" height="66" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="1076" y="477" font-size="13" font-weight="600" fill="#63e6d2">rate-limit · key-hint</text>
+    <text x="1076" y="497" font-size="10.5" fill="#9db4b6">限流 · Key 提示 · 短期仓库记忆</text>
+  </g><text x="96" y="392.5" font-size="11" letter-spacing="1.5" fill="#5f6b7d" text-anchor="middle">业</text><text x="96" y="407.5" font-size="11" letter-spacing="1.5" fill="#5f6b7d" text-anchor="middle">务</text><text x="96" y="422.5" font-size="11" letter-spacing="1.5" fill="#5f6b7d" text-anchor="middle">核</text><text x="96" y="437.5" font-size="11" letter-spacing="1.5" fill="#5f6b7d" text-anchor="middle">心</text>
+  <g>
+    <rect x="120" y="534" width="195.83333333333334" height="62" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="134" y="557" font-size="13" font-weight="600" fill="#63e6d2">wecom/</text>
+    <text x="134" y="577" font-size="10.5" fill="#9db4b6">router · reply · news</text><text x="134" y="592" font-size="10.5" fill="#9db4b6">onboarding · more-digest</text>
+  </g><g>
+    <rect x="328.83333333333337" y="534" width="195.83333333333334" height="62" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="342.83333333333337" y="557" font-size="13" font-weight="600" fill="#63e6d2">email/</text>
+    <text x="342.83333333333337" y="577" font-size="10.5" fill="#9db4b6">render（浅色纸）· push</text><text x="342.83333333333337" y="592" font-size="10.5" fill="#9db4b6">send · tokens</text>
+  </g><g>
+    <rect x="537.6666666666667" y="534" width="195.83333333333334" height="62" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="551.6666666666667" y="557" font-size="13" font-weight="600" fill="#63e6d2">panel/</text>
+    <text x="551.6666666666667" y="577" font-size="10.5" fill="#9db4b6">mobile-view · shell</text><text x="551.6666666666667" y="592" font-size="10.5" fill="#9db4b6">pixel-icons · pixel-sign</text>
+  </g><g>
+    <rect x="746.5" y="534" width="195.83333333333334" height="62" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="760.5" y="557" font-size="13" font-weight="600" fill="#63e6d2">github/</text>
+    <text x="760.5" y="577" font-size="10.5" fill="#9db4b6">client · oauth · stars</text><text x="760.5" y="592" font-size="10.5" fill="#9db4b6">enrich · run-enrich</text>
+  </g><g>
+    <rect x="955.3333333333334" y="534" width="195.83333333333334" height="62" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="969.3333333333334" y="557" font-size="13" font-weight="600" fill="#63e6d2">scraper + sources</text>
+    <text x="969.3333333333334" y="577" font-size="10.5" fill="#9db4b6">trending 抓取 · HF / HN</text><text x="969.3333333333334" y="592" font-size="10.5" fill="#9db4b6">/ Lobsters 多源入库</text>
+  </g><g>
+    <rect x="1164.1666666666667" y="534" width="195.83333333333334" height="62" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="1178.1666666666667" y="557" font-size="13" font-weight="600" fill="#63e6d2">ui/</text>
+    <text x="1178.1666666666667" y="577" font-size="10.5" fill="#9db4b6">品牌壳 · 共享样式</text><text x="1178.1666666666667" y="592" font-size="10.5" fill="#9db4b6">设计 token</text>
+  </g><text x="96" y="546.5" font-size="11" letter-spacing="1.5" fill="#5f6b7d" text-anchor="middle">通</text><text x="96" y="561.5" font-size="11" letter-spacing="1.5" fill="#5f6b7d" text-anchor="middle">道</text><text x="96" y="576.5" font-size="11" letter-spacing="1.5" fill="#5f6b7d" text-anchor="middle">适</text><text x="96" y="591.5" font-size="11" letter-spacing="1.5" fill="#5f6b7d" text-anchor="middle">配</text>
+  <g>
+    <rect x="120" y="610" width="400" height="86" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="134" y="633" font-size="13" font-weight="600" fill="#63e6d2">Neon Postgres</text>
+    <text x="134" y="653" font-size="10.5" fill="#9db4b6">repos · trending_entries · source_items · subscribers</text><text x="134" y="668" font-size="10.5" fill="#9db4b6">favorites · tracked_items · email_subscribers · repo_clicks</text><text x="134" y="683" font-size="10.5" fill="#9db4b6">agent_runs · tool_calls · search_caches</text>
+  </g><g>
+    <rect x="540" y="610" width="400" height="86" rx="6" fill="#1e3439" stroke="#2f6a63" stroke-width="1"/>
+    <text x="554" y="633" font-size="13" font-weight="600" fill="#63e6d2">kv 缓存</text>
+    <text x="554" y="653" font-size="10.5" fill="#9db4b6">当日快照 · 解析缓存 · 联想结果 · 领奖记录</text><text x="554" y="668" font-size="10.5" fill="#9db4b6">换一批闸门 · 简报存根 · 限流漏桶</text><text x="554" y="683" font-size="10.5" fill="#9db4b6">心跳 · 多轮澄清状态</text>
+  </g><g>
+    <rect x="960" y="610" width="400" height="86" rx="6" fill="#232833" stroke="#3b4352" stroke-width="1"/>
+    <text x="974" y="633" font-size="13" font-weight="600" fill="#eef1f6">drizzle 迁移</text>
+    <text x="974" y="653" font-size="10.5" fill="#99a3b4">0000–0008，只做迁移</text><text x="974" y="668" font-size="10.5" fill="#99a3b4">绝不 drizzle push</text>
+  </g><text x="96" y="649.5" font-size="11" letter-spacing="1.5" fill="#5f6b7d" text-anchor="middle">存</text><text x="96" y="664.5" font-size="11" letter-spacing="1.5" fill="#5f6b7d" text-anchor="middle">储</text>
+  <g>
+    <rect x="120" y="710" width="298" height="62" rx="6" fill="#2e2a1f" stroke="#6d5d33" stroke-width="1"/>
+    <text x="134" y="733" font-size="13" font-weight="600" fill="#e8d29a">GitHub Actions</text>
+    <text x="134" y="753" font-size="10.5" fill="#b3a887">每天 08:30 抓取 + 补全 topics + 多源</text>
+  </g><g>
+    <rect x="434" y="710" width="298" height="62" rx="6" fill="#2e2a1f" stroke="#6d5d33" stroke-width="1"/>
+    <text x="448" y="733" font-size="13" font-weight="600" fill="#e8d29a">Vercel Cron</text>
+    <text x="448" y="753" font-size="10.5" fill="#b3a887">09:00 / 10:00 准点兜底</text>
+  </g><g>
+    <rect x="748" y="710" width="298" height="62" rx="6" fill="#2e2a1f" stroke="#6d5d33" stroke-width="1"/>
+    <text x="762" y="733" font-size="13" font-weight="600" fill="#e8d29a">Cloudflare Worker</text>
+    <text x="762" y="753" font-size="10.5" fill="#b3a887">每 30 分钟调推送端点（主触发）</text>
+  </g><g>
+    <rect x="1062" y="710" width="298" height="62" rx="6" fill="#2e2a1f" stroke="#6d5d33" stroke-width="1"/>
+    <text x="1076" y="733" font-size="13" font-weight="600" fill="#e8d29a">eval workflow</text>
+    <text x="1076" y="753" font-size="10.5" fill="#b3a887">评测门禁：规则 / 解析回归</text>
+  </g><text x="96" y="737.5" font-size="11" letter-spacing="1.5" fill="#5f6b7d" text-anchor="middle">调</text><text x="96" y="752.5" font-size="11" letter-spacing="1.5" fill="#5f6b7d" text-anchor="middle">度</text>
+  <g stroke="#5f6c82" stroke-width="1.6" fill="none">
+    <line x1="700" y1="141" x2="700" y2="148"/>
+    <path d="M696 147.5 L700 153 L704 147.5" fill="#5f6c82" stroke="none"/>
+  </g>
+  <g stroke="#5f6c82" stroke-width="1.6" fill="none">
+    <line x1="700" y1="289" x2="700" y2="296"/>
+    <path d="M696 295.5 L700 301 L704 295.5" fill="#5f6c82" stroke="none"/>
+  </g>
+  <g stroke="#5f6c82" stroke-width="1.6" fill="none">
+    <line x1="700" y1="513" x2="700" y2="528"/>
+    <path d="M696 527.5 L700 533 L704 527.5" fill="#5f6c82" stroke="none"/>
+  </g>
+  <g stroke="#5f6c82" stroke-width="1.6" fill="none">
+    <line x1="700" y1="597" x2="700" y2="604"/>
+    <path d="M696 603.5 L700 609 L704 603.5" fill="#5f6c82" stroke="none"/>
+  </g>
+  <g stroke="#5f6c82" stroke-width="1.6" fill="none">
+    <line x1="700" y1="697" x2="700" y2="704"/>
+    <path d="M696 703.5 L700 709 L704 703.5" fill="#5f6c82" stroke="none"/>
+  </g>
+  <text x="40" y="828" font-size="11.5" fill="#8b95a7">Agent 原则：事实由代码提供（SQL / GitHub API），模型只负责选词与措辞；推送走运营方 Key，互动只走用户自己的 Key。</text>
+  <text x="40" y="848" font-size="11.5" fill="#8b95a7">机会不靠近 attention 就只是噪音：点击与收藏合成画像，找「相关且未知」的仓库，而不是再推一份榜单。</text>
+</svg>

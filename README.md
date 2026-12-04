@@ -20,7 +20,7 @@
 
 ## 架构一览
 
-**系统结构**——外部服务、12 个 Vercel 函数、`src/agent` 业务核心、通道适配、Neon 存储与四类调度器：
+**系统结构**——外部服务、12 个 Vercel 函数、`src/agent` 业务核心、通道适配、Neon 存储与调度/CI（`npm run docs:architecture` 可从代码重生成这张图）：
 
 ![系统结构：外部服务 → 入口层 → 业务核心 → 通道适配 → 存储与调度](docs/assets/architecture.png)
 

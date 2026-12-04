@@ -36,6 +36,9 @@ export const MOBILE_CSS = `
   .obs-foot{margin-top:8px;padding-top:7px;border-top:1px dashed #ddd6c2;font-size:10px;color:var(--muted);}
   .list{padding:0 12px;}
   .card{background:var(--card);border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:12px;margin-bottom:12px;color:var(--ink);}
+  /* 取消收藏后立刻从列表里消失：等 reload 的那一拍里卡片还在，最容易被当成没生效。
+     刷新回来时服务端已经不再返回这一条，这里只是把过渡做诚实。 */
+  .card.gone{display:none;}
   .card-main{display:flex;gap:10px;color:var(--ink);text-decoration:none;}
   .card-actions{margin-top:9px;display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;}
   .body{flex:1;min-width:0;}

@@ -342,6 +342,36 @@ describe('移动端面板', () => {
     expect(html).toContain('#f0b429');
   });
 
+  it('取消收藏：卡片当场消失，标题计数跟着减，结果提示跨刷新保留', async () => {
+    hoisted.claims = new Set(['o/r']);
+    hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
+    const data = await import('../src/panel/mobile-data');
+    vi.mocked(data.favoriteNames).mockResolvedValueOnce(new Set(['o/r']));
+    const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
+    // 不等网络往返 + reload：成功就地隐藏卡片、按钮翻回「收藏」
+    expect(html).toContain("card.classList.add('gone')");
+    expect(html).toContain('.card.gone{display:none;}'); // 样式没跟着来，加了 class 也看不出来
+    // reload 会把 toast 冲掉，结果寄存在 sessionStorage 里，回来再弹一次
+    expect(html).toContain("sessionStorage.setItem('pulse-toast'");
+    expect(html).toContain("sessionStorage.getItem('pulse-toast')");
+    // 失败不刷页：只有 j.ok 才 reload
+    expect(html).toContain('if(!j.ok){ if(btn) btn.disabled=false; show(j.message,false); return; }');
+    // 收藏页标题带 data-total，前端就地减一，别出现「卡片没了还写着 3 个」
+    const fav = await renderMobilePanelAsync('u1', 'tok', 'favorites', 'https://ghtrending.cyou');
+    expect(fav).toContain('id="fav-count" data-total="1"');
+  });
+
+  it('内联脚本语法可解析（模板串里写 JS 最容易漏括号）', async () => {
+    hoisted.claims = new Set(['o/r']);
+    hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
+    for (const tab of ['opportunity', 'favorites']) {
+      const html = await renderMobilePanelAsync('u1', 'tok', tab, 'https://ghtrending.cyou');
+      const blocks = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map((m) => m[1] ?? '');
+      expect(blocks.length).toBeGreaterThan(0);
+      for (const code of blocks) expect(() => new Function(code)).not.toThrow();
+    }
+  });
+
   it('未绑定 GitHub 时收藏页空态给绑定按钮，不让他去点必然失败的收藏', async () => {
     hoisted.bound = false;
     const data = await import('../src/panel/mobile-data');

@@ -713,7 +713,9 @@ async function favoritesView(userid: string, ctx: CardCtx, page = 1): Promise<st
     pages > 1
       ? `我的收藏 · ${total} 个 · 第 ${current}/${pages} 页`
       : `我的收藏 · ${total}`;
-  return `<div class="daylabel">${head}</div>
+  // data-total 给前端就地减一用：取消收藏后卡片立刻消失，标题里的数字也得跟上，
+  // 否则「卡片没了、还写着 3 个」，用户不知道该信哪个。
+  return `<div class="daylabel" id="fav-count" data-total="${total}">${head}</div>
     <div class="list">${items
       .map((r) => repoCard(r, items.map((x) => x.fullName), favCtx, { theme: '收藏' }))
       .join('')}</div>
@@ -905,19 +907,50 @@ export function renderMobilePanel(
     (function(){
       var toast=document.getElementById('card-toast');
       function show(msg,ok){ if(!toast)return; toast.textContent=msg; toast.style.background=ok?'#EAF3DE':'#FCEBEB'; toast.hidden=false; setTimeout(function(){toast.hidden=true;},2600); }
+      // 刷新会把 toast 一起冲掉，操作结果先寄存到 sessionStorage，页面重载后再弹一次。
+      // 否则用户只看到「叮」一下白屏，回来时状态已经变了却不知道自己做成了什么。
+      function keep(msg){ try{ sessionStorage.setItem('pulse-toast',msg); }catch(e){} }
+      try{
+        var pending=sessionStorage.getItem('pulse-toast');
+        if(pending){ sessionStorage.removeItem('pulse-toast'); show(pending,true); }
+      }catch(e){}
       document.querySelectorAll('.fav-form').forEach(function(f){
         f.addEventListener('submit',function(e){
           e.preventDefault();
           var repo=f.getAttribute('data-repo'), action=f.getAttribute('data-action');
+          var btn=f.querySelector('button'), card=f.closest('.card');
+          var label=btn&&btn.querySelector('span');
           var body=new URLSearchParams(); body.set('repo',repo);
           show('处理中…',true);
+          if(btn) btn.disabled=true;
           fetch('/api/panel?view=mobile&action='+action+'&tab=${encodeURIComponent(current)}&t=${encodeURIComponent(token)}',{
             method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:body
           }).then(function(r){return r.json();}).then(function(j){
             // 未绑定 GitHub：后端把授权链接带回来，直接送过去，别让用户自己找路
             if(j.needBind&&j.url){ show(j.message,true); location.href=j.url; return; }
-            show(j.message,j.ok); if(j.ok) setTimeout(function(){location.reload();},900);
-          }).catch(function(){show('网络错误，稍后再试。',false);});
+            if(!j.ok){ if(btn) btn.disabled=false; show(j.message,false); return; }
+            // 先就地改可见状态，再刷新兜底：等网络往返的这一拍里，
+            // 按钮还是「取消收藏」、卡片还在原位，最容易被当成没生效。
+            if(action==='unfavorite'){
+              if(card){ card.classList.add('gone'); }
+              if(btn&&label){ btn.classList.remove('on'); label.textContent='收藏'; f.setAttribute('data-action','favorite'); }
+              // 标题里的「N 个」也得跟着减：卡片没了、数字还写着 3，用户不知道该信哪个
+              var fc=document.getElementById('fav-count');
+              if(fc){
+                var n=(parseInt(fc.getAttribute('data-total')||'0',10)||0)-1;
+                if(n<0) n=0;
+                fc.setAttribute('data-total',n);
+                fc.textContent=fc.textContent.replace(/[0-9]+/,String(n));
+              }
+            } else if(action==='favorite'){
+              if(btn&&label){ btn.classList.add('on'); label.textContent='取消收藏'; f.setAttribute('data-action','unfavorite'); }
+            }
+            if(btn) btn.disabled=false;
+            keep(j.message); show(j.message,true);
+            // 取消收藏改动的是列表本身（卡片消失、计数变、可能翻页），必须重载；
+            // 收藏只需重载一次拿到新状态，等 600ms 让提示先被看见。
+            setTimeout(function(){location.reload();},600);
+          }).catch(function(){ if(btn) btn.disabled=false; show('网络错误，稍后再试。',false); });
         });
       });
       // 换一批：服务端重跑一次联想（排除已展示/已领），成功后整页刷新——
@@ -931,7 +964,7 @@ export function renderMobilePanel(
             method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:''
           }).then(function(r){return r.json();}).then(function(j){
             show(j.message,j.ok);
-            if(j.ok) setTimeout(function(){location.reload();},900);
+            if(j.ok){ keep(j.message); setTimeout(function(){location.reload();},600); }
             else { b.disabled=false; b.textContent=old; }
           }).catch(function(){ show('网络错误，稍后再试。',false); b.disabled=false; b.textContent=old; });
         });

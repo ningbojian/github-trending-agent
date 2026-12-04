@@ -6,6 +6,7 @@ vi.mock('../src/panel/click', () => ({ loadUserClicks: vi.fn(async () => []) }))
 vi.mock('../src/agent/llm', () => ({ generateObjectSafe: vi.fn(async () => null) }));
 
 import {
+  buildRerankPrompt,
   extractThemes,
   type AssociationCandidate,
 } from '../src/agent/association.js';
@@ -46,6 +47,39 @@ describe('extractThemes — 从 attention 提取主题', () => {
       ['o/ggg-hhh-iii', 7],
     ]);
     expect(extractThemes(a, 2)).toHaveLength(2);
+  });
+});
+
+describe('buildRerankPrompt — 重排提示词', () => {
+  const pool: AssociationCandidate[] = [
+    {
+      fullName: 'o/r',
+      description: 'a repo',
+      stars: 10,
+      htmlUrl: 'https://github.com/o/r',
+      matchedTheme: 'agent',
+      score: 1,
+      language: null,
+      topics: [],
+    },
+  ];
+
+  it('没填背景时不含「用户背景」段（不浪费 token）', () => {
+    const prompt = buildRerankPrompt(pool, ['seen/repo'], 3);
+    expect(prompt).toContain('o/r');
+    expect(prompt).not.toContain('用户背景');
+  });
+
+  it('填了背景就注入，并且明确「只影响措辞、不改挑选」', () => {
+    const prompt = buildRerankPrompt(pool, ['seen/repo'], 3, '用户背景（用户自己写下…）：\n- 我在做前端');
+    expect(prompt).toContain('我在做前端');
+    // 两句话必须同时在：一句授权它改角度，一句禁止它改排序
+    expect(prompt).toContain('只用来决定 reason 从什么角度说');
+    expect(prompt).toContain('不能改变你挑哪几个仓库');
+  });
+
+  it('条数上限写进提示词', () => {
+    expect(buildRerankPrompt(pool, [], 2)).toContain('最多挑 2 个');
   });
 });
 

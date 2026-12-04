@@ -10,6 +10,7 @@ import {
 } from './association-cache.js';
 import { writeAssociationArchive } from './association-archive.js';
 import { loadCooccurringRepos } from './cooccurrence.js';
+import { readProfile, renderProfileForPrompt } from './profile.js';
 
 /**
  * 联想引擎：基于用户 attention 找「相关且未知」的仓库（领域邻接探索）。
@@ -123,15 +124,20 @@ function withRuleReason(candidate: AssociationCandidate): AssociationCandidate {
 
 export async function buildAssociations(
   userid: string,
-  options: { limit?: number; now?: Date; extraThemes?: string[] } = {},
+  options: { limit?: number; now?: Date; extraThemes?: string[]; exclude?: string[] } = {},
 ): Promise<AssociationCandidate[]> {
   const limit = options.limit ?? 3;
   const now = options.now ?? new Date();
   const extraThemes = options.extraThemes ?? [];
+  // 「换一批」用：把已经展示过/领过的排除掉。给了这个就**不吃缓存**——
+  // 缓存里就是用户已经看到的那一批，吃缓存等于原地不动。
+  const exclude = new Set(
+    (options.exclude ?? []).map((v) => v.trim().toLowerCase()).filter((v) => v !== ''),
+  );
 
   // 缓存命中：一天内的重复提问直接走库，零 LLM 调用。
   // 但用户刚显式回答了关注方向时不能吃缓存——否则回答被旧结果吞掉。
-  if (extraThemes.length === 0) {
+  if (extraThemes.length === 0 && exclude.size === 0) {
     const cached = await readAssociationCache(userid, now);
     if (cached !== null) {
       // 旧缓存没 language/topics（扩展字段前写的）——补默认值，保证下游类型安全
@@ -169,7 +175,7 @@ export async function buildAssociations(
   const candidates: AssociationCandidate[] = [];
   for (const row of pool) {
     const key = row.fullName.toLowerCase();
-    if (attention.has(key)) continue; // 曝光去重：已收藏/已点击的不推
+    if (attention.has(key) || exclude.has(key)) continue; // 曝光去重 + 换一批的排除
     const theme = matchesTheme(row.description, row.fullName, themes);
     if (theme === null) continue;
     // 大路货惩罚：>200k★ 降权（用户明确说 330k 的 superpowers 他早装过、不会点）。
@@ -196,7 +202,7 @@ export async function buildAssociations(
   const cooccurring = await loadCooccurringRepos(seeds, now);
   for (const co of cooccurring) {
     const key = co.fullName.toLowerCase();
-    if (attention.has(key) || seenNames.has(key)) continue; // 曝光去重 + 不与字面候选重复
+    if (attention.has(key) || seenNames.has(key) || exclude.has(key)) continue; // 曝光去重 + 不与字面候选重复
     candidates.push({
       fullName: co.fullName,
       description: co.description,
@@ -227,7 +233,9 @@ export async function buildAssociations(
       language: c.language,
       topics: c.topics,
     }));
-    await writeAssociationCache(userid, cached, now);
+    // 换一批不写短期缓存：把「排除后的这一批」写进当天缓存，
+    // 会让微信里再发「机会」时只拿到剩下的碎渣。归档照写——那正是要累积的。
+    if (extraThemes.length === 0 && exclude.size === 0) await writeAssociationCache(userid, cached, now);
     if (extraThemes.length === 0) await writeAssociationArchive(userid, cached, now);
   };
 
@@ -244,9 +252,12 @@ export async function buildAssociations(
     .sort((a, b) => b.weight - a.weight)
     .slice(0, 25)
     .map((e) => e.repo);
+  // 用户自己写的背景（「我在做前端」「在准备后端面试」）：只喂给理由的措辞，
+  // 不参与挑选。读失败当没有——它不该让推荐整条挂掉。
+  const facts = renderProfileForPrompt(await readProfile(userid).catch(() => null));
   const semanticPool = ranked.slice(0, LLM_POOL_SIZE);
   const result =
-    (await rerankBySemantics(semanticPool, seenRepos, limit)) ??
+    (await rerankBySemantics(semanticPool, seenRepos, limit, facts)) ??
     ranked.slice(0, limit).map(withRuleReason);
   await persist(result);
   return result;
@@ -261,17 +272,21 @@ const associationSchema = z.object({
   ),
 });
 
-/** 让模型从短名单里挑「相关且未知」的，并给理由。失败返回 null（降级）。 */
-async function rerankBySemantics(
+/**
+ * 拼重排提示词。抽成纯函数是为了能被测到——
+ * 这段文字是「推荐质量」本身，改一个字都可能让模型跑偏，值得单独锁住。
+ */
+export function buildRerankPrompt(
   candidates: AssociationCandidate[],
   seenRepos: string[],
   limit: number,
-): Promise<AssociationCandidate[] | null> {
+  facts = '',
+): string {
   const candidateList = candidates
     .slice(0, LLM_POOL_SIZE)
     .map((c) => `- ${c.fullName}: ${(c.description ?? '(无描述)').slice(0, LLM_DESC_CHARS)}`)
     .join('\n');
-  const prompt = [
+  return [
     '你在帮一位开发者发现「与他关注领域相关、且他还不知道」的仓库。',
     '他收藏/点击过的仓库（代表他的关注方向，不要重复推这些）：',
     seenRepos.map((r) => `- ${r}`).join('\n'),
@@ -284,6 +299,17 @@ async function rerankBySemantics(
     '- 正例：codegraph（79k★）——不在热榜前列，但正好解决他的问题，最想点。',
     '可见：他在意的是「同一片领域里还有哪些路」，不是更热门或更相似的项目。',
     '',
+    // 背景记忆：只借它的「角度」，不借它的「判断」。
+    // 记忆写的是「我是谁」，不是「我要什么」——拿它改排序会把推荐带偏，
+    // 而拿它改理由，用户才会觉得「这句是跟我说的」。
+    ...(facts === ''
+      ? []
+      : [
+          facts,
+          '上面这些背景只用来决定 reason 从什么角度说（例如他做前端，就多说「这个能接到你现在的项目里」）；',
+          '它不能改变你挑哪几个仓库——挑谁仍然只看领域相关性与「他是否已经知道」。',
+          '',
+        ]),
     '候选仓库：',
     candidateList,
     '',
@@ -294,8 +320,19 @@ async function rerankBySemantics(
     `4. 最多挑 ${limit} 个，宁缺毋滥；`,
     '5. repo 必须原样来自候选列表，reason 用一句中文说清「为什么和他相关、新在哪里」。',
   ].join('\n');
+}
 
-  const out = await generateObjectSafe(associationSchema, prompt);
+/** 让模型从短名单里挑「相关且未知」的，并给理由。失败返回 null（降级）。 */
+async function rerankBySemantics(
+  candidates: AssociationCandidate[],
+  seenRepos: string[],
+  limit: number,
+  facts = '',
+): Promise<AssociationCandidate[] | null> {
+  const out = await generateObjectSafe(
+    associationSchema,
+    buildRerankPrompt(candidates, seenRepos, limit, facts),
+  );
   if (out === null || !Array.isArray(out.picks)) return null;
   const byName = new Map(candidates.map((c) => [c.fullName.toLowerCase(), c]));
   const picked: AssociationCandidate[] = [];

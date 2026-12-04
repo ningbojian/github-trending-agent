@@ -10,14 +10,20 @@ vi.mock('../src/db/client', () => ({
   db: () => ({
     select: () => ({
       from: () => ({
-        where: (_cond: unknown) => ({
-          then: async (resolve: (v: unknown) => unknown) => resolve(hoisted.rows),
-        }),
+        where: () => {
+          // 两条读路径：readAssociationArchives 直接 await where()，
+          // readDay 走 .limit(1) 取当天那一行
+          const chain = {
+            limit: async () => hoisted.rows.slice(0, 1),
+            then: async (resolve: (v: unknown) => unknown) => resolve(hoisted.rows),
+          };
+          return chain;
+        },
       }),
     }),
     insert: () => ({
       values: (row: { key: string; value: unknown; expiresAt: Date }) => ({
-        onConflictDoNothing: async () => {
+        onConflictDoUpdate: async () => {
           hoisted.inserted.push(row);
           return hoisted.doNothing;
         },
@@ -61,6 +67,21 @@ describe('association archive — 联想历史归档', () => {
     const ttlDays =
       (hoisted.inserted[0]!.expiresAt.getTime() - now.getTime()) / 86_400_000;
     expect(ttlDays).toBeCloseTo(14, 1);
+  });
+
+  it('同一天再写一批：追加而不是覆盖，新的排前面且去重', async () => {
+    hoisted.inserted = [];
+    const now = new Date('2026-12-03T04:00:00.000Z');
+    const older: CachedCandidate = { ...CAND, fullName: 'old/repo' };
+    hoisted.rows = [
+      { key: archiveKey('u1', '2026-12-03'), value: [older, CAND], expiresAt: new Date(now.getTime() + 86400000) },
+    ];
+    const fresh: CachedCandidate = { ...CAND, fullName: 'new/repo' };
+    await writeAssociationArchive('u1', [fresh, CAND], now);
+    const written = hoisted.inserted[0]!.value as CachedCandidate[];
+    // 新的一批在最前，重复的 CAND 不重复记，旧候选仍然留着
+    expect(written.map((c) => c.fullName)).toEqual(['new/repo', 'o/r', 'old/repo']);
+    hoisted.rows = [];
   });
 
   it('读归档：按日期倒序（今天在前）、跳过过期', async () => {

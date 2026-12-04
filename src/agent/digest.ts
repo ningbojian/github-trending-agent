@@ -26,6 +26,7 @@ import {
   recordPush,
 } from './push-history.js';
 import { invalidateDueState } from './due-state-cache.js';
+import { recordSentDigest } from './sent-digest.js';
 import { DEFAULT_DIGEST_COUNT, normalizePreferences } from './preferences.js';
 import { loadRepoSummaries } from './repo-summary.js';
 import { normalizeRepoName } from './repo-name.js';
@@ -1050,6 +1051,9 @@ export async function pushDigests(
         entries.map((entry) => entry.fullName),
         now,
       );
+      // 面板「往期简报」的存根：按人按天留一份，TTL 30 天。
+      // 不 await 会丢（函数可能立刻结束），但它只是记录，失败也不能影响发送计数。
+      await recordSentDigest(sub.wecomUserid, entries, now);
       try {
         await saveRecentResults(sub.wecomUserid, entries);
       } catch (err) {

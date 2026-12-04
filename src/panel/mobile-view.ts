@@ -1,12 +1,29 @@
-import { readAssociationArchives } from '../agent/association-archive.js';
+import { waitUntil } from '@vercel/functions';
+import { readAssociationArchives, ASSOCIATION_ARCHIVE_DAYS } from '../agent/association-archive.js';
 import { shanghaiToday } from '../agent/time.js';
+import { PRESETS } from '../agent/user-llm.js';
 import { escapeHtml } from '../http/html.js';
+import { buildAuthorizeUrl } from '../github/oauth.js';
+import { loadBindingAuth } from '../github/stars.js';
 import { displayRepoName } from '../shared/repo-display.js';
-import { pixelIcon } from './pixel-icons.js';
-import { GHCAT_CSS, githubCatFooterH5 } from './github-cat.js';
-import { lockOpportunity, readRecentClaims } from './opportunity-claim.js';
+import { pixelIcon, plantIcon } from './pixel-icons.js';
+import { signPixelRepo } from './pixel-sign.js';
+import { githubCatFooterH5 } from './github-cat.js';
+import { lockOpportunity, readClaims, readRecentClaims } from './opportunity-claim.js';
+import { readSentDigests, type SentDigest } from '../agent/sent-digest.js';
+import { readGrowth, type GrowthState } from './growth.js';
+import { readShuffleGate } from './opportunity-shuffle.js';
 import { buildClickLink } from './click.js';
-import { mobileAccount, mobileFavorites, mobileTrending, type MobileRepo } from './mobile-data.js';
+import {
+  favoriteNames,
+  ensureRepoMeta,
+  mobileAccount,
+  mobileFavorites,
+  mobileTrending,
+  TRENDING_HEAD,
+  type MobileRepo,
+} from './mobile-data.js';
+import { mobileDocument } from './mobile-shell.js';
 
 /**
  * 移动端面板：机会/热榜/收藏/我的 四 Tab，浅色像素语言。
@@ -14,96 +31,20 @@ import { mobileAccount, mobileFavorites, mobileTrending, type MobileRepo } from 
  * 机会页首屏「顶金币」是每日领取仪式：服务端从当天归档锁定一个未领项目，
  * 前端吃金币只是揭晓动画；领取落 opp-claim 记录（用户×日期），
  * 退出重进读得到，领完就没有游戏——防无限刷。
+ *
+ * 条数有两套逻辑，刻意分开：
+ * - 推送：企业微信一条 news 最多 8 篇，digestCount 封顶 8（见 preferences.ts）；
+ * - 页面：不封顶。默认先露 3 / 10 条，剩下的「展开」看，不让 8 这个数字限制阅读。
  */
 
-const MOBILE_CSS = `
-  :root{color-scheme:light;--page:#FAFAF9;--card:#fff;--ink:#1a1c2c;--muted:#6b6b78;--red:#c0392b;--blue:#2563eb;}
-  *{box-sizing:border-box;}
-  body{margin:0;background:#e4e4e2;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);line-height:1.7;}
-  .wrap{max-width:420px;margin:0 auto;background:var(--page);border-left:3px solid var(--ink);border-right:3px solid var(--ink);min-height:100vh;padding-bottom:64px;}
-  /* 底部工具栏（星露谷式格子槽位）：硬边框 + 偏移阴影，选中格凸起点亮，未选中凹陷 */
-  .tabs{display:flex;gap:6px;padding:7px 8px 9px;border-top:3px solid var(--ink);background:#dcd8cf;position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:420px;z-index:20;}
-  .tab{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;height:54px;text-decoration:none;color:var(--muted);
-    background:#b9b4a8;border:2px solid var(--ink);
-    box-shadow:inset 3px 3px 0 rgba(26,28,44,.28), inset -2px -2px 0 rgba(255,255,255,.35);
-    transition:transform .12s steps(2), background .12s steps(2);}
-  .tab svg{opacity:.72;}
-  .tab .txt{font-size:10px;}
-  .tab.on{background:#f4f1ea;color:var(--ink);transform:translate(-2px,-3px);
-    box-shadow:-4px 4px 0 var(--ink), inset 2px 2px 0 rgba(255,255,255,.6);}
-  .tab.on svg{opacity:1;}
-  .tab.on .txt{font-weight:600;}
-  .tab:active{transform:translate(-1px,-1px);}
-  .daylabel{margin:14px 12px 8px;font-size:12px;font-weight:600;color:var(--muted);display:flex;align-items:center;gap:8px;}
-  .daylabel::after{content:"";flex:1;height:2px;background:#e5e5e5;}
-  .daynote{margin:-2px 12px 10px;font-size:11px;color:var(--muted);line-height:1.5;}
-  .list{padding:0 12px;}
-  .card{background:var(--card);border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:12px;margin-bottom:12px;color:var(--ink);}
-  .card-main{display:flex;gap:10px;color:var(--ink);text-decoration:none;}
-  .card-actions{margin-top:9px;display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;}
-  .fav-form button{padding:4px 10px;background:#fff;color:var(--ink);border:2px solid var(--ink);font-size:11px;font-family:inherit;cursor:pointer;}
-  .fav-form button.faved{background:var(--ink);color:#fff;}
-  .body{flex:1;min-width:0;}
-  .tag{display:inline-block;font-size:11px;color:var(--ink);background:#eef2ff;border:2px solid var(--ink);padding:1px 5px;margin-bottom:7px;}
-  .title{font-size:15px;font-weight:600;line-height:1.35;word-break:break-all;}
-  .desc{font-size:13px;color:var(--muted);margin-top:5px;line-height:1.5;}
-  .meta{font-size:11px;margin-top:9px;display:flex;gap:10px;}
-  .meta .up{color:var(--red);}
-  .anchor{flex:none;width:60px;height:60px;border:2px solid var(--ink);image-rendering:pixelated;}
-  .empty{padding:24px 12px;text-align:center;color:var(--muted);font-size:13px;}
-  /* 顶金币：首屏横条幅，金币游走，小人去吃，吃完翻牌成项目卡 */
-  .coinstage{margin:12px;background:#fff;border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:12px;position:relative;overflow:hidden;}
-  .coinstage .hint{font-size:11px;color:var(--muted);text-align:center;margin-bottom:8px;}
-  .coinfield{position:relative;height:88px;background:#cfe8a8;border:2px solid var(--ink);overflow:hidden;touch-action:manipulation;}
-  /* 星露谷场景：草地瓦片（深浅格）+ 泥土带 + 像素云/草丛 */
-  .coinfield::before{content:"";position:absolute;left:0;right:0;bottom:0;height:10px;background:repeating-linear-gradient(90deg,#8b5a2b 0 8px,#a06a35 8px 16px);border-top:2px solid var(--ink);}
-  .coinfield::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,rgba(255,255,255,.12) 0 12px,transparent 12px 24px);pointer-events:none;}
-  .coin-cloud{position:absolute;width:16px;height:8px;background:#fff;border:2px solid var(--ink);opacity:.9;}
-  .coin-cloud.a{top:8px;left:16%;}.coin-cloud.b{top:16px;left:64%;width:20px;}
-  .coin-bush{position:absolute;bottom:10px;width:12px;height:10px;background:#3f7d3f;border:2px solid #265c26;clip-path:polygon(0 100%,20% 30%,40% 70%,60% 10%,80% 60%,100% 100%);}
-  .coin-bush.a{left:8%;}.coin-bush.b{right:10%;}
-  .coin-player{position:absolute;bottom:10px;left:12px;image-rendering:pixelated;z-index:2;}
-  /* 跳跃：只有起跳后头部才进入金币轨道（金币固定上方，平时两者分层不重叠） */
-  .coin-player.jump{animation:playerJump .42s steps(6) 1;}
-  @keyframes playerJump{0%,100%{transform:translateY(0)}50%{transform:translateY(-36px)}}
-  /* 金币只在上方轨道左右游走，永不穿过下方的小人 */
-  .coin{position:absolute;top:6px;left:100%;z-index:2;image-rendering:pixelated;}
-  .coin.roam{animation:coinRoam 2.8s linear infinite,coinSpin .5s steps(2) infinite;}
-  @keyframes coinRoam{0%{left:100%}50%{left:42%}100%{left:-20px}}
-  @keyframes coinSpin{0%{transform:scaleX(1)}50%{transform:scaleX(.4)}100%{transform:scaleX(1)}}
-  /* 吃到时炸开的像素碎屑 */
-  .spark{position:absolute;width:4px;height:4px;background:#fbbf24;z-index:3;animation:sparkFly .45s ease-out forwards;}
-  @keyframes sparkFly{0%{transform:translate(0,0);opacity:1}100%{transform:translate(var(--dx),var(--dy));opacity:0}}
-  .coin-win{font-size:13px;color:var(--ink);text-align:center;margin-top:8px;font-weight:600;}
-  .reveal{display:none;}
-  .reveal.on{display:block;}
-  .coinstage.done .coinfield,.coinstage.done .coin-hint{display:none;}
-  /* 我的页：像素风信息卡 */
-  .info{margin:12px;background:#fff;border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:14px;}
-  .info-row{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px dashed #ddd;font-size:13px;}
-  .info-row:last-child{border:0;}
-  .info-row span:last-child{font-weight:600;}
-  /* 我的页可交互表单 */
-  .form-title{font-size:13px;font-weight:600;margin-bottom:10px;}
-  .form-note{font-size:11px;color:var(--muted);line-height:1.5;margin:2px 0 8px;}
-  .info label{display:block;font-size:12px;color:var(--muted);margin:8px 0;}
-  .info input{display:block;width:100%;margin-top:4px;padding:7px;border:2px solid var(--ink);font-family:inherit;font-size:13px;background:#fff;}
-  .info button,.info .link{display:inline-block;margin-top:10px;padding:8px 12px;background:var(--ink);color:#fff;border:2px solid var(--ink);font-size:12px;font-family:inherit;cursor:pointer;text-decoration:none;}
-  .info button.wide,.info .link.wide{display:block;width:100%;text-align:center;}
-  .info .link.wide{background:#fff;color:var(--ink);}
-  .info button.danger{background:#fff;color:#c0392b;border-color:#c0392b;}
-  .fact{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px dashed #ddd;font-size:12px;}
-  .fact button{margin:0;padding:3px 8px;font-size:11px;}
-  .hint{font-size:12px;color:var(--muted);}
-  .toast{position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:30;padding:9px 14px;border:2px solid var(--ink);font-size:12px;box-shadow:3px 3px 0 var(--ink);}
-  ${GHCAT_CSS}
-`;
+/** 机会页每天先露几张卡，剩下的折叠。 */
+const OPP_HEAD = 3;
 
 function tabs(current: string, token: string): string {
   const items: Array<[string, string, string]> = [
     ['opportunity', '机会', 'gem'],
     ['trending', '热榜', 'fire'],
-    ['favorites', '收藏', 'bookmark'],
+    ['favorites', '收藏', 'starFill'],
     ['account', '我的', 'person'],
   ];
   return `<div class="tabs">${items
@@ -118,216 +59,680 @@ interface CardCtx {
   userid: string;
   token: string;
   baseUrl: string;
-  favorite?: boolean;
+  /** 已收藏的 fullName（小写），决定按钮显示「收藏」还是「取消收藏」。 */
+  favorited: Set<string>;
+}
+
+interface CardOpts {
+  /** 卡片标签；收藏页不传。 */
+  theme?: string;
+  /** 口味反馈按钮：只有机会页有。 */
+  feedback?: boolean;
+}
+
+/** 像素按钮：图标 + 文案，和底部 Tab 同一套「硬边框 + 偏移阴影」。 */
+function pixButton(icon: string, label: string, on = false): string {
+  return `<button type="submit" class="pix-btn${on ? ' on' : ''}">${pixelIcon(icon, 12)}<span>${escapeHtml(label)}</span></button>`;
 }
 
 function repoCard(
   repo: MobileRepo,
   allNames: string[],
   ctx: CardCtx,
-  theme?: string,
-  showFeedback = false,
+  opts: CardOpts = {},
 ): string {
-  // 正确端点：/api/panel?view=og-pixel&repo=...（之前写成 /api/og-pixel 导致全部裂图）
-  const ogUrl = `/api/panel?view=og-pixel&repo=${encodeURIComponent(repo.fullName)}`;
+  // 配图取「主人头像」像素化：OG 卡片降采样后只剩一块底色和糊掉的字。
+  // s= 是服务端签名，端点没 token 可校验，只能靠它挡住「任意仓库名都替你拉图」。
+  // v= 是缓存击穿用的版本号：改了像素化参数一定要 +1，否则 CDN 会把旧图留 7 天。
+  const ogUrl = `/api/panel?view=og-pixel&repo=${encodeURIComponent(repo.fullName)}&s=${signPixelRepo(repo.fullName)}&v=4`;
   const shown = displayRepoName(repo.fullName, allNames);
   // 卡片点击走短链：记 repo_clicks，行为画像才有信号（直接跳 GitHub 等于白点）
   const clickUrl = buildClickLink(ctx.baseUrl, ctx.userid, repo.fullName);
-  const favAction = ctx.favorite ? 'unfavorite' : 'favorite';
-  const favLabel = ctx.favorite ? '取消收藏' : '收藏';
+  const faved = ctx.favorited.has(repo.fullName.toLowerCase());
+  const desc = repo.description?.trim()
+    ? `<div class="desc">${escapeHtml(repo.description)}</div>`
+    : '';
+  // 标签统一成「语言 + 这一页的语义」两个：热榜是语言、机会是语言+主题、
+  // 收藏是语言+收藏。只显示一个的话，用户分不清「前端」是语言还是主题。
+  const tags = [repo.language, opts.theme]
+    .map((t) => (typeof t === 'string' ? t.trim() : ''))
+    .filter((t, i, all) => t !== '' && all.findIndex((x) => x.toLowerCase() === t.toLowerCase()) === i)
+    .slice(0, 2);
+  const tag = tags.length
+    ? `<div class="tags">${tags.map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>`
+    : '';
   return `<div class="card">
     <a class="card-main" href="${escapeHtml(clickUrl)}" target="_self">
       <div class="body">
-        ${theme !== '__none__' ? `<span class="tag">${escapeHtml(theme ?? shown)}</span>` : `<div class="title">${escapeHtml(shown)}</div>`}
-        ${theme && theme !== '__none__' ? `<div class="title">${escapeHtml(shown)}</div>` : ''}
-        <div class="desc">${escapeHtml(repo.description ?? '')}</div>
+        ${tag}
+        <div class="title">${escapeHtml(shown)}</div>
+        ${desc}
         <div class="meta"><span>★ ${repo.stars.toLocaleString()}</span></div>
       </div>
-      <img class="anchor" src="${ogUrl}" alt="">
+      <img class="anchor" src="${ogUrl}" alt="" width="60" height="60" loading="lazy" decoding="async">
     </a>
     <div class="card-actions">
-      <form class="fav-form" data-repo="${escapeHtml(repo.fullName)}" data-action="${favAction}">
-        <button type="submit" class="${ctx.favorite ? 'faved' : ''}">${favLabel}</button>
+      <form class="fav-form" data-repo="${escapeHtml(repo.fullName)}" data-action="${faved ? 'unfavorite' : 'favorite'}">
+        ${pixButton(faved ? 'starFill' : 'star', faved ? '取消收藏' : '收藏', faved)}
       </form>
-      ${showFeedback ? `<form class="fav-form" data-repo="${escapeHtml(repo.fullName)}" data-action="like">
-        <button type="submit">感兴趣</button>
+      ${opts.feedback
+        ? `<form class="fav-form" data-repo="${escapeHtml(repo.fullName)}" data-action="like">
+        ${pixButton('arrowUp', '感兴趣')}
       </form>
       <form class="fav-form" data-repo="${escapeHtml(repo.fullName)}" data-action="dislike">
-        <button type="submit">不感兴趣</button>
-      </form>` : ''}
+        ${pixButton('arrowDown', '不感兴趣')}
+      </form>`
+        : ''}
     </div>
   </div>`;
 }
 
-/** 顶金币首屏：服务端锁定一个未领项目，前端吃金币揭晓，POST 领取落记录。 */
-function coinStage(
+/** 前面的照常显示，其余折进一个可展开块（不用二次请求，纯前端展开）。 */
+function folded(cards: string[], head: number, foldId: string): string {
+  if (cards.length <= head) return cards.join('');
+  const rest = cards.slice(head).join('');
+  return `${cards.slice(0, head).join('')}
+    <div class="fold" id="${foldId}">${rest}</div>
+    <button type="button" class="more-btn" data-fold="${foldId}" data-rest="${cards.length - head}">展开其余 ${cards.length - head} 个 ↓</button>`;
+}
+
+/**
+ * 首页顶部**唯一**一块「槽位」：今日机会 + 成长进度，是同一块的两面。
+ *
+ * 早先这里是两块独立面板（金币一块、成长一块），手风琴切换。问题是它俩说的是
+ * 同一件事——今天领没领、连着几天——却各占一个 48px 的头和一份展开体，
+ * 首屏真正有用的机会列表被挤到第二屏。合并后只剩一个头，点开才占位。
+ *
+ * 两种模式（`data-mode`），同一时刻只显示一种：
+ * - `play`：今天还没领，展开是吃金币 + 揭晓卡；
+ * - `grow`：今天领过了（或没项目可领），展开是成长卡。
+ * 领完金币就地切 `grow`，不刷新页面、不新增块——原来「原地替换」的动效保留。
+ */
+function paneOpenAttr(open: boolean): string {
+  return open ? '1' : '0';
+}
+
+interface OppPick {
+  fullName: string;
+  htmlUrl: string;
+  stars: number;
+  language: string | null;
+  label: string;
+}
+
+function oppPane(
   ctx: CardCtx,
-  userid: string,
-  token: string,
-  fullName: string,
-  htmlUrl: string,
-  score: number,
-  label: string,
+  pick: OppPick | null,
+  claimedToday: number,
+  growth: GrowthState | null,
+  open: boolean,
 ): string {
-  const lock = lockOpportunity(userid, fullName);
-  const card = `<div class="reveal" id="coin-reveal">
-    <div class="daylabel">今日机会</div>
-    <div class="list">${repoCard(
-      { fullName, description: label, stars: score, htmlUrl, tag: label },
-      [fullName], ctx, label, true,
-    )}</div>
-  </div>`;
-  return `<div class="coinstage" id="coinstage">
-    <div class="hint coin-hint">点屏幕左右两侧 · 小人跳起来吃金币</div>
-    <div class="coinfield" id="coinfield">
-      <span class="coin-cloud a"></span><span class="coin-cloud b"></span>
-      <span class="coin-bush a"></span><span class="coin-bush b"></span>
-      ${pixelIcon('farmer', 28).replace('<svg', '<svg class="coin-player"')}
-      <span class="coin roam" id="coin">${pixelIcon('coin', 18)}</span>
-    </div>
-    <div class="coin-win" id="coin-win" hidden>叮！多了一个机会项目 ✦</div>
-    ${card}
-  </div>
-  <script>
-  (function(){
-    var field=document.getElementById('coinfield'), coin=document.getElementById('coin'),
-        player=field&&field.querySelector('.coin-player'), stage=document.getElementById('coinstage'),
-        win=document.getElementById('coin-win'), reveal=document.getElementById('coin-reveal');
-    if(!field||!coin||!player||!stage||!win||!reveal) return;
-    var x=12, caught=false, jumping=false, lastTouch=0;
+  // 有项目、今天还没领 → 可玩；其余情况直接给成长卡（今天已经完成的仪式不重播）
+  const mode = pick !== null && claimedToday === 0 ? 'play' : 'grow';
+
+  const ico = growth
+    ? `<span class="ph-ico ph-plant">${plantIcon(growth.level, 1)}</span>`
+    : `<span class="ph-ico">${pixelIcon('coin', 22)}</span>`;
+  const title = growth ? `连续 ${growth.days} 天` : '今日机会';
+  const sub = growth
+    ? growth.claimedToday
+      ? `今天 +1 · Lv.${growth.level} ${escapeHtml(growth.name)} · ${
+          growth.nextName === null ? '已满级' : `再 ${growth.toNext} 天`
+        }`
+      : `Lv.${growth.level} ${escapeHtml(growth.name)} · 今天还没领`
+    : '接住金币就领一个';
+
+  const playSlot =
+    mode === 'play' && pick
+      ? `<div class="slot slot-play">
+      <div class="pane-tip">点屏幕左右两侧 · 接住第一个就解锁，后面两个纯属手痒</div>
+      <div class="coinfield" id="coinfield">
+        <span class="coin-cloud a"></span><span class="coin-cloud b"></span>
+        <span class="coin-bush a"></span><span class="coin-bush b"></span>
+        ${pixelIcon('farmer', 28).replace('<svg', '<svg class="coin-player"')}
+        <span class="coin roam" id="coin">${pixelIcon('coin', 18)}</span>
+      </div>
+      <div class="coin-win" id="coin-win" hidden>叮！多了一个机会项目 ✦</div>
+      <div class="reveal" id="coin-reveal">
+        <div class="list">${repoCard(
+          {
+            fullName: pick.fullName,
+            description: pick.label,
+            stars: pick.stars,
+            htmlUrl: pick.htmlUrl,
+            language: pick.language,
+          },
+          [pick.fullName],
+          ctx,
+          { theme: pick.label, feedback: true },
+        )}</div>
+      </div>
+    </div>`
+      : '';
+
+  // 五档都预渲进 DOM：领完金币时前端直接换 svg，不用再请求一次。
+  // 第一天（growth 为 null）也要渲：领完是就地长出来，不是刷新一下才看到种子。
+  const gv: GrowthState = growth ?? {
+    days: 0,
+    level: 1,
+    name: '种子',
+    toNext: 1,
+    nextName: '种子',
+    pct: 0,
+    claimedToday: false,
+  };
+  const stages = [1, 2, 3, 4, 5]
+    .map((lv) => `<template data-stage="${lv}">${plantIcon(lv, 2)}</template>`)
+    .join('');
+  const growSlot = `<div class="slot slot-grow">
+      <div class="grow-card">
+        <div class="grow-stage" id="grow-stage">
+          <span class="tuft x"></span><span class="tuft y"></span>
+          <div class="pw"><div class="pz old"></div><div class="pz new" id="grow-plant">${plantIcon(gv.level, 2)}</div></div>
+          <div class="grow-farmer">${pixelIcon('farmer', 24)}</div>
+        </div>
+        <div class="grow-info">
+          <div class="grow-bar${gv.pct === 100 ? ' full' : ''}"><i style="width:${gv.pct}%"></i></div>
+          <div class="grow-next" id="grow-tail">${escapeHtml(
+            growth === null ? '再 1 天 · 小苗' : gv.nextName === null ? '已满级' : `再 ${gv.toNext} 天 · ${gv.nextName}`,
+          )}</div>
+          <div class="grow-today" id="grow-today">${
+            gv.claimedToday
+              ? '<b>今天 +1</b>'
+              : gv.nextName === null
+                ? '今天还没领'
+                : '今天还没领，玩一把 +1'
+          }</div>
+        </div>
+      </div>
+      ${stages}
+    </div>`;
+
+  return `<section class="pane" id="pane-opp" data-open="${paneOpenAttr(open)}" data-mode="${mode}"
+    data-lv="${growth?.level ?? 0}" data-days="${growth?.days ?? 0}">
+    <button type="button" class="pane-head" data-pane-toggle="opp">
+      ${ico}
+      <span class="ph-txt"><b>${escapeHtml(title)}</b><em>${sub}</em></span>
+      <span class="ph-arrow"></span>
+    </button>
+    <div class="pane-body">${playSlot}${growSlot}</div>
+  </section>`;
+}
+
+/**
+ * 机会页脚本：折叠 + 吃金币 + 领完就地切到成长卡。
+ *
+ * 关键点：领完**不刷新页面**。刷新会黑一下，正好把升级动画吃掉；
+ * 服务端在 claim 的响应里已经把新的成长状态带回来了，前端就地换。
+ * 也没有「另一块面板」要展开——同一块切 `data-mode` 就行。
+ */
+function opportunityScript(token: string, userName: string, lock: string): string {
+  return `<script>
+(function(){
+  var TOKEN='${encodeURIComponent(token)}';
+  var USER='${escapeHtml(userName)}';
+  var LOCK='${escapeHtml(lock)}';
+  var pane=document.getElementById('pane-opp');
+
+  function setOpen(open){
+    if(pane) pane.setAttribute('data-open', open?'1':'0');
+  }
+  function setMode(m){
+    if(pane) pane.setAttribute('data-mode', m);
+  }
+  if(pane){
+    var head=pane.querySelector('.pane-head');
+    if(head) head.addEventListener('click', function(){
+      setOpen(pane.getAttribute('data-open')!=='1');
+    });
+  }
+
+  // ---- 吃金币 ----
+  var field=document.getElementById('coinfield');
+  var coin=document.getElementById('coin');
+  var win=document.getElementById('coin-win');
+  var reveal=document.getElementById('coin-reveal');
+  if(field&&coin&&win&&reveal){
+    var player=field.querySelector('.coin-player'), x=12, jumping=false, lastTouch=0;
+    var combo=0, TOTAL=3, pendingGrowth=null, entered=false;
     function burst(){
       var r=coin.getBoundingClientRect(), f=field.getBoundingClientRect();
-      var dirs=[[-18,-16],[0,-22],[18,-16],[-14,6],[14,6]];
-      dirs.forEach(function(d){
+      [[-18,-16],[0,-22],[18,-16],[-14,6],[14,6]].forEach(function(d){
         var s=document.createElement('span'); s.className='spark';
         s.style.left=(r.left-f.left+5)+'px'; s.style.top=(r.top-f.top+5)+'px';
         s.style.setProperty('--dx',d[0]+'px'); s.style.setProperty('--dy',d[1]+'px');
         field.appendChild(s); setTimeout(function(){s.remove();},500);
       });
     }
-    // 金币在上方轨道、小人在下方，平时分层不重叠；只有跳到最高点才判定一次
+    /** 下一枚金币：把 roam 动画去掉再加回去，否则改了 display 动画也不会重新跑。 */
+    function spawnCoin(){
+      coin.style.display='';
+      coin.classList.remove('roam');
+      void coin.offsetWidth;
+      coin.classList.add('roam');
+    }
+    // 成长面板什么时候接管：连击打完就切；用户不玩了，3.2 秒后也切。
+    // 不能一接到第一个就切——那样还没接的第二个金币会跟着整块面板一起消失。
+    function flush(){
+      if(entered||!pendingGrowth) return;
+      entered=true; enterGrowth(pendingGrowth);
+    }
+    function claim(){
+      var body=new URLSearchParams(); body.set('repo',USER); body.set('lock',LOCK);
+      fetch('/api/panel?view=mobile&action=claim&t='+TOKEN,{
+        method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:body
+      }).then(function(r){return r.json();}).then(function(j){
+        if(j&&j.growth){ pendingGrowth=j.growth; setTimeout(flush, 3200); }
+      }).catch(function(){});
+    }
     function checkCatch(){
-      if(caught) return;
       var c=coin.getBoundingClientRect(), p=player.getBoundingClientRect();
-      if(Math.abs((c.left+c.width/2)-(p.left+p.width/2))<26){
-        caught=true; coin.style.display='none'; win.hidden=false; burst();
-        stage.classList.add('done'); reveal.classList.add('on');
-        var body=new URLSearchParams(); body.set('repo','${escapeHtml(fullName)}'); body.set('lock','${escapeHtml(lock)}');
-        fetch('/api/panel?view=mobile&action=claim&t=${encodeURIComponent(token)}',{
-          method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:body
-        }).catch(function(){});
+      if(Math.abs((c.left+c.width/2)-(p.left+p.width/2))>=26) return;
+      combo++;
+      coin.style.display='none';
+      burst();
+      // **第一个就解锁**：奖励不该被游戏挡住。后面两个纯粹是手痒，接不接都行。
+      if(combo===1){
+        reveal.classList.add('on');
+        claim();
+      }
+      win.hidden=false;
+      win.textContent=combo===1?'叮！多了一个机会项目 ✦':'连击 ×'+combo+' ✦';
+      if(combo<TOTAL){
+        setTimeout(spawnCoin, 420);
+      } else {
+        win.textContent='连击 ×'+TOTAL+'！今天的运气不错 ✦';
+        setTimeout(flush, 700);
       }
     }
     function onTap(e){
-      if(caught||jumping) return;
+      if(combo>=TOTAL||jumping) return;
       var isTouch=!!e.touches;
-      if(!isTouch && Date.now()-lastTouch<700) return; // touchstart 后的合成 click 去重
+      if(!isTouch && Date.now()-lastTouch<700) return;
       if(isTouch) lastTouch=Date.now();
       var cx=isTouch?e.touches[0].clientX:e.clientX;
-      // 点左半往左移、右半往右移，然后起跳
-      x=Math.max(2,Math.min(field.clientWidth-30,x+(cx<field.getBoundingClientRect().left+field.clientWidth/2?-16:16)));
+      var mid=field.getBoundingClientRect().left+field.clientWidth/2;
+      x=Math.max(2,Math.min(field.clientWidth-30,x+(cx<mid?-16:16)));
       player.style.left=x+'px';
       jumping=true;
       player.classList.remove('jump'); void player.offsetWidth; player.classList.add('jump');
-      setTimeout(checkCatch,210);                    // 跳跃最高点判定一次
+      setTimeout(checkCatch,210);
       setTimeout(function(){ player.classList.remove('jump'); jumping=false; },440);
     }
     field.addEventListener('click',onTap);
     field.addEventListener('touchstart',onTap,{passive:true});
-  })();
-  </script>`;
+  }
+
+  // ---- 成长卡（和金币同一块，靠 data-mode 切） ----
+  var paneGrow=document.getElementById('pane-opp');
+
+  function tpl(lv){
+    var t=paneGrow&&paneGrow.querySelector('template[data-stage="'+lv+'"]');
+    return t?t.innerHTML:'';
+  }
+  // SVGElement 没有 offsetLeft/offsetWidth，只能用 rect 相减
+  function absPos(el, stage){
+    var a=el.getBoundingClientRect(), b=stage.getBoundingClientRect();
+    return {x:a.left-b.left-stage.clientLeft, y:a.top-b.top-stage.clientTop, w:a.width, h:a.height};
+  }
+  function spark(stage,x,y,cls,o){
+    o=o||{};
+    var s=document.createElement('span'); s.className='p '+cls;
+    s.style.left=x+'px'; s.style.top=y+'px';
+    s.style.animation=(o.anim||'drift')+' '+(o.dur||800)+'ms '+(o.ease||'linear')+' both';
+    if(o.delay) s.style.animationDelay=o.delay+'ms';
+    if(o.dx!==undefined) s.style.setProperty('--dx',o.dx+'px');
+    if(o.dy!==undefined) s.style.setProperty('--dy',o.dy+'px');
+    if(o.rx!==undefined) s.style.setProperty('--rx',o.rx+'px');
+    if(o.fall!==undefined) s.style.setProperty('--fall',o.fall+'px');
+    stage.appendChild(s);
+    setTimeout(function(){ s.remove(); }, (o.dur||800)+(o.delay||0)+120);
+  }
+
+  /** 从 fromLv 长到 toLv：新的一档从下往上揭开，再按档位放专属的小动作。 */
+  function plantAnim(stage, fromLv, toLv){
+    var pzv=stage.querySelector('.pz.new'), pzo=stage.querySelector('.pz.old');
+    if(!pzv||!pzo) return;
+    if(fromLv>0){ pzo.innerHTML=tpl(fromLv); pzo.style.opacity=1; } else { pzo.style.opacity=0; }
+    pzv.innerHTML=tpl(toLv);
+    pzv.style.transition='none';
+    pzv.style.clipPath='inset(100% 0 0 0)';
+    void pzv.offsetWidth;
+    pzv.style.transition='clip-path 900ms steps(7)';
+    pzv.style.clipPath='inset(0 0 0 0)';
+    setTimeout(function(){ pzo.style.opacity=0; }, 920);
+
+    var svg=pzv.querySelector('svg');
+    if(!svg) return;
+    var pos=absPos(svg,stage), cx=pos.x+pos.w/2, ground=stage.clientHeight-8;
+
+    if(toLv===1){
+      // 第一天：种子顶开土，没有叶子也没有花
+      [[-5,0],[1,1],[6,-1]].forEach(function(d,k){
+        spark(stage,cx+d[0],ground-3,'dirt',{anim:'pop',dx:d[1],dur:640,delay:k*50});
+      });
+    }
+    if(toLv===2){
+      [[-6,-2],[0,2],[7,0]].forEach(function(d,k){
+        spark(stage,cx+d[0],ground-3,'dirt',{anim:'pop',dx:d[1],dur:640,delay:k*45});
+      });
+      spark(stage,cx-3,ground-8,'leaf',{dx:-11,dy:-17,dur:900,delay:680});
+      spark(stage,cx+4,ground-8,'leaf',{dx:10,dy:-20,dur:900,delay:740});
+    }
+    if(toLv===3){
+      spark(stage,cx+7,ground-15,'leaf',{anim:'fly',dx:44,dy:22,dur:920,ease:'ease-in'});
+      [[-9,-9],[0,-14],[8,-7],[-14,-2],[15,-1]].forEach(function(d,k){
+        spark(stage,cx+d[0],ground-20,'pollen',{dx:d[0]*2.2,dy:d[1],dur:820,delay:620+k*30});
+      });
+    }
+    if(toLv===4){
+      [[-7,0],[2,3],[8,-2]].forEach(function(d,k){
+        spark(stage,cx+d[0],ground-19,'petal',{anim:'fly',dx:-8+k*15,dy:34+k*8,dur:1150+k*140,delay:k*70,ease:'ease-in'});
+      });
+      [[-12,-30],[10,-33],[0,-38]].forEach(function(d,k){
+        spark(stage,cx+d[0],ground+d[1],'leaf',{dx:d[0]*0.5,dy:-10,dur:760,delay:1050+k*50});
+      });
+    }
+    if(toLv===5){
+      [[-8,13],[7,18],[-2,27]].forEach(function(d,k){
+        var fy=pos.y+d[1];
+        spark(stage,cx+d[0],fy,'fruit',{anim:'drop',fall:ground-3-fy,rx:(k===1?-52:(k===2?68:58)),dur:1600,delay:960+k*230});
+      });
+      [[-14,-40],[12,-44],[0,-48],[16,-30]].forEach(function(d,k){
+        spark(stage,cx+d[0],ground+d[1],'gold',{dx:d[0]*0.4,dy:-12,dur:900,delay:820+k*60});
+      });
+    }
+  }
+
+  /** 领完金币：更新数字、就地把金币换成成长卡，跨档就播升级。 */
+  function enterGrowth(g){
+    if(!paneGrow){ location.reload(); return; }
+    var prevLv=parseInt(paneGrow.getAttribute('data-lv')||'0',10)||0;
+    paneGrow.setAttribute('data-lv',g.level);
+    paneGrow.setAttribute('data-days',g.days);
+    var b=paneGrow.querySelector('.ph-txt b'), em=paneGrow.querySelector('.ph-txt em');
+    if(b) b.textContent='连续 '+g.days+' 天';
+    if(em) em.textContent='今天 +1 · Lv.'+g.level+' '+g.name+' · '+(g.nextName?('再 '+g.toNext+' 天'):'已满级');
+    // 第一天头部还是金币图标，领完要换成这一档的植物——否则「升级了」看不出来
+    var ico=paneGrow.querySelector('.ph-ico');
+    if(ico&&tpl(g.level)){ ico.className='ph-ico ph-plant'; ico.innerHTML=tpl(g.level); }
+    var tail=document.getElementById('grow-tail');
+    if(tail) tail.textContent=g.nextName?('再 '+g.toNext+' 天 · '+g.nextName):'已满级';
+    var today=document.getElementById('grow-today');
+    if(today) today.innerHTML=g.claimedToday?'<b>今天 +1</b>':'今天还没领';
+    var bar=paneGrow.querySelector('.grow-bar');
+    if(bar){ bar.classList.toggle('full',g.pct===100); var i=bar.querySelector('i'); if(i) i.style.width=g.pct+'%'; }
+    // 同一块面板换模式：先切（stage 有尺寸才量得到坐标），再播动画
+    setMode('grow');
+    setOpen(true);
+    var stage=document.getElementById('grow-stage');
+    if(stage&&g.level>prevLv) plantAnim(stage,prevLv,g.level);
+    else if(stage){ var n=stage.querySelector('.pz.new'); if(n&&tpl(g.level)) n.innerHTML=tpl(g.level); }
+  }
+  window.__enterGrowth=enterGrowth;
+})();
+</script>`;
 }
 
-/** 机会页：首屏顶金币（若有未领项目）+ 按日期往下堆的归档。 */
+/** 机会页：顶部唯一一块（今日机会 / 成长进度，可折叠）+ 按日期往下堆的归档。 */
 async function opportunityView(userid: string, token: string, ctx: CardCtx): Promise<string> {
-  const archives = await readAssociationArchives(userid, 7);
+  // 窗口和归档 TTL (14 天) 对齐：读 7 天等于白丢一半奖品池，
+  // 而成长条最高档要 12 天，池子比成长条还短就自相矛盾了。
+  const archives = await readAssociationArchives(userid, ASSOCIATION_ARCHIVE_DAYS);
   const allNames = archives.flatMap((a) => a.candidates.map((c) => c.fullName));
   const today = shanghaiToday();
-  const claimed = await readRecentClaims(userid);
+  const [claimed, todayClaims, growth] = await Promise.all([
+    readRecentClaims(userid),
+    readClaims(userid),
+    readGrowth(userid),
+  ]);
 
-  // 首屏顶金币：最近 7 天归档里挑一个未领的项目（服务端锁定，前端只揭晓）。
+  // 首屏顶金币：窗口内归档里挑一个未领的项目（服务端锁定，前端只揭晓）。
   // 不局限今天——用户可能今天没发「机会」，但昨天/前天有归档，也该有游戏玩。
-  let head = '';
   const firstUnclaimed = archives
     .flatMap((a) => a.candidates)
     .find((c) => !claimed.has(c.fullName));
-  if (firstUnclaimed) {
-    head = coinStage(
+
+  // 今天还没领、且池子里有货 → 展开着给人玩；今天领过了 → 收成一行，
+  // 首屏省下的空间全给下面的机会列表。头部那行仍然写着连续天数和档位。
+  const canPlay = firstUnclaimed !== undefined && todayClaims.size === 0;
+  let dock = '';
+  if (firstUnclaimed || growth) {
+    dock = `<div class="dock">${oppPane(
       ctx,
-      userid,
-      token,
-      firstUnclaimed.fullName,
-      firstUnclaimed.htmlUrl,
-      firstUnclaimed.stars,
-      firstUnclaimed.matchedTheme,
-    );
+      firstUnclaimed
+        ? {
+            fullName: firstUnclaimed.fullName,
+            htmlUrl: firstUnclaimed.htmlUrl,
+            stars: firstUnclaimed.stars,
+            language: firstUnclaimed.language ?? null,
+            label: firstUnclaimed.matchedTheme,
+          }
+        : null,
+      todayClaims.size,
+      growth,
+      canPlay,
+    )}</div>`;
   }
 
   let body = '';
-  for (const archive of archives) {
+  archives.forEach((archive, index) => {
     const dateLabel = archive.date === today ? '今天' : archive.date;
-    body += `<div class="daylabel">${escapeHtml(dateLabel)}</div><div class="list">`;
-    for (const c of archive.candidates.slice(0, 3)) {
-      body += repoCard(
+    const cards = archive.candidates.map((c) =>
+      repoCard(
         {
           fullName: c.fullName,
           description: c.description,
           stars: c.stars,
           htmlUrl: c.htmlUrl,
-          tag: c.matchedTheme,
+          language: c.language ?? null,
         },
         allNames,
         ctx,
-        c.matchedTheme,
-        true, // 机会页才有口味反馈；热榜/收藏不需要
-      );
+        { theme: c.matchedTheme, feedback: true },
+      ),
+    );
+    body += `<div class="daylabel">${escapeHtml(dateLabel)}</div>
+      <div class="list">${folded(cards, OPP_HEAD, `opp-fold-${index}`)}</div>`;
+  });
+
+  if (!dock && !body) {
+    body = `<div class="empty">还没有机会记录。<br>在微信里发一句「机会」，它会按你看过、收藏过的方向找几个你没见过的项目，找完就堆在这里。
+      <br><a href="/api/panel?view=mobile&tab=trending&t=${encodeURIComponent(token)}">先看看今天的榜 →</a></div>`;
+  } else if (archives.length > 0 && firstUnclaimed === undefined) {
+    // 池子翻完了：说清楚是「领完了」而不是「没有机会」，并指回去哪儿再要
+    body = `<div class="daynote">这 ${ASSOCIATION_ARCHIVE_DAYS} 天的机会都领过了。回微信发一句「机会」，会按你最近的口味再找一批。</div>${body}`;
+  }
+  if (archives.length > 0) {
+    // 把「今天还能换几次」直接写出来：按钮被冷却挡住时，用户至少知道为什么
+    const gate = await readShuffleGate(userid);
+    const note =
+      gate.left === 0
+        ? '今天换够了，明天再来 · 回微信发「机会」还能再找一批'
+        : `从没见过的里再找 3 个 · 今天还能换 ${gate.left} 次`;
+    body += `<button type="button" class="shuffle-btn" data-shuffle="1"${
+      gate.left === 0 ? ' disabled' : ''
+    }>换一批 ↻</button>
+      <div class="shuffle-note">${escapeHtml(note)}</div>`;
+  }
+  return dock + body + (dock === '' ? '' : opportunityScript(
+    token,
+    firstUnclaimed?.fullName ?? '',
+    firstUnclaimed ? lockOpportunity(userid, firstUnclaimed.fullName) : '',
+  ));
+}
+
+/**
+ * 往期简报：默认收成一行，点开按日期列出「那天推给你的」。
+ *
+ * 用存根（digest-sent）而不是快照：快照是全局的、TTL 24 小时，
+ * 而用户想回看的是「你推给我的那几条」。行做得比卡片轻——往期是回查，
+ * 不是主阅读区，给它整屏卡片会盖掉今天的榜。
+ */
+function sentDigestBlock(digests: SentDigest[], today: string, ctx: CardCtx): string {
+  const past = digests.filter((d) => d.date !== today);
+  if (past.length === 0) return '';
+  const rows = past
+    .map(
+      (d) => `<div class="sent-day">${escapeHtml(d.date.slice(5))}</div>
+      ${d.items
+        .map(
+          (it) => `<a class="sent-row" href="${escapeHtml(
+            buildClickLink(ctx.baseUrl, ctx.userid, it.fullName),
+          )}">
+          <span class="sr-name">${escapeHtml(it.fullName)}</span>
+          <span class="sr-star">★ ${it.stars.toLocaleString()}</span>
+        </a>`,
+        )
+        .join('')}`,
+    )
+    .join('');
+  return `<div class="daylabel">往期简报</div>
+    <div class="list">
+      <div class="fold" id="sent-fold">${rows}</div>
+      <button type="button" class="more-btn" data-fold="sent-fold" data-rest="${past.length}">展开最近 ${past.length} 期 ↓</button>
+    </div>`;
+}
+
+async function trendingView(userid: string, ctx: CardCtx): Promise<string> {
+  const [{ items, date, fresh }, sent] = await Promise.all([
+    mobileTrending(),
+    readSentDigests(userid, 7),
+  ]);
+  const past = sentDigestBlock(sent, shanghaiToday(), ctx);
+  if (items.length === 0) {
+    const head = `<div class="empty">榜单还没生成。<br>每天 08:30 更新一次，晚点再来。</div>`;
+    return head + past;
+  }
+  // 零点到 08:30 之间没有「今天」的榜，往上找最近一期并说清是哪天的
+  const label = fresh ? '今日热榜' : `热榜 · ${date.slice(5)}`;
+  const note = fresh
+    ? '近 7 天涨星聚合，和官方当日榜不同'
+    : '这是最近一期 · 今天的榜 08:30 更新';
+  const cards = items.map((r) =>
+    repoCard(r, items.map((x) => x.fullName), ctx),
+  );
+  return `<div class="daylabel">${escapeHtml(label)}</div>
+    <div class="daynote">${escapeHtml(note)}</div>
+    <div class="list">${folded(cards, TRENDING_HEAD, 'trend-fold')}</div>
+    ${past}`;
+}
+
+/**
+ * 收藏页分页条。
+ *
+ * 只超过一页才出现——一页就能装下的时候给页码只是噪音。
+ * 手机上点小箭头翻页很烦，所以除了「上一页 / 下一页」还给一个输入框：
+ * 收藏到第 200 个的人想回第 3 页，敲个 3 比点 7 次快。
+ */
+function favoritesPager(page: number, pages: number, token: string): string {
+  if (pages <= 1) return '';
+  const link = (target: number, label: string, disabled: boolean): string => {
+    const href = `/api/panel?view=mobile&tab=favorites&page=${target}&t=${encodeURIComponent(token)}`;
+    return disabled
+      ? `<span class="pg-btn off">${label}</span>`
+      : `<a class="pg-btn" href="${href}">${label}</a>`;
+  };
+  return `<div class="pager">
+    ${link(page - 1, '← 上一页', page <= 1)}
+    <form class="pg-form" data-page-form data-pages="${pages}">
+      <input name="page" type="number" min="1" max="${pages}" value="${page}" inputmode="numeric" aria-label="页码">
+      <span>/ ${pages}</span>
+      <button type="submit">跳</button>
+    </form>
+    ${link(page + 1, '下一页 →', page >= pages)}
+  </div>`;
+}
+
+async function favoritesView(userid: string, ctx: CardCtx, page = 1): Promise<string> {
+  const { items, total, page: current, pages } = await mobileFavorites(userid, page);
+  if (items.length === 0) {
+    // 空态分岔：没绑 GitHub 的用户点了收藏只会拿到 400，别让他去点一个必然失败的东西。
+    const auth = await loadBindingAuth(userid).catch(() => ({ kind: 'unbound' as const }));
+    if (auth.kind !== 'ok') {
+      const back = `/api/panel?view=mobile&tab=favorites&t=${encodeURIComponent(ctx.token)}`;
+      const bindUrl = await buildAuthorizeUrl(userid, { returnPath: back }).catch(() => null);
+      const action =
+        bindUrl === null
+          ? '<div class="hint">回微信发「绑定 GitHub」即可完成绑定。</div>'
+          : `<a class="bind-btn" href="${escapeHtml(bindUrl)}">${pixelIcon('starFill', 14)}<span>绑定 GitHub</span></a>`;
+      return `<div class="empty">
+        <div>收藏会同时在你的 GitHub 上 star 一份。</div>
+        <div>先绑定 GitHub 才能收藏。</div>
+        <div class="empty-act">${action}</div>
+        <div class="hint">绑定后回到这一页，点卡片上的星星就行。</div>
+      </div>`;
     }
-    body += '</div>';
+    return `<div class="empty">还没有收藏。<br>在卡片上点「收藏」，它会同时在你 GitHub 上 star 一份。
+      <br><a href="/api/panel?view=mobile&tab=trending&t=${encodeURIComponent(ctx.token)}">去热榜挑一个 →</a></div>`;
   }
-  if (!head && !body) {
-    body = '<div class="empty">还没有机会记录——先在微信里发「机会」，或收藏几个仓库。</div>';
+  // 存量兜底：这次照常用已有数据渲染（不等待），后台补库，下次进页面就有描述了。
+  // 收藏时已抓过新收藏，这里救的是历史行——它们来自搜索/简报，repos 里没有对应记录。
+  const missing = items.filter((item) => !item.description).slice(0, 6);
+  if (missing.length > 0) {
+    try {
+      waitUntil(Promise.allSettled(missing.map((m) => ensureRepoMeta(m.fullName))));
+    } catch {
+      // 非 Vercel 环境（测试、本地脚本）没有 waitUntil，忽略
+    }
   }
-  return head + body;
-}
-
-function trendingView(ctx: CardCtx): Promise<string> {
-  return mobileTrending().then((items) => {
-    if (items.length === 0) return '<div class="empty">今日热榜还没生成，稍后再来看。</div>';
-    return `<div class="daylabel">今日热榜</div>
-      <div class="daynote">近 7 天涨星聚合，和官方当日榜不同</div>
-      <div class="list">${items
-      .map((r) => repoCard(r, items.map((x) => x.fullName), ctx))
-      .join('')}</div>`;
-  });
-}
-
-function favoritesView(userid: string, ctx: CardCtx): Promise<string> {
-  return mobileFavorites(userid).then((items) => {
-    if (items.length === 0) return '<div class="empty">还没有收藏——在微信里收藏仓库后会显示在这里。</div>';
-    const favCtx: CardCtx = { ...ctx, favorite: true };
-    return `<div class="daylabel">我的收藏 · ${items.length}</div><div class="list">${items
-      .map((r) => repoCard(r, items.map((x) => x.fullName), favCtx, '__none__'))
-      .join('')}</div>`;
-  });
+  // 这一页全是已收藏的，按钮一律「取消收藏」
+  const favCtx: CardCtx = {
+    ...ctx,
+    favorited: new Set(items.map((item) => item.fullName.toLowerCase())),
+  };
+  const head =
+    pages > 1
+      ? `我的收藏 · ${total} 个 · 第 ${current}/${pages} 页`
+      : `我的收藏 · ${total}`;
+  return `<div class="daylabel">${head}</div>
+    <div class="list">${items
+      .map((r) => repoCard(r, items.map((x) => x.fullName), favCtx, { theme: '收藏' }))
+      .join('')}</div>
+    ${favoritesPager(current, pages, ctx.token)}`;
 }
 
 function accountView(userid: string, token: string): Promise<string> {
   return mobileAccount(userid).then((a) => {
-    const facts = a.facts.length
-      ? a.facts.map((f, i) => `<div class="fact"><span>${escapeHtml(f)}</span><button type="button" data-forget="${escapeHtml(f)}">删</button></div>`).join('')
-      : '<div class="hint">还没有记忆——在微信里说「记住……」即可。</div>';
-    const topics = a.topics.length ? a.topics.map((t) => escapeHtml(t)).join('、') : '未设置';
+    const counts = [3, 5, 8];
+    const chips = counts
+      .map(
+        (n) =>
+          `<button type="button" class="chip${n === a.digestCount ? ' on' : ''}" data-count="${n}">${n} 条</button>`,
+      )
+      .join('');
+    const setKeyHref = `/api/panel?view=mobile-setkey&k=${encodeURIComponent(a.setKeyToken)}&t=${encodeURIComponent(token)}`;
+    const llmNow = a.llm.custom ? `自定义 · ${escapeHtml(a.llm.model ?? '')}` : '默认（不消耗 Key）';
+
+    // 口味只给一行摘要：三组值拼起来必然超一行，全列出来会把「我的」页撑成表单。
+    // 想看全的点「看看」原地展开，不跳页；想清掉点「重置」。
+    const tasteLine =
+      [a.topics.join('、'), a.languages.join('、'), a.keywords.join('、')]
+        .filter((part) => part !== '')
+        .join(' · ') || '还没设置——多点点卡片、收藏几个，它自己会攒';
+    const tasteRows = [
+      ['关注方向', a.topics.length ? a.topics.join('、') : '未设置'],
+      ['语言', a.languages.length ? a.languages.join('、') : '不限'],
+      ['关键词', a.keywords.length ? a.keywords.join('、') : '无'],
+    ]
+      .map(
+        ([label, value]) =>
+          `<div class="info-row"><span>${label}</span><span>${escapeHtml(value)}</span></div>`,
+      )
+      .join('');
+
     return `<div class="info">
       <div class="info-row"><span>订阅状态</span><span>${a.active ? '已订阅' : '已暂停'}</span></div>
       <div class="info-row"><span>跟踪仓库</span><span>${a.tracked}</span></div>
-      <div class="info-row"><span>关注方向</span><span>${topics}</span></div>
     </div>
 
     <form class="info" data-action="save-prefs">
       <div class="form-title">推送设置</div>
       <label>推送时间 <input name="pushTime" type="time" min="09:00" value="${escapeHtml(a.pushTime)}" required></label>
       <div class="form-note">榜单 08:30 更新，最早 09:00；定时在 09:00 / 10:00 两轮触发，设 09:01 会在 10:00 那轮发出。</div>
-      <label>每日条数 <input name="digestCount" type="number" min="1" max="8" value="${a.digestCount}" required></label>
+      <label>每次推几条 <input name="digestCount" type="number" min="1" max="8" value="${a.digestCount}" required></label>
+      <div class="chips">${chips}</div>
+      <div class="form-note">企业微信一条消息最多 8 篇，所以这里封顶 8。页面不受这个限制——当天全部的候选都能在「机会」里展开看。</div>
       <label>每 N 天推一次 <input name="intervalDays" type="number" min="1" max="30" value="${a.intervalDays}" required></label>
       <label>关键词（逗号分隔） <input name="keywords" value="${escapeHtml(a.keywords.join('，'))}" placeholder="agent，前端"></label>
       <label>语言（逗号分隔） <input name="languages" value="${escapeHtml(a.languages.join('，'))}" placeholder="Python，Rust"></label>
@@ -335,9 +740,27 @@ function accountView(userid: string, token: string): Promise<string> {
     </form>
 
     <div class="info">
+      <div class="form-title">我的口味</div>
+      <div class="taste-line">${escapeHtml(tasteLine)}</div>
+      <div class="fold" id="taste-detail">
+        ${tasteRows}
+        <div class="form-note">这些是从你的点击、收藏和对话里攒的。想改就改上面的推送设置，或者回微信跟我说一句。</div>
+      </div>
+      <div class="taste-acts">
+        <button type="button" class="taste-btn" data-fold="taste-detail" data-open="看看" data-close="收起">看看</button>
+        <button type="button" class="taste-btn danger" data-confirm-reset="taste">重置</button>
+      </div>
+    </div>
+
+    <div class="info">
       <div class="form-title">追踪的仓库</div>
       ${a.trackedItems.length
-        ? a.trackedItems.map((t) => `<div class="fact"><span>${escapeHtml(t.displayName)}</span><button type="button" data-remove-tracked="${escapeHtml(t.identifier)}">取消</button></div>`).join('')
+        ? a.trackedItems
+            .map(
+              (t) =>
+                `<div class="fact"><span>${escapeHtml(t.displayName)}</span><button type="button" data-remove-tracked="${escapeHtml(t.identifier)}">取消</button></div>`,
+            )
+            .join('')
         : '<div class="hint">还没有追踪——发「追踪 owner/repo」添加。</div>'}
       <form data-action="add-tracked">
         <input name="identifier" placeholder="owner/repo 或关键词" required>
@@ -351,18 +774,11 @@ function accountView(userid: string, token: string): Promise<string> {
     </div>
 
     <div class="info">
-      <div class="form-title">我的记忆</div>
-      ${facts}
-      <form data-action="remember">
-        <input name="fact" placeholder="写一条要记住的…" required>
-        <button type="submit">记住</button>
-      </form>
-      ${a.facts.length ? '<button type="button" class="wide danger" data-action="forget-all">清空记忆</button>' : ''}
-    </div>
-
-    <div class="info">
       <div class="form-title">AI 模型</div>
-      <a class="wide link" href="${escapeHtml(a.setKeyUrl)}">配置 / 更换我的 AI Key →</a>
+      <div class="info-row"><span>现在用的是</span><span>${llmNow}</span></div>
+      <div class="form-note">填自己的 Key 后，微信里的互动走你的模型，不占我们的额度；不填也能用，只是回答更依赖规则。</div>
+      <a class="wide link" href="${escapeHtml(setKeyHref)}">配置 / 更换我的 AI Key →</a>
+      ${a.llm.custom ? '<button type="button" class="wide danger" data-action="clear-llm">删除我的 Key</button>' : ''}
     </div>
 
     <div class="toast" id="acct-toast" hidden></div>
@@ -389,14 +805,62 @@ function accountView(userid: string, token: string): Promise<string> {
       document.querySelectorAll('button[data-action]').forEach(function(b){
         b.addEventListener('click',function(){ post(b.getAttribute('data-action'),{}); });
       });
-      document.querySelectorAll('button[data-forget]').forEach(function(b){
-        b.addEventListener('click',function(){ post('forget',{term:b.getAttribute('data-forget')}); });
-      });
       document.querySelectorAll('button[data-remove-tracked]').forEach(function(b){
         b.addEventListener('click',function(){ post('remove-tracked',{identifier:b.getAttribute('data-remove-tracked')}); });
       });
+      // 重置口味要两步：第一下改成「再点一次清空」，第二下才真的发请求。
+      // 不用 confirm()——移动端弹窗长得跟页面不是一套东西。
+      document.querySelectorAll('button[data-confirm-reset]').forEach(function(b){
+        b.addEventListener('click',function(){
+          if(b.getAttribute('data-armed')!=='1'){
+            b.setAttribute('data-armed','1'); b.textContent='再点一次清空'; b.classList.add('armed'); return;
+          }
+          post('reset-taste',{});
+        });
+      });
+      // 条数快选：点 3 / 5 / 8 直接填进输入框，再点「保存设置」才生效
+      document.querySelectorAll('.chip[data-count]').forEach(function(c){
+        c.addEventListener('click',function(){
+          var input=document.querySelector('input[name="digestCount"]');
+          if(input){ input.value=c.getAttribute('data-count'); }
+          document.querySelectorAll('.chip[data-count]').forEach(function(x){ x.classList.remove('on'); });
+          c.classList.add('on');
+        });
+      });
     })();
     </script>`;
+  });
+}
+
+/** 设置模型页：和面板同一张纸，不再跳到另一套视觉的老页面。 */
+export function setKeyView(token: string, panelToken: string, presetKey = ''): string {
+  const action = `/api/set-key?t=${encodeURIComponent(token)}&m=1&b=${encodeURIComponent(panelToken)}`;
+  const preset = PRESETS.find((p) => p.key === presetKey);
+  const presets = PRESETS.map(
+    (p) =>
+      `<a class="chip" href="${escapeHtml(
+        `/api/panel?view=mobile-setkey&k=${encodeURIComponent(token)}&t=${encodeURIComponent(panelToken)}&p=${encodeURIComponent(p.key)}`,
+      )}">${escapeHtml(p.label)}</a>`,
+  ).join('');
+  const body = `<div class="info">
+    <div class="form-title">配置我的 AI Key</div>
+    <div class="form-note">任意 OpenAI 兼容接口都行。Key 只走 HTTPS 提交一次，服务端加密后存库，明文不进聊天记录、日志和缓存。</div>
+    <div class="chips">${presets}</div>
+    <form method="post" action="${escapeHtml(action)}">
+      <label>接口地址（Base URL）<input name="baseUrl" value="${escapeHtml(preset?.baseUrl ?? '')}" placeholder="https://api.deepseek.com/v1" inputmode="url" autocomplete="off"></label>
+      <label>模型名<input name="model" value="${escapeHtml(preset?.model ?? '')}" placeholder="deepseek-chat" autocomplete="off"></label>
+      <label>API Key<input name="apiKey" type="password" placeholder="sk-…" autocomplete="new-password"></label>
+      <button type="submit" class="wide">保存并试连</button>
+    </form>
+    <div class="form-note">保存前会拿你的 Key 试连一次，连不通就不落库。想删掉：回「我的」页点「删除我的 Key」。</div>
+  </div>`;
+  return mobileDocument({
+    title: '配置 AI Key',
+    back: {
+      href: `/api/panel?view=mobile&tab=account&t=${encodeURIComponent(panelToken)}`,
+      label: '← 返回我的',
+    },
+    body,
   });
 }
 
@@ -408,11 +872,7 @@ export function renderMobilePanel(
 ): string {
   const validTabs = new Set(['opportunity', 'trending', 'favorites', 'account']);
   const current = validTabs.has(tab) ? tab : 'opportunity';
-  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Pulse</title><style>${MOBILE_CSS}</style></head>
-    <body><div class="wrap">${tabs(current, token)}${body}${githubCatFooterH5()}</div>
-    <div class="toast" id="card-toast" hidden></div>
+  const script = `<div class="toast" id="card-toast" hidden></div>
     <script>
     (function(){
       var toast=document.getElementById('card-toast');
@@ -423,13 +883,62 @@ export function renderMobilePanel(
           var repo=f.getAttribute('data-repo'), action=f.getAttribute('data-action');
           var body=new URLSearchParams(); body.set('repo',repo);
           show('处理中…',true);
-          fetch('/api/panel?view=mobile&action='+action+'&t=${encodeURIComponent(token)}',{
+          fetch('/api/panel?view=mobile&action='+action+'&tab=${encodeURIComponent(current)}&t=${encodeURIComponent(token)}',{
             method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:body
-          }).then(function(r){return r.json();}).then(function(j){ show(j.message,j.ok); if(j.ok) setTimeout(function(){location.reload();},900); }).catch(function(){show('网络错误，稍后再试。',false);});
+          }).then(function(r){return r.json();}).then(function(j){
+            // 未绑定 GitHub：后端把授权链接带回来，直接送过去，别让用户自己找路
+            if(j.needBind&&j.url){ show(j.message,true); location.href=j.url; return; }
+            show(j.message,j.ok); if(j.ok) setTimeout(function(){location.reload();},900);
+          }).catch(function(){show('网络错误，稍后再试。',false);});
+        });
+      });
+      // 换一批：服务端重跑一次联想（排除已展示/已领），成功后整页刷新——
+      // 新的一批会排到今天那组的最前面，用户一眼看到新的。
+      document.querySelectorAll('[data-shuffle]').forEach(function(b){
+        b.addEventListener('click',function(){
+          if(b.disabled) return;
+          var old=b.textContent;
+          b.disabled=true; b.textContent='正在找…';
+          fetch('/api/panel?view=mobile&action=shuffle&t=${encodeURIComponent(token)}',{
+            method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:''
+          }).then(function(r){return r.json();}).then(function(j){
+            show(j.message,j.ok);
+            if(j.ok) setTimeout(function(){location.reload();},900);
+            else { b.disabled=false; b.textContent=old; }
+          }).catch(function(){ show('网络错误，稍后再试。',false); b.disabled=false; b.textContent=old; });
+        });
+      });
+      // 页码跳转：输入框敲个数字回车就走，比连点上一页/下一页快
+      document.querySelectorAll('form[data-page-form]').forEach(function(f){
+        f.addEventListener('submit',function(e){
+          e.preventDefault();
+          var input=f.querySelector('input[name="page"]');
+          var pages=parseInt(f.getAttribute('data-pages')||'1',10)||1;
+          var n=parseInt((input&&input.value)||'1',10);
+          if(!isFinite(n)) n=1;
+          n=Math.min(Math.max(1,n),pages);
+          location.href='/api/panel?view=mobile&tab=favorites&page='+n+'&t=${encodeURIComponent(token)}';
+        });
+      });
+      // 展开更多：纯前端切换，不重新请求
+      document.querySelectorAll('.more-btn[data-fold],.taste-btn[data-fold]').forEach(function(b){
+        b.addEventListener('click',function(){
+          var box=document.getElementById(b.getAttribute('data-fold'));
+          if(!box) return;
+          var open=box.style.display==='block';
+          box.style.display=open?'none':'block';
+          var back=b.getAttribute('data-open')||('展开其余 '+b.getAttribute('data-rest')+' 个 ↓');
+          var close=b.getAttribute('data-close')||'收起 ↑';
+          b.textContent=open?back:close;
         });
       });
     })();
-    </script></body></html>`;
+    </script>`;
+  return mobileDocument({
+    title: 'Pulse',
+    body: `${tabs(current, token)}${body}${githubCatFooterH5()}`,
+    script,
+  });
 }
 
 /** 供 handler 调用：按 Tab 只取需要的数据，组装。 */
@@ -438,14 +947,20 @@ export async function renderMobilePanelAsync(
   token: string,
   tab: string,
   baseUrl: string,
+  page = 1,
 ): Promise<string> {
   const validTabs = new Set(['opportunity', 'trending', 'favorites', 'account']);
   const current = validTabs.has(tab) ? tab : 'opportunity';
-  const ctx: CardCtx = { userid, token, baseUrl };
+  // 收藏状态只在需要按钮的两个 Tab 查，收藏页自己那份就是全集
+  const favorited =
+    current === 'opportunity' || current === 'trending'
+      ? await favoriteNames(userid)
+      : new Set<string>();
+  const ctx: CardCtx = { userid, token, baseUrl, favorited };
   let body: string;
   if (current === 'opportunity') body = await opportunityView(userid, token, ctx);
-  else if (current === 'trending') body = await trendingView(ctx);
-  else if (current === 'favorites') body = await favoritesView(userid, ctx);
+  else if (current === 'trending') body = await trendingView(userid, ctx);
+  else if (current === 'favorites') body = await favoritesView(userid, ctx, page);
   else body = await accountView(userid, token);
   return renderMobilePanel(userid, token, tab, body);
 }

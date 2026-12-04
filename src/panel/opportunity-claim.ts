@@ -79,13 +79,15 @@ export async function readClaims(
 }
 
 /**
- * 读最近 limitDays 天所有已领项目（跨天兜底用）。
- * 触发条件放宽到「最近 7 天归档里挑未领的」后，必须跨天查已领，
+ * 读所有未过期的已领项目（跨天兜底用）。
+ * 触发条件放宽到「归档窗口内挑未领的」后，必须跨天查已领，
  * 否则同一项目会在不同日期被反复挑出来顶金币。
+ *
+ * 窗口由记录的 TTL 决定（14 天），不再收 limitDays 参数——
+ * 那个参数从来没被函数体用过，留着只会让人以为它生效。
  */
 export async function readRecentClaims(
   userid: string,
-  limitDays = 7,
   now: Date = new Date(),
 ): Promise<Set<string>> {
   try {
@@ -105,6 +107,35 @@ export async function readRecentClaims(
     return result;
   } catch (err) {
     console.warn('[opp-claim] read recent failed:', err instanceof Error ? err.message : err);
+    return new Set();
+  }
+}
+
+/**
+ * 读最近有领取记录的**日期**（用来算连续天数）。
+ *
+ * 和 readRecentClaims 扫同一批 key，但那个函数只回 fullName 集合、丢掉了日期。
+ * 连续天数是「签到」语义，不新增表：kv key 里本来就带北京日。
+ * TTL 14 天，所以最多能数出 14 天连续——成长条最高档是 12 天起，够用。
+ */
+export async function readClaimDays(userid: string, now: Date = new Date()): Promise<Set<string>> {
+  try {
+    const prefix = `${CLAIM_PREFIX}${userid}:`;
+    const rows = await db()
+      .select({ key: kvCache.key, expiresAt: kvCache.expiresAt })
+      .from(kvCache)
+      .where(like(kvCache.key, `${prefix}%`));
+    const days = new Set<string>();
+    for (const row of rows) {
+      const expiresAt =
+        row.expiresAt instanceof Date ? row.expiresAt : new Date(String(row.expiresAt ?? ''));
+      if (Number.isFinite(expiresAt.getTime()) && expiresAt.getTime() <= now.getTime()) continue;
+      const date = row.key.slice(prefix.length);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(date)) days.add(date);
+    }
+    return days;
+  } catch (err) {
+    console.warn('[opp-claim] read days failed:', err instanceof Error ? err.message : err);
     return new Set();
   }
 }

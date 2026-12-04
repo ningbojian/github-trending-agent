@@ -9,6 +9,7 @@ import {
 } from '../src/agent/user-llm.js';
 import { db } from '../src/db/client.js';
 import { kvCache } from '../src/db/schema.js';
+import { mobileDocument } from '../src/panel/mobile-shell.js';
 import { readBodyFields } from '../src/http/body.js';
 import {
   escapeHtml,
@@ -189,46 +190,121 @@ function prefill(
     : { baseUrl: '', model: '' };
 }
 
+/**
+ * H5 版表单：和面板同一套像素外壳，错误时也能就地重填（不把用户踢回老页面）。
+ * 预设跳回面板内页，保持「一直在面板里」的连续性。
+ */
+function mobileFormPage(options: {
+  token: string;
+  backToken: string;
+  baseUrl: string;
+  model: string;
+  error?: string;
+}): string {
+  const action = `/api/set-key?t=${encodeURIComponent(options.token)}&m=1&b=${encodeURIComponent(options.backToken)}`;
+  const panelPreset = (key: string): string =>
+    `/api/panel?view=mobile-setkey&k=${encodeURIComponent(options.token)}&t=${encodeURIComponent(options.backToken)}&p=${encodeURIComponent(key)}`;
+  const chips = PRESETS.map(
+    (preset: LlmPreset) =>
+      `<a class="chip" href="${escapeHtml(panelPreset(preset.key))}">${escapeHtml(preset.label)}</a>`,
+  ).join('');
+  const error = options.error
+    ? `<div class="notice" style="box-shadow:none;margin:0 0 12px;"><b>没保存成功</b><div>${escapeHtml(options.error)}</div></div>`
+    : '';
+  return mobileDocument({
+    title: '配置 AI Key',
+    back: {
+      href: `/api/panel?view=mobile&tab=account&t=${encodeURIComponent(options.backToken)}`,
+      label: '← 返回我的',
+    },
+    body: `<div class="info">
+      ${error}
+      <div class="form-title">配置我的 AI Key</div>
+      <div class="form-note">任意 OpenAI 兼容接口。Key 只通过 HTTPS 提交一次，服务端加密后存库。</div>
+      <div class="chips">${chips}</div>
+      <form method="post" action="${escapeHtml(action)}">
+        <label>接口地址（Base URL）<input name="baseUrl" value="${escapeHtml(options.baseUrl)}" placeholder="https://api.deepseek.com/v1" inputmode="url" autocomplete="off"></label>
+        <label>模型名<input name="model" value="${escapeHtml(options.model)}" placeholder="deepseek-chat" autocomplete="off"></label>
+        <label>API Key<input name="apiKey" type="password" placeholder="sk-…" autocomplete="new-password"></label>
+        <button type="submit" class="wide">保存并试连</button>
+      </form>
+    </div>`,
+  });
+}
+
 export default async function handler(
   req: SetKeyRequest,
   res: HtmlResponse,
 ): Promise<void> {
   const method = req.method ?? 'GET';
+
+  // 从 H5 面板进来的（m=1）：结果页也用面板那套外壳，并给返回按钮。
+  // b 是面板 token，只用来拼返回链接，不参与任何鉴权。
+  const mobile = firstParam(req.query, 'm') === '1';
+  const backToken = firstParam(req.query, 'b') ?? '';
+  const backUrl = `/api/panel?view=mobile&tab=account&t=${encodeURIComponent(backToken)}`;
+  const reply = (
+    status: number,
+    title: string,
+    message: string,
+    tone: MessageTone = 'info',
+    extra = '',
+  ): void => {
+    if (mobile) {
+      sendHtml(
+        res,
+        status,
+        mobileDocument({
+          title,
+          back: backToken === '' ? undefined : { href: backUrl, label: '← 返回我的' },
+          body: `<div class="notice"><h1>${escapeHtml(title)}</h1><div>${escapeHtml(message)}</div>${extra}</div>`,
+        }),
+      );
+      return;
+    }
+    sendHtml(res, status, messagePage(title, message, extra, tone));
+  };
+
   if (method !== 'GET' && method !== 'POST') {
-    sendHtml(res, 405, messagePage('请求方式不支持', '本端点支持 GET / POST。', '', 'err'));
+    reply(405, '请求方式不支持', '本端点支持 GET / POST。', 'err');
     return;
   }
 
   const token = firstParam(req.query, 't');
   if (!token) {
-    sendHtml(
-      res,
-      400,
-      messagePage('链接无效', '缺少设置参数，请回微信重新发「设置模型」。', '', 'err'),
-    );
+    reply(400, '链接无效', '缺少设置参数，请回微信重新发「设置模型」。', 'err');
     return;
   }
   const claim = verifySetKeyToken(token);
   if (!claim) {
-    sendHtml(
-      res,
-      400,
-      messagePage('链接无效或已过期', '请回微信重新发「设置模型」获取新链接。', '', 'err'),
-    );
+    reply(400, '链接无效或已过期', '请回微信重新发「设置模型」获取新链接。', 'err');
     return;
   }
   if (await isUsed(claim.jti)) {
-    sendHtml(
-      res,
-      400,
-      messagePage('链接已使用', '这个链接已经用过了，请回微信重新发「设置模型」。', '', 'err'),
-    );
+    reply(400, '链接已使用', '这个链接已经用过了，请回微信重新发「设置模型」。', 'err');
     return;
   }
 
+  const formWith = (options: {
+    baseUrl?: string;
+    model?: string;
+    error?: string;
+  }): string => {
+    const values = prefill(req.query, options.baseUrl === undefined ? undefined : options);
+    if (mobile) {
+      return mobileFormPage({
+        token,
+        backToken,
+        baseUrl: values.baseUrl,
+        model: values.model,
+        error: options.error,
+      });
+    }
+    return formPage({ token, ...values, error: options.error });
+  };
+
   if (method === 'GET') {
-    const values = prefill(req.query);
-    sendHtml(res, 200, formPage({ token, ...values }));
+    sendHtml(res, 200, formWith({}));
     return;
   }
 
@@ -242,11 +318,7 @@ export default async function handler(
     sendHtml(
       res,
       400,
-      formPage({
-        token,
-        ...prefill(req.query, { baseUrl: fields.baseUrl, model: fields.model }),
-        error: validated.error,
-      }),
+      formWith({ baseUrl: fields.baseUrl, model: fields.model, error: validated.error }),
     );
     return;
   }
@@ -256,9 +328,9 @@ export default async function handler(
     sendHtml(
       res,
       400,
-      formPage({
-        token,
-        ...prefill(req.query, validated.config),
+      formWith({
+        baseUrl: validated.config.baseUrl,
+        model: validated.config.model,
         error: `试连失败，配置未保存。${ping.error}`,
       }),
     );
@@ -273,28 +345,16 @@ export default async function handler(
       'set-key save failed:',
       err instanceof Error ? err.message : 'unknown error',
     );
-    sendHtml(
-      res,
-      400,
-      messagePage(
-        '保存失败',
-        '保存时出了点问题，请稍后重试或回微信重新发「设置模型」。',
-        '',
-        'err',
-      ),
-    );
+    reply(400, '保存失败', '保存时出了点问题，请稍后重试或回微信重新发「设置模型」。', 'err');
     return;
   }
   await markUsed(claim.jti);
 
-  sendHtml(
-    res,
+  reply(
     200,
-    messagePage(
-      '已保存',
-      '回到微信继续提问即可 —— 之后的互动使用你自己的 Key。',
-      '<p class="p-hint">想换掉或删除：回微信发「清除模型」。</p>',
-      'ok',
-    ),
+    '已保存',
+    '回到微信继续提问即可 —— 之后的互动使用你自己的 Key。',
+    'ok',
+    '<p class="p-hint">想换掉或删除：回面板「我的 → AI 模型」点「删除我的 Key」，或发「清除模型」。</p>',
   );
 }

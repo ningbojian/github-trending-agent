@@ -1,12 +1,14 @@
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq, inArray, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
-import { favorites, repos } from '../db/schema.js';
+import { env } from '../config.js';
+import { favorites, kvCache, repos } from '../db/schema.js';
 import { readDailySnapshotCache, type DigestSnapshotItem } from '../agent/digest-snapshot.js';
 import { listTracked } from '../agent/tracking-service.js';
-import { readProfile } from '../agent/profile.js';
 import { readSubscription } from '../agent/subscription-store.js';
 import { normalizePreferences } from '../agent/preferences.js';
 import { signSetKeyToken } from '../agent/setkey-token.js';
+import { loadUserLlm } from '../agent/user-llm.js';
+import { shanghaiToday } from '../agent/time.js';
 
 /** H5 四个 Tab 的数据来源。所有读取异常都降级为空，面板永不因数据挂掉。 */
 
@@ -16,58 +18,243 @@ export interface MobileRepo {
   description: string | null;
   stars: number;
   htmlUrl: string;
-  /** 卡片标签用（热榜里显示语言，收藏里显示收藏） */
-  tag: string;
+  /** 主语言；卡片左上角第一个标签。null 表示没识别出来（不占位）。 */
+  language: string | null;
 }
 
-/** 今日热榜：当日 digest 快照（不重建、不烧 LLM）。 */
-export async function mobileTrending(): Promise<MobileRepo[]> {
+export interface MobileTrending {
+  items: MobileRepo[];
+  /** 这批数据属于哪一天（YYYY-MM-DD）；一条都没有时为空串。 */
+  date: string;
+  /** 是否今天生成。false = 今天的榜还没跑，给的是最近一期。 */
+  fresh: boolean;
+}
+
+/** 热榜一次给多少条（展开前的默认值）；展开后是快照里的全部。 */
+export const TRENDING_HEAD = 10;
+
+function mapSnapshot(items: DigestSnapshotItem[]): MobileRepo[] {
+  return items.map((item: DigestSnapshotItem) => ({
+    fullName: item.fullName,
+    // summary 是整句中文摘要，short 是短版；都缺才回退英文 description
+    description: item.summary ?? item.short ?? item.description,
+    stars: item.stars,
+    htmlUrl: item.htmlUrl,
+    language: item.language,
+  }));
+}
+
+/**
+ * 今日热榜：当日 digest 快照（不重建、不烧 LLM）。
+ *
+ * 快照在北京时间 08:30 之后才有。零点到 08:30 之间「今天」还是空的——
+ * 这时候往下找最近一期（最多 3 天）并标注日期，比给用户一个空白页诚实。
+ */
+export async function mobileTrending(now: Date = new Date()): Promise<MobileTrending> {
   try {
-    const snapshot = await readDailySnapshotCache();
-    if (!snapshot) return [];
-    return snapshot.items.slice(0, 10).map((item: DigestSnapshotItem) => ({
-      fullName: item.fullName,
-      // summary 是整句中文摘要，short 是短版；都缺才回退英文 description
-      description: item.summary ?? item.short ?? item.description,
-      stars: item.stars,
-      htmlUrl: item.htmlUrl,
-      tag: item.language ?? '热榜',
-    }));
+    const today = shanghaiToday(now);
+    for (let back = 0; back < 3; back += 1) {
+      const at = back === 0 ? now : new Date(now.getTime() - back * 24 * 60 * 60 * 1000);
+      const snapshot = await readDailySnapshotCache(at);
+      if (!snapshot || snapshot.items.length === 0) continue;
+      return {
+        items: mapSnapshot(snapshot.items),
+        date: snapshot.date,
+        fresh: snapshot.date === today,
+      };
+    }
+    return { items: [], date: '', fresh: false };
   } catch {
-    return [];
+    return { items: [], date: '', fresh: false };
   }
 }
 
-/** 我的收藏：按收藏时间倒序，join repos 拿描述/stars。 */
-export async function mobileFavorites(userid: string): Promise<MobileRepo[]> {
+/**
+ * 收藏页一页多少条。
+ *
+ * 原来一次给 30 条且没有分页——收藏多的用户永远看不到第 31 个，
+ * 也没有任何「还有更多」的提示，像丢了。20 条一页，手机上滚两屏正好。
+ */
+export const FAVORITES_PAGE_SIZE = 20;
+
+/** 收藏时抓元数据的超时：失败就算了，收藏本身已经成功。 */
+export const BACKFILL_TIMEOUT_MS = 2500;
+
+/**
+ * 批量读 `repo-zh:` 中文简介缓存（收藏里绝大多数仓库都在简报/机会里出现过）。
+ * 一条 inArray 查询，不调模型、不发网络请求。
+ */
+async function readZhSummaries(fullNames: string[]): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  if (fullNames.length === 0) return map;
   try {
+    const keys = fullNames.map((name) => `repo-zh:${name}`);
+    const rows = await db()
+      .select({ key: kvCache.key, value: kvCache.value })
+      .from(kvCache)
+      .where(inArray(kvCache.key, keys));
+    for (const row of rows) {
+      const value = row.value as { zh?: unknown } | null;
+      const zh = typeof value?.zh === 'string' ? value.zh.trim() : '';
+      if (zh === '') continue;
+      map.set(row.key.slice('repo-zh:'.length).toLowerCase(), zh);
+    }
+  } catch {
+    // 读不到就当没有——描述栏留空，不影响卡片
+  }
+  return map;
+}
+
+/**
+ * 确保一个仓库的元数据落进 `repos`。收藏时调用，收藏页就永远不必再发网络请求。
+ *
+ * 已有描述直接返回——既省 GitHub 额度，也让「收藏→取消→收藏」的连点不产生外呼。
+ * token 缺省用运营方的 `GITHUB_TOKEN`：不依赖用户绑定 GitHub，谁都能补上。
+ *
+ * 冲突时只补空、不覆盖：热榜抓来的 description/stars 更权威，
+ * 但「行存在而 description 是 null」的情况要能补上（否则永远补不进去）。
+ */
+export async function ensureRepoMeta(fullName: string, token?: string): Promise<void> {
+  const authToken = token ?? env.GITHUB_TOKEN;
+  if (!authToken) return;
+  const [existing] = await db()
+    .select({ description: repos.description })
+    .from(repos)
+    .where(eq(repos.fullName, fullName))
+    .limit(1);
+  if (existing?.description) return;
+  const response = await fetch(`https://api.github.com/repos/${fullName}`, {
+    headers: {
+      authorization: `Bearer ${authToken}`,
+      accept: 'application/vnd.github+json',
+      'user-agent': 'ghtrending-agent/1.0',
+    },
+    signal: AbortSignal.timeout(BACKFILL_TIMEOUT_MS),
+  });
+  if (!response.ok) return;
+  const data = (await response.json()) as {
+    name?: unknown;
+    owner?: { login?: unknown };
+    description?: unknown;
+    language?: unknown;
+    topics?: unknown;
+    stargazers_count?: unknown;
+    html_url?: unknown;
+  };
+  const [owner, name] = fullName.split('/');
+  if (!owner || !name) return;
+  await db()
+    .insert(repos)
+    .values({
+      fullName,
+      name: typeof data.name === 'string' ? data.name : name,
+      owner: typeof data.owner?.login === 'string' ? data.owner.login : owner,
+      description: typeof data.description === 'string' ? data.description : null,
+      language: typeof data.language === 'string' ? data.language : null,
+      topics: Array.isArray(data.topics)
+        ? data.topics.filter((t): t is string => typeof t === 'string')
+        : [],
+      stars: typeof data.stargazers_count === 'number' ? data.stargazers_count : 0,
+      htmlUrl: typeof data.html_url === 'string' ? data.html_url : `https://github.com/${fullName}`,
+    })
+    .onConflictDoUpdate({
+      target: repos.fullName,
+      set: {
+        description: sql`coalesce(${repos.description}, excluded.description)`,
+        stars: sql`greatest(${repos.stars}, excluded.stars)`,
+        topics: sql`case when cardinality(${repos.topics}) = 0 then excluded.topics else ${repos.topics} end`,
+      },
+    });
+}
+
+export interface FavoritesPage {
+  items: MobileRepo[];
+  /** 收藏总数（不是本页条数）。 */
+  total: number;
+  /** 归一化后的页码（越界会被夹回合法范围）。 */
+  page: number;
+  pages: number;
+}
+
+/**
+ * 我的收藏：按收藏时间倒序分页，join repos 拿描述/stars/语言。
+ *
+ * 收藏行只存 fullName，元数据全靠 join——历史收藏里有不少行在 repos 里根本没有
+ * 对应记录（「收藏 N」来自搜索结果，不落 repos），于是卡片上一片空白。
+ * 这里三层兜底：中文简介缓存 → repos 行 → 用绑定 token 现拉一次并写库。
+ */
+export async function mobileFavorites(
+  userid: string,
+  page = 1,
+): Promise<FavoritesPage> {
+  try {
+    const [countRow] = await db()
+      .select({ n: sql<number>`count(*)::int` })
+      .from(favorites)
+      .where(eq(favorites.wecomUserid, userid));
+    const total = Number(countRow?.n ?? 0);
+    const pages = Math.max(1, Math.ceil(total / FAVORITES_PAGE_SIZE));
+    const current = Math.min(Math.max(1, Math.trunc(page) || 1), pages);
+
     const rows = await db()
       .select({
         fullName: favorites.fullName,
-        createdAt: favorites.createdAt,
         description: repos.description,
         stars: repos.stars,
         htmlUrl: repos.htmlUrl,
+        language: repos.language,
       })
       .from(favorites)
       .leftJoin(repos, eq(repos.fullName, favorites.fullName))
       .where(eq(favorites.wecomUserid, userid))
       .orderBy(desc(favorites.createdAt))
-      .limit(30);
-    // 收藏也优先中文摘要（从 digest 快照取），没有再用 repos 的英文描述
+      .limit(FAVORITES_PAGE_SIZE)
+      .offset((current - 1) * FAVORITES_PAGE_SIZE);
+    if (rows.length === 0) return { items: [], total, page: current, pages };
+
     const snapshot = await readDailySnapshotCache().catch(() => null);
-    const zh = new Map(
-      (snapshot?.items ?? []).map((i) => [i.fullName.toLowerCase(), i.summary ?? i.short ?? i.description]),
+    const zhFromSnapshot = new Map(
+      (snapshot?.items ?? []).map((i) => [
+        i.fullName.toLowerCase(),
+        i.summary ?? i.short ?? i.description,
+      ]),
     );
-    return rows.map((row) => ({
-      fullName: row.fullName,
-      description: zh.get(row.fullName.toLowerCase()) ?? row.description ?? null,
-      stars: row.stars ?? 0,
-      htmlUrl: row.htmlUrl ?? `https://github.com/${row.fullName}`,
-      tag: '收藏',
-    }));
+    const zh = await readZhSummaries(rows.map((row) => row.fullName));
+
+    return {
+      items: rows.map((row) => {
+        const key = row.fullName.toLowerCase();
+        return {
+          fullName: row.fullName,
+          description: zhFromSnapshot.get(key) ?? zh.get(key) ?? row.description ?? null,
+          stars: row.stars ?? 0,
+          htmlUrl: row.htmlUrl ?? `https://github.com/${row.fullName}`,
+          language: row.language ?? null,
+        };
+      }),
+      total,
+      page: current,
+      pages,
+    };
   } catch {
-    return [];
+    return { items: [], total: 0, page: 1, pages: 1 };
+  }
+}
+
+/**
+ * 这个用户已经收藏了哪些仓库（小写 fullName）。
+ * 机会/热榜的收藏按钮要靠它区分「收藏」与「已收藏」——否则点完刷新一看还是
+ * 「收藏」，用户会以为没成功。
+ */
+export async function favoriteNames(userid: string): Promise<Set<string>> {
+  try {
+    const rows = await db()
+      .select({ fullName: favorites.fullName })
+      .from(favorites)
+      .where(eq(favorites.wecomUserid, userid));
+    return new Set(rows.map((row) => row.fullName.toLowerCase()));
+  } catch {
+    return new Set();
   }
 }
 
@@ -81,16 +268,23 @@ export interface MobileAccount {
   topics: string[];
   languages: string[];
   keywords: string[];
-  facts: string[];
-  setKeyUrl: string;
+  /** 设置模型页的一次性 token（15 分钟、只能用一次），面板拼 H5 内页链接用。 */
+  setKeyToken: string;
+  /** AI Key 现状：换 Key 前先告诉用户「现在用的是哪套」。 */
+  llm: { custom: boolean; model: string | null };
 }
 
-/** 我的页：订阅偏好 + 跟踪数 + 记忆数，都是轻量读。 */
+/**
+ * 我的页：订阅偏好 + 跟踪数 + 口味 + 模型状态，都是轻量读。
+ *
+ * 不再读 profile（「我的记忆」）：H5 上那块已经整块删掉，
+ * 少一次 DB 往返，也少一个用户不知道填什么好的输入框。
+ */
 export async function mobileAccount(userid: string): Promise<MobileAccount> {
-  const [sub, tracked, profile] = await Promise.all([
+  const [sub, tracked, llm] = await Promise.all([
     readSubscription(userid).catch(() => null),
     listTracked(userid).catch(() => []),
-    readProfile(userid).catch(() => null),
+    loadUserLlm(userid).catch(() => null),
   ]);
   const prefs = normalizePreferences(sub?.preferences ?? {});
   return {
@@ -106,7 +300,7 @@ export async function mobileAccount(userid: string): Promise<MobileAccount> {
     topics: prefs.topics,
     languages: prefs.languages,
     keywords: prefs.keywords,
-    facts: profile?.facts ?? [],
-    setKeyUrl: `/api/set-key?t=${encodeURIComponent(signSetKeyToken(userid))}`,
+    setKeyToken: signSetKeyToken(userid),
+    llm: { custom: llm !== null, model: llm?.model ?? null },
   };
 }

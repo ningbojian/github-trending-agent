@@ -1,5 +1,5 @@
 import { waitUntil } from '@vercel/functions';
-import { desc, eq, ilike, inArray, or } from 'drizzle-orm';
+import { and, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
 import { normalizePreferences, PUSH_TIME_RE } from '../src/agent/preferences.js';
 import {
   forgetAll,
@@ -9,7 +9,9 @@ import {
   readProfile,
   rememberFact,
 } from '../src/agent/profile.js';
-import { signSetKeyToken } from '../src/agent/setkey-token.js';
+import { signSetKeyToken, verifySetKeyToken } from '../src/agent/setkey-token.js';
+import { mobileDocument } from '../src/panel/mobile-shell.js';
+import { ensureRepoMeta } from '../src/panel/mobile-data.js';
 import { mergePreferences } from '../src/agent/subscription-store.js';
 import { shanghaiToday } from '../src/agent/time.js';
 import {
@@ -1298,20 +1300,92 @@ async function applyAction(
   return {};
 }
 
+/** 面板自己的错误页：和 H5 同一套皮，不把用户甩回旧视觉。 */
+function sendMobileNotice(
+  res: PanelResponse,
+  status: number,
+  title: string,
+  message: string,
+): void {
+  sendHtml(
+    res,
+    status,
+    mobileDocument({
+      title,
+      body: `<div class="notice"><h1>${escapeHtml(title)}</h1><div>${escapeHtml(message)}</div></div>`,
+    }),
+  );
+}
+
+/** 同一用户对同一仓库两次写操作的间隔下限：挡住连点，以及「收藏↔取消」交替刷。 */
+const FAVORITE_COOLDOWN_MS = 10_000;
+
+/**
+ * 冷却锁：命中返回 true（这次请求不往下走）。
+ *
+ * 收藏一次要打两次外部接口（GitHub star + 元数据），连点就是成倍消耗额度。
+ * 锁只写一行 kv、10 秒后自然过期，比每次去调 GitHub 便宜得多。
+ */
+async function favoriteCooldownHit(userid: string, fullName: string): Promise<boolean> {
+  const key = `favcd:${userid}:${fullName.toLowerCase()}`;
+  const now = Date.now();
+  const [row] = await db()
+    .select({ expiresAt: kvCache.expiresAt })
+    .from(kvCache)
+    .where(eq(kvCache.key, key))
+    .limit(1);
+  if (row && new Date(row.expiresAt).getTime() > now) return true;
+  await db()
+    .insert(kvCache)
+    .values({
+      key,
+      value: { at: new Date(now).toISOString() },
+      expiresAt: new Date(now + FAVORITE_COOLDOWN_MS),
+    })
+    .onConflictDoUpdate({
+      target: kvCache.key,
+      set: { expiresAt: sql`excluded.expires_at`, value: sql`excluded.value` },
+    });
+  return false;
+}
+
+/** 是否已经收藏且 GitHub 侧同步成功——是的话重复点「收藏」直接返回，一次外部请求都不发。 */
+async function isFavoriteSynced(userid: string, fullName: string): Promise<boolean> {
+  const [row] = await db()
+    .select({ starred: favorites.starredOnGithub })
+    .from(favorites)
+    .where(and(eq(favorites.wecomUserid, userid), eq(favorites.fullName, fullName)))
+    .limit(1);
+  return row?.starred === true;
+}
+
 export default async function handler(
   req: PanelRequest,
   res: PanelResponse,
 ): Promise<void> {
   const method = req.method ?? 'GET';
   if (method !== 'GET' && method !== 'POST') {
-    sendHtml(res, 405, page('方法不支持', '', 'overview', card('只支持 GET / POST', '')));
+    sendMobileNotice(res, 405, '请求方式不对', '面板只接受 GET / POST。');
     return;
   }
 
-  // OG 图像素化：/api/panel?view=og-pixel&repo=owner/repo
+  // 面板是给自己看的，不需要被任何页面嵌套：否则第三方页面可以把「解除绑定」
+  // 伪装成一个按钮，骗用户在 iframe 里点。DENY 比 SAMEORIGIN 更省事——
+  // 我们自己也没有用 iframe 嵌它。
+  res.setHeader('x-frame-options', 'DENY');
+  res.setHeader('content-security-policy', "frame-ancestors 'none'");
+
+  // 卡片配图像素化：/api/panel?view=og-pixel&repo=owner/repo&s=<签名>
   // 合并在 panel.ts 里而非独立端点——Hobby 套餐 12 个函数已满，不能新增。
-  // 服务端 fetch 不受 CORS 限制；降采样到 16x16 再最近邻放大到 128x128。
-  // 失败降级为程序化像素图，绝不让卡片挂掉。
+  //
+  // 取的是「主人头像」而不是 GitHub OG 卡片：OG 图是为 1200×630 分享卡设计的，
+  // 降到 20×20 只剩一块底色 + 糊掉的字，用户看到的就是红色方块或仓库名截图。
+  // 头像本身是 logo，缩到像素尺度还认得出。头像也拿不到就画 identicon——
+  // 同一仓库永远同一张，比裂图诚实。
+  //
+  // 必须带签名：这个端点拿不到面板 token，不签就是一个「任意 owner/repo 都替你去
+  // GitHub 拉图」的公开代理，能被拿去刷额度、枚举账号头像。签名只由我们的页面生成，
+  // 且不含时间——同一仓库 URL 恒定，CDN 才能缓存满 7 天。
   if (queryParam(req, 'view') === 'og-pixel') {
     const rawRepo = req.query?.repo;
     const repo = normalizeRepo(typeof rawRepo === 'string' ? rawRepo : '');
@@ -1320,27 +1394,42 @@ export default async function handler(
       res.send('invalid repo');
       return;
     }
+    const { verifyPixelRepo } = await import('../src/panel/pixel-sign.js');
+    if (!verifyPixelRepo(repo, queryParam(req, 's'))) {
+      res.status(403);
+      res.setHeader('content-type', 'text/plain; charset=utf-8');
+      res.send('bad signature');
+      return;
+    }
+    const owner = repo.split('/')[0] ?? '';
+    res.setHeader('cache-control', 'public, max-age=604800, s-maxage=604800');
     try {
-      const upstream = await fetch(`https://opengraph.githubassets.com/1/${repo}`, {
-        signal: AbortSignal.timeout(8000),
+      const upstream = await fetch(`https://github.com/${owner}.png?size=120`, {
+        signal: AbortSignal.timeout(6000),
         headers: { 'user-agent': 'ghtrending-agent/1.0' },
       });
-      if (!upstream.ok) throw new Error(`upstream ${upstream.status}`);
+      if (!upstream.ok) throw new Error(`avatar ${upstream.status}`);
       const input = Buffer.from(await upstream.arrayBuffer());
-      const { pixelateOgImage } = await import('../src/panel/og-pixel.js');
-      const png = await pixelateOgImage(input);
+      const { pixelate } = await import('../src/panel/og-pixel.js');
+      const png = await pixelate(input);
       res.setHeader('content-type', 'image/png');
-      res.setHeader('cache-control', 'public, max-age=604800, s-maxage=604800');
       res.status(200);
       res.send(png);
     } catch (err) {
-      console.warn('[og-pixel] failed:', err instanceof Error ? err.message : err);
-      // 降级：1x1 透明 PNG（卡片 img 会显示空框但不破版；比假图更诚实）
-      res.setHeader('content-type', 'image/png');
-      res.setHeader('cache-control', 'public, max-age=86400');
-      res.status(200);
-      const { FALLBACK_PNG } = await import('../src/panel/og-pixel.js');
-      res.send(FALLBACK_PNG);
+      console.warn('[repo-pixel] avatar failed:', err instanceof Error ? err.message : err);
+      try {
+        const { identiconPng } = await import('../src/panel/og-pixel.js');
+        const png = await identiconPng(repo);
+        res.setHeader('content-type', 'image/png');
+        res.status(200);
+        res.send(png);
+      } catch {
+        // 连 sharp 都不可用：给 1×1 透明图，卡片留空框但不破版
+        const { FALLBACK_PNG } = await import('../src/panel/og-pixel.js');
+        res.setHeader('content-type', 'image/png');
+        res.status(200);
+        res.send(FALLBACK_PNG);
+      }
     }
     return;
   }
@@ -1387,17 +1476,68 @@ export default async function handler(
   const token = queryParam(req, 't');
   const parsed = verifyPanelToken(token);
   if (parsed === null) {
-    sendHtml(res, 401, page('链接无效', '', 'overview', card('请回微信发「我的面板」获取新链接', '')));
+    sendMobileNotice(res, 401, '链接无效', '回微信发一句「我的面板」，会给你一条新链接。');
     return;
   }
   const currentVersion = await getPanelVersion(parsed.userid);
   if (currentVersion !== parsed.version) {
-    sendHtml(res, 401, page('链接已失效', '', 'overview', card('链接已被重置，请回微信发「我的面板」', '')));
+    sendMobileNotice(res, 401, '链接已失效', '链接被重置了。回微信发「我的面板」获取新链接。');
     return;
   }
 
   const userid = parsed.userid;
   const view = queryParam(req, 'view') || 'overview';
+
+  // 旧面板已下线：GET 一律 301 到 H5 对应 Tab。
+  // 企微里发出去的链接、用户收藏的书签都还指着这些 view，落进那套桌面布局
+  // 会让人以为打开了另一个产品。POST 不跳——旧页面里的表单可能还在别人手上，
+  // 让它按老路径把动作做完，比半路 301 丢参数安全。
+  const LEGACY_TABS: Record<string, string> = {
+    overview: 'opportunity',
+    opportunities: 'opportunity',
+    history: 'trending',
+    favorites: 'favorites',
+    memory: 'account',
+    settings: 'account',
+    tracking: 'account',
+    checkup: 'account',
+  };
+  const legacyTab = LEGACY_TABS[view];
+  if (method === 'GET' && legacyTab !== undefined) {
+    res.status(301);
+    res.setHeader(
+      'Location',
+      `/api/panel?view=mobile&tab=${legacyTab}&t=${encodeURIComponent(token)}`,
+    );
+    res.send('');
+    return;
+  }
+
+  // 「配置模型」：留在 H5 外壳里，不再跳回那套老页面。
+  // 凭证仍是一次性 set-key token（k），面板 token（t）只负责返回链接——
+  // 两个 token 各管各的，不因为「能看面板」就获得「能写 Key」的权限。
+  if (view === 'mobile-setkey') {
+    const setKeyToken = queryParam(req, 'k');
+    const { mobileDocument } = await import('../src/panel/mobile-shell.js');
+    const back = `/api/panel?view=mobile&tab=account&t=${encodeURIComponent(token)}`;
+    if (verifySetKeyToken(setKeyToken) === null) {
+      sendHtml(
+        res,
+        400,
+        mobileDocument({
+          title: '链接已失效',
+          back: { href: back, label: '← 返回我的' },
+          body: '<div class="notice"><h1>这个链接过期了</h1>回面板重新点一次「配置 / 更换我的 AI Key」，会给你一张新的。</div>',
+        }),
+      );
+      return;
+    }
+    const { setKeyView } = await import('../src/panel/mobile-view.js');
+    res.status(200);
+    res.setHeader('content-type', 'text/html; charset=utf-8');
+    res.send(setKeyView(setKeyToken, token, queryParam(req, 'p')));
+    return;
+  }
 
   // 移动端面板：独立样式 + 机会时间流，不复用旧面板缓存/主题。
   if (view === 'mobile') {
@@ -1418,9 +1558,13 @@ export default async function handler(
         return;
       }
       const fresh = await claimOpportunity(userid, fullName);
+      // 领完立刻回成长状态：前端拿它把金币收起、成长条展开（同一次请求内完成切换，
+      // 不用刷新——刷新会黑一下，那一下正好把升级动画吃掉）。
+      const { readGrowth } = await import('../src/panel/growth.js');
+      const growth = await readGrowth(userid);
       res.status(200);
       res.setHeader('content-type', 'application/json; charset=utf-8');
-      res.send(JSON.stringify({ ok: true, fresh }));
+      res.send(JSON.stringify({ ok: true, fresh, growth }));
       return;
     }
 
@@ -1430,10 +1574,15 @@ export default async function handler(
     if (method === 'POST' && action !== '' && action !== 'claim') {
       const fields = readBodyFields(req.body);
       const fieldsAll = readBodyFieldsAll(req.body);
-      const json = (status: number, ok: boolean, message: string): void => {
+      const json = (
+        status: number,
+        ok: boolean,
+        message: string,
+        extra?: Record<string, unknown>,
+      ): void => {
         res.status(status);
         res.setHeader('content-type', 'application/json; charset=utf-8');
-        res.send(JSON.stringify({ ok, message }));
+        res.send(JSON.stringify({ ok, message, ...extra }));
       };
       try {
         if (action === 'save-prefs') {
@@ -1454,16 +1603,28 @@ export default async function handler(
           }
           const splitList = (s: string): string[] =>
             s.split(/[,，]/).map((v) => v.trim()).filter((v) => v !== '');
+          // 移动端表单没有「关注方向」字段。这里若无条件传 topics: []
+          // 用户改一次推送时间就把口味清空了，所以只在字段真的提交上来时覆盖。
+          const topicsSubmitted = fieldsAll.topics;
           await mergePreferences(userid, {
             pushTime,
             digestCount,
             intervalDays,
-            topics: (fieldsAll.topics ?? []).map(String),
+            ...(topicsSubmitted === undefined
+              ? {}
+              : { topics: topicsSubmitted.map(String) }),
             languages: splitList(fields.languages ?? ''),
             keywords: splitList(fields.keywords ?? ''),
           });
           await bumpPanelDirty(userid);
           json(200, true, '改好了，明天按新设置推送。');
+          return;
+        }
+        if (action === 'reset-taste') {
+          // 只清口味三件套，不乱动推送时间/条数：重置口味不等于恢复出厂设置
+          await mergePreferences(userid, { topics: [], keywords: [], languages: [] });
+          await bumpPanelDirty(userid);
+          json(200, true, '口味清空了，之后按热门推。想重新养，点点卡片就行。');
           return;
         }
         if (action === 'add-tracked') {
@@ -1520,6 +1681,45 @@ export default async function handler(
           }
           return;
         }
+        if (action === 'shuffle') {
+          // 换一批：重跑一次联想，排掉「已经展示过 / 已经领过」的。
+          // 真花钱的动作，所以先过闸（10 分钟冷却 + 每天 3 次）。
+          const { takeShuffle } = await import('../src/panel/opportunity-shuffle.js');
+          const gate = await takeShuffle(userid);
+          if (!gate.ok) {
+            json(
+              429,
+              false,
+              gate.reason === 'limit'
+                ? '今天换够了（每天 3 次）。回微信发一句「机会」还能再找一批。'
+                : `刚换过，${gate.waitMin} 分钟后再试。`,
+            );
+            return;
+          }
+          const { readAssociationArchives } = await import('../src/agent/association-archive.js');
+          const { readRecentClaims } = await import('../src/panel/opportunity-claim.js');
+          const { buildAssociations } = await import('../src/agent/association.js');
+          const [archives, claimed] = await Promise.all([
+            readAssociationArchives(userid).catch(() => []),
+            readRecentClaims(userid).catch(() => new Set<string>()),
+          ]);
+          const exclude = [
+            ...archives.flatMap((a) => a.candidates.map((c) => c.fullName)),
+            ...claimed,
+          ];
+          const picked = await buildAssociations(userid, { limit: 3, exclude }).catch((err) => {
+            console.error('[mobile shuffle] failed:', err instanceof Error ? err.message : err);
+            return [];
+          });
+          json(
+            200,
+            picked.length > 0,
+            picked.length > 0
+              ? `换了 ${picked.length} 个新的，今天还能换 ${gate.left} 次。`
+              : '没找到新的了——回微信发一句「机会」，我按你最近的口味再挖一批。',
+          );
+          return;
+        }
         if (action === 'favorite' || action === 'unfavorite') {
           const raw = (fields.repo ?? '').trim();
           const ref = parseRepoRef(raw);
@@ -1527,10 +1727,35 @@ export default async function handler(
           const fullName = `${ref.owner}/${ref.name}`;
           const auth = await loadBindingAuth(userid);
           if (auth.kind !== 'ok') {
-            json(400, false, '先在微信里绑定 GitHub（发「绑定 GitHub」），才能收藏。');
+            // 未绑定不是「让他自己去别处绑」：直接把授权链接带回去，前端当场跳转。
+            // returnPath 指回当前这一页，授权完落在原地，而不是把用户丢回机会页。
+            const tab = queryParam(req, 'tab');
+            const back = `/api/panel?view=mobile&tab=${encodeURIComponent(
+              tab === 'trending' || tab === 'favorites' ? tab : 'opportunity',
+            )}&t=${encodeURIComponent(token)}`;
+            const bindUrl = await buildAuthorizeUrl(userid, { returnPath: back }).catch(() => null);
+            json(
+              400,
+              false,
+              bindUrl === null
+                ? '收藏要先绑定 GitHub。回微信发「绑定 GitHub」即可。'
+                : '收藏要先绑定 GitHub，正在跳转授权…',
+              bindUrl === null ? undefined : { needBind: true, url: bindUrl },
+            );
+            return;
+          }
+          if (await favoriteCooldownHit(userid, fullName)) {
+            json(429, false, '点太快了，缓两秒再试。');
             return;
           }
           if (action === 'favorite') {
+            // 已经同步过的重复收藏：纯读库返回，一次外部请求都不发。
+            if (await isFavoriteSynced(userid, fullName)) {
+              json(200, true, `已经收藏过了：${fullName}。`);
+              return;
+            }
+            // 元数据抓取不阻塞回复：收藏成功是用户要的结果，描述晚几百毫秒落库无妨。
+            waitUntil(ensureRepoMeta(fullName).catch(() => undefined));
             const result = await favoriteRepo(userid, auth.token, fullName);
             json(
               result === 'auth_failed' ? 400 : 200,
@@ -1546,25 +1771,9 @@ export default async function handler(
           await bumpPanelDirty(userid);
           return;
         }
-        if (action === 'remember') {
-          const status = await rememberFact(userid, fields.fact ?? '');
-          json(
-            status === 'added' ? 200 : 400,
-            status === 'added',
-            status === 'added' ? '记住了。' : status === 'duplicate' ? '这条已经记过了。' : status === 'full' ? `记忆满了（${PROFILE_MAX_FACTS} 条）。` : '没写进去，稍后再试。',
-          );
-          return;
-        }
-        if (action === 'forget') {
-          const term = (fields.term ?? '').trim();
-          if (term === '') { json(400, false, '要删哪一条？'); return; }
-          const removed = await forgetFacts(userid, term);
-          json(removed.length > 0 ? 200 : 400, removed.length > 0, removed.length > 0 ? `删了：${removed.join('；')}` : '没找到匹配的记忆。');
-          return;
-        }
-        if (action === 'forget-all') {
-          const ok = await forgetAll(userid);
-          json(ok ? 200 : 400, ok, ok ? '清空了。' : '没清掉，稍后再试。');
+        if (action === 'clear-llm') {
+          await clearUserLlm(userid);
+          json(200, true, '已删除你的 AI Key，互动回到默认模式。');
           return;
         }
         json(400, false, '不支持的操作。');
@@ -1576,8 +1785,13 @@ export default async function handler(
     }
 
     const { renderMobilePanelAsync } = await import('../src/panel/mobile-view.js');
+    const page = Number(queryParam(req, 'page'));
     const html = await renderMobilePanelAsync(
-      userid, token, queryParam(req, 'tab'), resolveBaseUrl(req.headers),
+      userid,
+      token,
+      queryParam(req, 'tab'),
+      resolveBaseUrl(req.headers),
+      Number.isFinite(page) && page >= 1 ? Math.trunc(page) : 1,
     );
     res.status(200);
     res.setHeader('content-type', 'text/html; charset=utf-8');

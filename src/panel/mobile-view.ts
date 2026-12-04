@@ -929,8 +929,8 @@ export function renderMobilePanel(
             // 未绑定 GitHub：后端把授权链接带回来，直接送过去，别让用户自己找路
             if(j.needBind&&j.url){ show(j.message,true); location.href=j.url; return; }
             if(!j.ok){ if(btn) btn.disabled=false; show(j.message,false); return; }
-            // 先就地改可见状态，再刷新兜底：等网络往返的这一拍里，
-            // 按钮还是「取消收藏」、卡片还在原位，最容易被当成没生效。
+            // 成功就地改可见状态：等网络往返的这一拍里，按钮还是「取消收藏」、
+            // 卡片还在原位，最容易被当成没生效。
             if(action==='unfavorite'){
               if(card){ card.classList.add('gone'); }
               if(btn&&label){ btn.classList.remove('on'); label.textContent='收藏'; f.setAttribute('data-action','favorite'); }
@@ -946,10 +946,15 @@ export function renderMobilePanel(
               if(btn&&label){ btn.classList.add('on'); label.textContent='取消收藏'; f.setAttribute('data-action','unfavorite'); }
             }
             if(btn) btn.disabled=false;
-            keep(j.message); show(j.message,true);
-            // 取消收藏改动的是列表本身（卡片消失、计数变、可能翻页），必须重载；
-            // 收藏只需重载一次拿到新状态，等 600ms 让提示先被看见。
-            setTimeout(function(){location.reload();},600);
+            // 这一页删空了才重载（要么该显示空态，要么该退回上一页）；
+            // 还剩着卡片就什么都不用做——上面已经把卡片、按钮、计数都改对了，
+            // 再刷一次只是把滚动位置甩回顶部，损失大于「分页数字晚一拍正确」。
+            var left=document.querySelectorAll('.list .card:not(.gone)').length;
+            if(action==='unfavorite' && '${current}'==='favorites' && left===0){
+              keep(j.message); location.reload();
+            } else {
+              show(j.message,true);
+            }
           }).catch(function(){ if(btn) btn.disabled=false; show('网络错误，稍后再试。',false); });
         });
       });
@@ -964,7 +969,7 @@ export function renderMobilePanel(
             method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:''
           }).then(function(r){return r.json();}).then(function(j){
             show(j.message,j.ok);
-            if(j.ok){ keep(j.message); setTimeout(function(){location.reload();},600); }
+            if(j.ok){ keep(j.message); location.reload(); }
             else { b.disabled=false; b.textContent=old; }
           }).catch(function(){ show('网络错误，稍后再试。',false); b.disabled=false; b.textContent=old; });
         });

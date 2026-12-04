@@ -354,11 +354,17 @@ describe('移动端面板', () => {
     // reload 会把 toast 冲掉，结果寄存在 sessionStorage 里，回来再弹一次
     expect(html).toContain("sessionStorage.setItem('pulse-toast'");
     expect(html).toContain("sessionStorage.getItem('pulse-toast')");
-    // 失败不刷页：只有 j.ok 才 reload
+    // 失败不刷页：只有 j.ok 才往下走
     expect(html).toContain('if(!j.ok){ if(btn) btn.disabled=false; show(j.message,false); return; }');
+    // 不排队刷新（没有 setTimeout 等着），也不是每个动作都刷：
+    // 只有「收藏页里这一页被删空」才重载，其余就地改完就结束
+    expect(html).not.toContain('setTimeout(function(){location.reload();}');
+    expect(html).toContain("var left=document.querySelectorAll('.list .card:not(.gone)').length;");
+    expect(html).toContain("if(action==='unfavorite' && 'opportunity'==='favorites' && left===0){");
     // 收藏页标题带 data-total，前端就地减一，别出现「卡片没了还写着 3 个」
     const fav = await renderMobilePanelAsync('u1', 'tok', 'favorites', 'https://ghtrending.cyou');
     expect(fav).toContain('id="fav-count" data-total="1"');
+    expect(fav).toContain("if(action==='unfavorite' && 'favorites'==='favorites' && left===0){");
   });
 
   it('内联脚本语法可解析（模板串里写 JS 最容易漏括号）', async () => {

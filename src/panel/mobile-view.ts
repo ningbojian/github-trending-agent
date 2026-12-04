@@ -77,6 +77,19 @@ function pixButton(icon: string, label: string, on = false): string {
   return `<button type="submit" class="pix-btn${on ? ' on' : ''}">${pixelIcon(icon, 12)}<span>${escapeHtml(label)}</span></button>`;
 }
 
+/**
+ * 收藏按钮：两种状态（已收藏 / 未收藏）的图标和文案**一起**渲进 DOM，靠 `.on` 切。
+ *
+ * 早先只渲当前状态，点完由前端改 `textContent`——文字翻回「收藏」了，星星还是实心黄星，
+ * 按钮自己在说两件事。现在前端只翻 class，图标和文字永远同进同退，也不用再拼字符串。
+ */
+function favButton(faved: boolean): string {
+  return `<button type="submit" class="pix-btn${faved ? ' on' : ''}">
+      <span class="fav-yes">${pixelIcon('starFill', 12)}<span>取消收藏</span></span>
+      <span class="fav-no">${pixelIcon('star', 12)}<span>收藏</span></span>
+    </button>`;
+}
+
 function repoCard(
   repo: MobileRepo,
   allNames: string[],
@@ -115,7 +128,7 @@ function repoCard(
     </a>
     <div class="card-actions">
       <form class="fav-form" data-repo="${escapeHtml(repo.fullName)}" data-action="${faved ? 'unfavorite' : 'favorite'}">
-        ${pixButton(faved ? 'starFill' : 'star', faved ? '取消收藏' : '收藏', faved)}
+        ${favButton(faved)}
       </form>
       ${opts.feedback
         ? `<form class="fav-form" data-repo="${escapeHtml(repo.fullName)}" data-action="like">
@@ -709,13 +722,13 @@ async function favoritesView(userid: string, ctx: CardCtx, page = 1): Promise<st
     ...ctx,
     favorited: new Set(items.map((item) => item.fullName.toLowerCase())),
   };
+  // 数字单独包一层给前端就地改：取消收藏后卡片立刻消失，标题里的数字也得跟上，
+  // 否则「卡片没了、还写着 3 个」，用户不知道该信哪个。
   const head =
     pages > 1
-      ? `我的收藏 · ${total} 个 · 第 ${current}/${pages} 页`
-      : `我的收藏 · ${total}`;
-  // data-total 给前端就地减一用：取消收藏后卡片立刻消失，标题里的数字也得跟上，
-  // 否则「卡片没了、还写着 3 个」，用户不知道该信哪个。
-  return `<div class="daylabel" id="fav-count" data-total="${total}">${head}</div>
+      ? `我的收藏 · <span id="fav-total">${total}</span> 个 · 第 <span id="fav-page">${current}</span>/<span id="fav-pages">${pages}</span> 页`
+      : `我的收藏 · <span id="fav-total">${total}</span>`;
+  return `<div class="daylabel" id="fav-head">${head}</div>
     <div class="list">${items
       .map((r) => repoCard(r, items.map((x) => x.fullName), favCtx, { theme: '收藏' }))
       .join('')}</div>
@@ -914,12 +927,46 @@ export function renderMobilePanel(
         var pending=sessionStorage.getItem('pulse-toast');
         if(pending){ sessionStorage.removeItem('pulse-toast'); show(pending,true); }
       }catch(e){}
+      // 收藏页和后两页是同一种动作、两种含义：
+      // 在热榜上「取消收藏」只是撤掉 star，条目还该留在榜里；在收藏页它等于把这张卡从
+      // 你的收藏夹里拿走——卡片留在原地改按钮，用户会以为没生效，还得再刷一次。
+      var onFav='${current}'==='favorites';
+      // 卡片摘掉之后，这一页可能就空了。空有两种：全没了（换空态）、页码超界（退一页）。
+      // 两种都在原地解决，不整页刷新——刚删完一张卡就白屏重排，是最让人怀疑没删掉的做法。
+      function dropCard(card,n,pages){
+        if(card.parentNode) card.parentNode.removeChild(card);
+        var box=document.querySelector('.list');
+        if(!box||box.querySelector('.card')) return;
+        var curEl=document.getElementById('fav-page');
+        var cur=parseInt(curEl&&curEl.textContent||'1',10)||1;
+        var last=(typeof pages==='number'&&pages>0)?pages:1;
+        if(n>0){
+          if(cur>last){ location.replace('/api/panel?view=mobile&tab=favorites&page='+last+'&t=${encodeURIComponent(token)}'); return; }
+          box.innerHTML='<div class="empty">这一页已经空了。<br><a href="/api/panel?view=mobile&tab=favorites&page='+last+'&t=${encodeURIComponent(token)}">去第 '+last+' 页 →</a></div>';
+          var pg=document.querySelector('.pager');
+          if(pg&&pg.parentNode) pg.parentNode.removeChild(pg);
+          return;
+        }
+        // 一张不剩：标题里的「我的收藏 · 0」和空态说的是同一件事，留一个就够。
+        var h=document.getElementById('fav-head');
+        if(h) h.style.display='none';
+        box.innerHTML='<div class="empty">还没有收藏。<br>在卡片上点「收藏」，它会同时在你 GitHub 上 star 一份。'
+          +'<br><a href="/api/panel?view=mobile&tab=trending&t=${encodeURIComponent(token)}">去热榜挑一个 →</a></div>';
+        var pager=document.querySelector('.pager');
+        if(pager&&pager.parentNode) pager.parentNode.removeChild(pager);
+      }
       document.querySelectorAll('.fav-form').forEach(function(f){
         f.addEventListener('submit',function(e){
           e.preventDefault();
           var repo=f.getAttribute('data-repo'), action=f.getAttribute('data-action');
           var btn=f.querySelector('button'), card=f.closest('.card');
-          var label=btn&&btn.querySelector('span');
+          // 收藏按钮的图标和文案两套都渲在 DOM 里，这里只翻 class 和 data-action。
+          // 不拼字符串：拼过一次就会出现「文字翻回收藏、星星还是实心」的自相矛盾。
+          var setFav=function(on){
+            if(!btn) return;
+            if(on) btn.classList.add('on'); else btn.classList.remove('on');
+            f.setAttribute('data-action', on?'unfavorite':'favorite');
+          };
           var body=new URLSearchParams(); body.set('repo',repo);
           show('处理中…',true);
           if(btn) btn.disabled=true;
@@ -932,29 +979,28 @@ export function renderMobilePanel(
             // 成功就地改可见状态：等网络往返的这一拍里，按钮还是「取消收藏」、
             // 卡片还在原位，最容易被当成没生效。
             if(action==='unfavorite'){
-              if(card){ card.classList.add('gone'); }
-              if(btn&&label){ btn.classList.remove('on'); label.textContent='收藏'; f.setAttribute('data-action','favorite'); }
-              // 标题里的「N 个」也得跟着减：卡片没了、数字还写着 3，用户不知道该信哪个
-              var fc=document.getElementById('fav-count');
-              if(fc){
-                var n=(parseInt(fc.getAttribute('data-total')||'0',10)||0)-1;
+              if(onFav&&card){
+                // 先淡出 160ms 再摘：卡片凭空消失会让人怀疑点错了行，看得见它走才踏实。
+                card.classList.add('leaving');
+                var totalEl=document.getElementById('fav-total');
+                var pagesEl=document.getElementById('fav-pages');
+                var n=(typeof j.remaining==='number')
+                  ? j.remaining
+                  : (parseInt(totalEl&&totalEl.textContent||'1',10)||1)-1;
                 if(n<0) n=0;
-                fc.setAttribute('data-total',n);
-                fc.textContent=fc.textContent.replace(/[0-9]+/,String(n));
+                if(totalEl) totalEl.textContent=String(n);
+                if(pagesEl&&typeof j.pages==='number') pagesEl.textContent=String(j.pages);
+                setTimeout(function(){ dropCard(card,n,j.pages); },160);
+              } else {
+                // 热榜/机会页：榜单条目不会因为「不收藏了」而从榜上消失，
+                // 只把按钮整套翻回未收藏——卡片留在原位。
+                setFav(false);
               }
             } else if(action==='favorite'){
-              if(btn&&label){ btn.classList.add('on'); label.textContent='取消收藏'; f.setAttribute('data-action','unfavorite'); }
+              setFav(true);
             }
             if(btn) btn.disabled=false;
-            // 这一页删空了才重载（要么该显示空态，要么该退回上一页）；
-            // 还剩着卡片就什么都不用做——上面已经把卡片、按钮、计数都改对了，
-            // 再刷一次只是把滚动位置甩回顶部，损失大于「分页数字晚一拍正确」。
-            var left=document.querySelectorAll('.list .card:not(.gone)').length;
-            if(action==='unfavorite' && '${current}'==='favorites' && left===0){
-              keep(j.message); location.reload();
-            } else {
-              show(j.message,true);
-            }
+            show(j.message,true);
           }).catch(function(){ if(btn) btn.disabled=false; show('网络错误，稍后再试。',false); });
         });
       });

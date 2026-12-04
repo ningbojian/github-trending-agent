@@ -11,7 +11,7 @@ import {
 } from '../src/agent/profile.js';
 import { signSetKeyToken, verifySetKeyToken } from '../src/agent/setkey-token.js';
 import { mobileDocument } from '../src/panel/mobile-shell.js';
-import { ensureRepoMeta } from '../src/panel/mobile-data.js';
+import { ensureRepoMeta, FAVORITES_PAGE_SIZE } from '../src/panel/mobile-data.js';
 import { mergePreferences } from '../src/agent/subscription-store.js';
 import { shanghaiToday } from '../src/agent/time.js';
 import {
@@ -1766,7 +1766,28 @@ export default async function handler(
             );
           } else {
             const result = await unfavoriteRepo(userid, auth.token, fullName);
-            json(result === 'failed' ? 400 : 200, result !== 'failed', result === 'failed' ? '没取消成功，稍后再试。' : `取消收藏：${fullName}。`);
+            if (result === 'failed') {
+              json(400, false, '没取消成功，稍后再试。');
+            } else {
+              // 收藏页要就地把这张卡摘掉，摘完得知道还剩几张、总共还有几页——
+              // 否则「这一页空了」到底是该显示空态还是该退一页，前端只能靠刷新去问。
+              // 数不出来就不给这两个数（前端会退回自己减一），别用 0 冒充「全空了」。
+              let counts: { remaining: number; pages: number } | null = null;
+              try {
+                const left = await db()
+                  .select({ n: sql<number>`count(*)::int` })
+                  .from(favorites)
+                  .where(eq(favorites.wecomUserid, userid));
+                const remaining = Number(left[0]?.n ?? 0);
+                counts = {
+                  remaining,
+                  pages: Math.max(1, Math.ceil(remaining / FAVORITES_PAGE_SIZE)),
+                };
+              } catch {
+                counts = null;
+              }
+              json(200, true, `取消收藏：${fullName}。`, counts ?? undefined);
+            }
           }
           await bumpPanelDirty(userid);
           return;

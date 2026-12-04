@@ -342,29 +342,47 @@ describe('移动端面板', () => {
     expect(html).toContain('#f0b429');
   });
 
-  it('取消收藏：卡片当场消失，标题计数跟着减，结果提示跨刷新保留', async () => {
+  it('收藏按钮两套状态同屏：图标和文案不会各说各的', async () => {
     hoisted.claims = new Set(['o/r']);
     hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
     const data = await import('../src/panel/mobile-data');
     vi.mocked(data.favoriteNames).mockResolvedValueOnce(new Set(['o/r']));
     const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
-    // 不等网络往返 + reload：成功就地隐藏卡片、按钮翻回「收藏」
-    expect(html).toContain("card.classList.add('gone')");
-    expect(html).toContain('.card.gone{display:none;}'); // 样式没跟着来，加了 class 也看不出来
-    // reload 会把 toast 冲掉，结果寄存在 sessionStorage 里，回来再弹一次
+    // 两种状态（实心星+取消收藏 / 空心星+收藏）都渲在按钮里，靠 .on 切，不靠前端拼字符串
+    expect(html).toContain('class="fav-yes"');
+    expect(html).toContain('class="fav-no"');
+    expect(html).toContain('.pix-btn.on .fav-no{display:none;}'); // 样式没跟来，两套会一起露
+    expect(html).toContain("if(on) btn.classList.add('on'); else btn.classList.remove('on');");
+    // 只改文字不改图标，就是「说了收藏、星星还是实心」那个自相矛盾
+    expect(html).not.toContain('label.textContent');
+  });
+
+  it('取消收藏：收藏页把卡片摘掉，热榜只翻按钮，都不整页刷新', async () => {
+    hoisted.claims = new Set(['o/r']);
+    hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
+    const data = await import('../src/panel/mobile-data');
+    vi.mocked(data.favoriteNames).mockResolvedValueOnce(new Set(['o/r']));
+    const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
+    // 先淡出再摘节点：卡片凭空消失会让人怀疑点错了行
+    expect(html).toContain("card.classList.add('leaving')");
+    expect(html).toContain('.card.leaving{opacity:0'); // 样式没跟着来，加了 class 也看不出来
+    expect(html).toContain('function dropCard(card,n,pages){');
+    expect(html).toContain('card.parentNode.removeChild(card);');
+    // 摘完这一页空了也不再 reload：全空换空态、页码超界退一页，都在原地办
+    expect(html).toContain('这一页已经空了');
+    expect(html).not.toContain('left===0');
+    expect(html).not.toContain("classList.add('gone')");
+    // reload 会把 toast 冲掉，结果寄存在 sessionStorage 里（换一批仍然要刷新）
     expect(html).toContain("sessionStorage.setItem('pulse-toast'");
     expect(html).toContain("sessionStorage.getItem('pulse-toast')");
     // 失败不刷页：只有 j.ok 才往下走
     expect(html).toContain('if(!j.ok){ if(btn) btn.disabled=false; show(j.message,false); return; }');
-    // 不排队刷新（没有 setTimeout 等着），也不是每个动作都刷：
-    // 只有「收藏页里这一页被删空」才重载，其余就地改完就结束
-    expect(html).not.toContain('setTimeout(function(){location.reload();}');
-    expect(html).toContain("var left=document.querySelectorAll('.list .card:not(.gone)').length;");
-    expect(html).toContain("if(action==='unfavorite' && 'opportunity'==='favorites' && left===0){");
-    // 收藏页标题带 data-total，前端就地减一，别出现「卡片没了还写着 3 个」
+    // 加密标题里的数字单独包一层，就地改，别出现「卡片没了还写着 3 个」
     const fav = await renderMobilePanelAsync('u1', 'tok', 'favorites', 'https://ghtrending.cyou');
-    expect(fav).toContain('id="fav-count" data-total="1"');
-    expect(fav).toContain("if(action==='unfavorite' && 'favorites'==='favorites' && left===0){");
+    expect(fav).toContain('<span id="fav-total">1</span>');
+    // 同一个动作两种含义：榜单页取消收藏不许把条目从榜里抽走
+    expect(fav).toContain("var onFav='favorites'==='favorites';");
+    expect(html).toContain("var onFav='opportunity'==='favorites';");
   });
 
   it('内联脚本语法可解析（模板串里写 JS 最容易漏括号）', async () => {
@@ -529,7 +547,7 @@ describe('移动端面板', () => {
       pages: 3,
     });
     const html = await renderMobilePanelAsync('u1', 'tok', 'favorites', 'https://ghtrending.cyou', 2);
-    expect(html).toContain('我的收藏 · 45 个 · 第 2/3 页');
+    expect(html).toContain('我的收藏 · <span id="fav-total">45</span> 个 · 第 <span id="fav-page">2</span>/<span id="fav-pages">3</span> 页');
     expect(html).toContain('data-page-form');
     expect(html).toContain('data-pages="3"');
     expect(html).toContain('value="2"');
@@ -541,7 +559,7 @@ describe('移动端面板', () => {
   it('只有一页就不摆分页条', async () => {
     const html = await renderMobilePanelAsync('u1', 'tok', 'favorites', 'https://ghtrending.cyou');
     expect(html).not.toContain('class="pager"');
-    expect(html).toContain('我的收藏 · 1');
+    expect(html).toContain('我的收藏 · <span id="fav-total">1</span>');
   });
 
   it('往期简报收成一行，点开才是那几天推过的仓库', async () => {

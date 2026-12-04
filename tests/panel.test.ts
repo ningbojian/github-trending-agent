@@ -435,6 +435,29 @@ describe('api/panel 视图', () => {
     expect(starsMock.favoriteRepo).not.toHaveBeenCalled();
   });
 
+  it('H5 取消收藏 → 带回剩几张、共几页，收藏页才能就地判空', async () => {
+    dbMock.selectQueue.push([]); // 收藏冷却查询：空 = 没在冷却
+    dbMock.selectQueue.push([{ n: 3 }]); // 取消之后的收藏总数
+    const { state, res } = response();
+    await handler(
+      {
+        method: 'POST',
+        query: { t: token(), view: 'mobile', action: 'unfavorite', tab: 'favorites' },
+        body: { repo: 'vercel/next.js' },
+      },
+      res,
+    );
+    expect(state.status).toBe(200);
+    const payload = JSON.parse(state.body) as {
+      ok: boolean;
+      remaining?: number;
+      pages?: number;
+    };
+    expect(payload.ok).toBe(true);
+    expect(payload.remaining).toBe(3);
+    expect(payload.pages).toBe(1);
+  });
+
   it('收藏动作 → 校验 owner/repo 后调用 favoriteRepo', async () => {
     dbMock.selectQueue.push([]); // renderFavorites 的收藏列表
     const { state, res } = response();

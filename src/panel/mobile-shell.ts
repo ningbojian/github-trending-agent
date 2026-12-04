@@ -36,9 +36,9 @@ export const MOBILE_CSS = `
   .obs-foot{margin-top:8px;padding-top:7px;border-top:1px dashed #ddd6c2;font-size:10px;color:var(--muted);}
   .list{padding:0 12px;}
   .card{background:var(--card);border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:12px;margin-bottom:12px;color:var(--ink);}
-  /* 取消收藏后立刻从列表里消失：等 reload 的那一拍里卡片还在，最容易被当成没生效。
-     刷新回来时服务端已经不再返回这一条，这里只是把过渡做诚实。 */
-  .card.gone{display:none;}
+  /* 取消收藏后这张卡要从收藏页离开：先淡出 160ms 再摘节点。
+     凭空消失会让人怀疑自己点错了行，看得见它走才踏实；摘完再判空态，不整页刷新。 */
+  .card.leaving{opacity:0;transform:translateX(10px);transition:opacity .16s ease,transform .16s ease;pointer-events:none;}
   .card-main{display:flex;gap:10px;color:var(--ink);text-decoration:none;}
   .card-actions{margin-top:9px;display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;}
   .body{flex:1;min-width:0;}
@@ -65,6 +65,12 @@ export const MOBILE_CSS = `
   .pix-btn:active{transform:translate(2px,2px);box-shadow:0 0 0 var(--ink);}
   .pix-btn.on{background:#fdf3d0;}
   .pix-btn:disabled{opacity:.55;cursor:default;}
+  /* 收藏按钮两套状态同屏，「.on」决定露哪一套：图标和文案永远同进同退，
+     不会出现「文字说收藏、星星还是实心」的自相矛盾。 */
+  .pix-btn .fav-yes,.pix-btn .fav-no{display:inline-flex;align-items:center;gap:5px;}
+  .pix-btn .fav-yes{display:none;}
+  .pix-btn.on .fav-yes{display:inline-flex;}
+  .pix-btn.on .fav-no{display:none;}
   .fav-form{display:inline-flex;margin:0;}
   /* 展开更多：虚线按钮，不抢卡片视觉 */
   .more-btn{display:block;width:calc(100% - 0px);margin:-2px 0 14px;padding:8px;background:#f4f1ea;color:var(--ink);
@@ -185,6 +191,7 @@ export const MOBILE_CSS = `
   @media (prefers-reduced-motion: reduce){
     .p{display:none;}
     .grow-bar i{transition:none;}
+    .card.leaving{transition:none;}
   }
   /* 我的页：像素风信息卡 */
   .info{margin:12px;background:#fff;border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:14px;}

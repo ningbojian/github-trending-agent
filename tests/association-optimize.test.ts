@@ -5,6 +5,7 @@ const hoisted = vi.hoisted(() => ({
   cacheRead: vi.fn(async () => null as unknown),
   cacheWrite: vi.fn(async () => {}),
   loadUserClicks: vi.fn(async () => [] as unknown[]),
+  readSubscription: vi.fn(async () => null as unknown),
   loadCooccurringRepos: vi.fn(async () => [] as unknown[]),
   selectCalls: 0,
   reposRows: [] as Array<{
@@ -33,6 +34,9 @@ vi.mock('../src/agent/association-cache', async (importOriginal) => {
   };
 });
 vi.mock('../src/panel/click', () => ({ loadUserClicks: hoisted.loadUserClicks }));
+vi.mock('../src/agent/subscription-store', () => ({
+  readSubscription: hoisted.readSubscription,
+}));
 vi.mock('../src/agent/cooccurrence', () => ({
   loadCooccurringRepos: hoisted.loadCooccurringRepos,
 }));
@@ -82,6 +86,8 @@ beforeEach(() => {
   hoisted.cacheWrite.mockResolvedValue(undefined);
   hoisted.loadUserClicks.mockReset();
   hoisted.loadUserClicks.mockResolvedValue([]);
+  hoisted.readSubscription.mockReset();
+  hoisted.readSubscription.mockResolvedValue(null);
   hoisted.reposRows = [];
   hoisted.favRows = [];
   hoisted.loadCooccurringRepos.mockReset();
@@ -241,5 +247,63 @@ describe('buildAssociations — 省钱链路', () => {
     expect(prompt).toContain('反例：superpowers');
     expect(prompt).toContain('正例：OpenViking');
     expect(prompt).toContain('正例：codegraph');
+  });
+
+  it('没有任何点击收藏时，用首屏保存的方向出机会（并照常缓存）', async () => {
+    hoisted.readSubscription.mockResolvedValue({
+      active: true,
+      preferences: { topics: ['frontend'] },
+    });
+    hoisted.reposRows = [
+      {
+        fullName: 'o/ui-kit',
+        description: 'frontend components for design systems',
+        stars: 5000,
+        htmlUrl: 'https://github.com/o/ui-kit',
+      },
+      {
+        fullName: 'o/agent-kit',
+        description: 'agent runtime',
+        stars: 5000,
+        htmlUrl: 'https://github.com/o/agent-kit',
+      },
+    ];
+
+    const result = await buildAssociations('u1', { now, limit: 3 });
+    expect(result.map((c) => c.fullName)).toEqual(['o/ui-kit']);
+    expect(result[0]?.matchedTheme).toBe('frontend');
+    // 保存的方向是长期信号：走正常缓存/归档，而不是 extraThemes 的「当次探索」
+    expect(hoisted.cacheWrite).toHaveBeenCalledTimes(1);
+  });
+
+  it('微信里现答的方向优先，不与保存的方向混用', async () => {
+    hoisted.readSubscription.mockResolvedValue({
+      active: true,
+      preferences: { topics: ['frontend'] },
+    });
+    hoisted.reposRows = [
+      {
+        fullName: 'o/ui-kit',
+        description: 'frontend components for design systems',
+        stars: 5000,
+        htmlUrl: 'https://github.com/o/ui-kit',
+      },
+      {
+        fullName: 'o/agent-kit',
+        description: 'agent runtime',
+        stars: 5000,
+        htmlUrl: 'https://github.com/o/agent-kit',
+      },
+    ];
+
+    const result = await buildAssociations('u1', {
+      now,
+      limit: 3,
+      extraThemes: ['agent'],
+    });
+    expect(result.map((c) => c.fullName)).toEqual(['o/agent-kit']);
+    // 显式主题是当次探索：不读保存的方向，也不写缓存/归档
+    expect(hoisted.readSubscription).not.toHaveBeenCalled();
+    expect(hoisted.cacheWrite).not.toHaveBeenCalled();
   });
 });

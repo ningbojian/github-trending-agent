@@ -35,20 +35,24 @@ export const MOBILE_CSS = `
   .obs-line+.obs-line{margin-top:5px;}
   .obs-foot{margin-top:8px;padding-top:7px;border-top:1px dashed #ddd6c2;font-size:10px;color:var(--muted);}
   .list{padding:0 12px;}
-  .card{background:var(--card);border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:12px;margin-bottom:12px;color:var(--ink);}
+  .card{background:var(--card);border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:9px;margin-bottom:10px;color:var(--ink);}
   /* 取消收藏后这张卡要从收藏页离开：先淡出 160ms 再摘节点。
      凭空消失会让人怀疑自己点错了行，看得见它走才踏实；摘完再判空态，不整页刷新。 */
   .card.leaving{opacity:0;transform:translateX(10px);transition:opacity .16s ease,transform .16s ease;pointer-events:none;}
   .card-main{display:flex;gap:10px;color:var(--ink);text-decoration:none;}
-  .card-actions{margin-top:9px;display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;}
+  .card-actions{margin-top:5px;display:flex;gap:5px;justify-content:flex-end;flex-wrap:wrap;}
   .body{flex:1;min-width:0;}
-  .tags{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:7px;}
+  /* 首行：仓库名 + 标签 + 星标。名字缩到 12px 给简介让位，长名字省略号。 */
+  .topline{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;}
+  .topline .repo-name{flex:1;min-width:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;font-weight:700;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .topline .tags{margin-bottom:0;flex:none;flex-wrap:nowrap;gap:4px;}
+  .topline .tag{font-size:10px;padding:0 4px;line-height:1.2;}
+  .tags{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:7px;line-height:1.2;}
   .tag{display:inline-block;font-size:11px;color:var(--ink);background:#eef2ff;border:2px solid var(--ink);padding:1px 5px;}
   .tags .tag:nth-child(2){background:#fdf3d0;}
-  .title{font-size:15px;font-weight:600;line-height:1.35;word-break:break-all;}
-  /* 两行封顶：中文摘要 28 字刚好，英文原描述最长 350 字符会撑成七八行、把卡片拉爆 */
-  .desc{font-size:13px;color:var(--muted);margin-top:5px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;}
-  .meta{font-size:11px;margin-top:9px;display:flex;gap:10px;}
+  /* 中文简介是标题：15px 两行封顶，和头像 60px 同高，卡片高度稳定 */
+  .headline{font-size:15px;font-weight:600;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;}
+  .meta{font-size:11px;margin:0;display:flex;gap:10px;flex:none;line-height:1.2;}
   .meta .up{color:var(--red);}
   .anchor{flex:none;width:60px;height:60px;border:2px solid var(--ink);image-rendering:pixelated;background:#f4f1ea;}
   .empty{padding:24px 12px;text-align:center;color:var(--muted);font-size:13px;}
@@ -58,7 +62,7 @@ export const MOBILE_CSS = `
   .bind-btn:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink);}
   .empty a{display:inline-block;margin-top:10px;padding:7px 12px;border:2px solid var(--ink);background:#fff;color:var(--ink);text-decoration:none;font-size:12px;box-shadow:3px 3px 0 var(--ink);}
   /* 像素按钮：硬边框 + 偏移阴影 + 按下位移，和 Tab 同一套手感 */
-  .pix-btn{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;background:#fff;color:var(--ink);
+  .pix-btn{display:inline-flex;align-items:center;gap:5px;padding:4px 8px;background:#fff;color:var(--ink);
     border:2px solid var(--ink);box-shadow:2px 2px 0 var(--ink);font-size:11px;font-family:inherit;
     line-height:1;cursor:pointer;-webkit-tap-highlight-color:transparent;}
   .pix-btn svg{shape-rendering:crispEdges;flex:none;display:block;}
@@ -92,6 +96,38 @@ export const MOBILE_CSS = `
     border-bottom:1px dashed #ddd;color:var(--ink);text-decoration:none;font-size:12px;}
   .sent-row .sr-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   .sent-row .sr-star{flex:none;font-size:11px;color:var(--muted);}
+  /* 新用户首屏：三步引导 + 方向 chips + 热榜推荐行（不是又一张大卡） */
+  .start{margin:12px;background:#fff;border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:12px;}
+  .start-title{font-size:14px;font-weight:600;margin-bottom:2px;}
+  .start-step{display:flex;gap:8px;margin-top:12px;}
+  .start-step b{font-size:12.5px;font-weight:600;}
+  .step-no{flex:none;width:20px;height:20px;border:2px solid var(--ink);background:#fdf3d0;font-size:11px;
+    font-weight:600;display:flex;align-items:center;justify-content:center;line-height:1;}
+  .step-body{flex:1;min-width:0;}
+  .pref-chips{display:flex;flex-wrap:wrap;gap:5px;margin:7px 0 8px;}
+  .pref-chip{position:relative;display:inline-block;}
+  .pref-chip input{position:absolute;opacity:0;pointer-events:none;}
+  .pref-chip span{display:inline-block;padding:4px 8px;border:2px solid var(--ink);background:#fff;
+    font-size:11px;line-height:1.3;box-shadow:2px 2px 0 var(--ink);}
+  .pref-chip input:checked+span{background:var(--ink);color:#fff;}
+  .pref-chip input:focus-visible+span{outline:2px solid var(--blue);outline-offset:2px;}
+  .start .bind-btn{font-size:12px;padding:6px 12px;}
+  .start-skip{display:block;margin-top:12px;font-size:11px;color:var(--muted);text-decoration:none;text-align:center;}
+  .rec-list{margin-top:4px;}
+  .rec-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;
+    border-bottom:1px dashed #ddd;color:var(--ink);text-decoration:none;font-size:12px;}
+  .rec-row:last-child{border-bottom:0;}
+  .rr-main{min-width:0;display:flex;flex-direction:column;gap:1px;}
+  .rr-name{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .rr-desc{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .rr-meta{flex:none;font-size:10px;color:var(--muted);}
+  .start .daylabel{margin:12px 0 6px;}
+  /* 本周值得读：一行一条，标题去原文、右侧去讨论页 */
+  .read-list{padding:0 12px;margin-bottom:4px;}
+  .read-row{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px dashed #ddd;}
+  .read-row:last-child{border-bottom:0;}
+  .read-main{flex:1;min-width:0;font-size:12px;color:var(--ink);text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .read-talk{flex:none;font-size:10px;color:var(--muted);text-decoration:none;}
   /* 换一批 */
   .shuffle-btn{display:block;width:calc(100% - 24px);margin:0 12px 6px;padding:10px;background:#fff;color:var(--ink);
     border:2px solid var(--ink);box-shadow:3px 3px 0 var(--ink);font:600 12px/1.4 inherit;font-family:inherit;cursor:pointer;}

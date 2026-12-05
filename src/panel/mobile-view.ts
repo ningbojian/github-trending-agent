@@ -1,11 +1,15 @@
 import { waitUntil } from '@vercel/functions';
 import { readAssociationArchives, ASSOCIATION_ARCHIVE_DAYS } from '../agent/association-archive.js';
+import { DIRECTIONS } from '../agent/directions.js';
+import { normalizePreferences } from '../agent/preferences.js';
+import { readSubscription } from '../agent/subscription-store.js';
 import { shanghaiToday } from '../agent/time.js';
 import { PRESETS } from '../agent/user-llm.js';
 import { escapeHtml } from '../http/html.js';
 import { buildAuthorizeUrl } from '../github/oauth.js';
 import { loadBindingAuth } from '../github/stars.js';
 import { displayRepoName } from '../shared/repo-display.js';
+import { splitAssociationCard } from '../shared/association-card.js';
 import { pixelIcon, plantIcon } from './pixel-icons.js';
 import { signPixelRepo } from './pixel-sign.js';
 import { githubCatFooterH5 } from './github-cat.js';
@@ -21,8 +25,10 @@ import {
   mobileFavorites,
   mobileObservation,
   mobileTrending,
+  mobileWeeklyReads,
   TRENDING_HEAD,
   type MobileObservation,
+  type MobileReadingItem,
   type MobileRepo,
 } from './mobile-data.js';
 import { mobileDocument } from './mobile-shell.js';
@@ -90,6 +96,13 @@ function favButton(faved: boolean): string {
     </button>`;
 }
 
+/**
+ * 卡片信息层级（方案 B）：仓库名缩进首行元信息，中文简介升为标题。
+ *
+ * 名字仍然是身份锚点（搜索、记忆、收藏指令都靠它），但不再独占一行；
+ * 两行简介的卡片从 134px 降到 115px，且所有卡片高度一致。
+ * 没有简介时退回「名字当标题」——否则卡片只剩一行 12px 小字，认不出来。
+ */
 function repoCard(
   repo: MobileRepo,
   allNames: string[],
@@ -104,9 +117,7 @@ function repoCard(
   // 卡片点击走短链：记 repo_clicks，行为画像才有信号（直接跳 GitHub 等于白点）
   const clickUrl = buildClickLink(ctx.baseUrl, ctx.userid, repo.fullName);
   const faved = ctx.favorited.has(repo.fullName.toLowerCase());
-  const desc = repo.description?.trim()
-    ? `<div class="desc">${escapeHtml(repo.description)}</div>`
-    : '';
+  const description = repo.description?.trim() ?? '';
   // 标签统一成「语言 + 这一页的语义」两个：热榜是语言、机会是语言+主题、
   // 收藏是语言+收藏。只显示一个的话，用户分不清「前端」是语言还是主题。
   const tags = [repo.language, opts.theme]
@@ -116,13 +127,20 @@ function repoCard(
   const tag = tags.length
     ? `<div class="tags">${tags.map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>`
     : '';
+  // 首行：仓库名（身份） + 语言/主题（分类） + 星标（热度）。
+  // 名字 flex:1 + 省略号：长名字不会把标签和星标挤出去，完整名在 title 属性里。
+  const name = description !== ''
+    ? `<span class="repo-name" title="${escapeHtml(repo.fullName)}">${escapeHtml(shown)}</span>`
+    : '';
+  const headline = description !== ''
+    ? `<div class="headline">${escapeHtml(description)}</div>`
+    : `<div class="headline">${escapeHtml(shown)}</div>`;
+  const topline = `<div class="topline">${name}${tag}<div class="meta"><span>★ ${repo.stars.toLocaleString()}</span></div></div>`;
   return `<div class="card">
     <a class="card-main" href="${escapeHtml(clickUrl)}" target="_self">
       <div class="body">
-        ${tag}
-        <div class="title">${escapeHtml(shown)}</div>
-        ${desc}
-        <div class="meta"><span>★ ${repo.stars.toLocaleString()}</span></div>
+        ${topline}
+        ${headline}
       </div>
       <img class="anchor" src="${ogUrl}" alt="" width="60" height="60" loading="lazy" decoding="async">
     </a>
@@ -132,10 +150,10 @@ function repoCard(
       </form>
       ${opts.feedback
         ? `<form class="fav-form" data-repo="${escapeHtml(repo.fullName)}" data-action="like">
-        ${pixButton('arrowUp', '感兴趣')}
+        ${pixButton('heartFill', '感兴趣')}
       </form>
       <form class="fav-form" data-repo="${escapeHtml(repo.fullName)}" data-action="dislike">
-        ${pixButton('arrowDown', '不感兴趣')}
+        ${pixButton('heartBroken', '不感兴趣')}
       </form>`
         : ''}
     </div>
@@ -533,11 +551,14 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
   let body = '';
   archives.forEach((archive, index) => {
     const dateLabel = archive.date === today ? '今天' : archive.date;
-    const cards = archive.candidates.map((c) =>
-      repoCard(
+    const cards = archive.candidates.map((c) => {
+      // 归档里的 description 可能带「推荐理由｜」前缀；正文只放仓库描述，
+      // 理由已经由 matchedTheme 标签表达，不再重复占一行。
+      const card = splitAssociationCard(c.description);
+      return repoCard(
         {
           fullName: c.fullName,
-          description: c.description,
+          description: card.cardDescription ?? c.description,
           stars: c.stars,
           htmlUrl: c.htmlUrl,
           language: c.language ?? null,
@@ -545,15 +566,18 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
         allNames,
         ctx,
         { theme: c.matchedTheme, feedback: true },
-      ),
-    );
+      );
+    });
     body += `<div class="daylabel">${escapeHtml(dateLabel)}</div>
       <div class="list">${folded(cards, OPP_HEAD, `opp-fold-${index}`)}</div>`;
   });
 
   if (!dock && !body) {
-    body = `<div class="empty">还没有机会记录。<br>在微信里发一句「机会」，它会按你看过、收藏过的方向找几个你没见过的项目，找完就堆在这里。
-      <br><a href="/api/panel?view=mobile&tab=trending&t=${encodeURIComponent(token)}">先看看今天的榜 →</a></div>`;
+    // 新用户首屏：空态里直接给真实内容和偏好采集，而不是让他自己找路。
+    const [trending, reads] = await Promise.all([mobileTrending(), mobileWeeklyReads()]);
+    const sub = await readSubscription(userid).catch(() => null);
+    const topics = normalizePreferences(sub?.preferences ?? {}).topics ?? [];
+    body = onboardingBlock(ctx, token, trending.items.slice(0, 3), reads, topics);
   } else if (archives.length > 0 && firstUnclaimed === undefined) {
     // 池子翻完了：说清楚是「领完了」而不是「没有机会」，并指回去哪儿再要
     body = `<div class="daynote">这 ${ASSOCIATION_ARCHIVE_DAYS} 天的机会都领过了。回微信发一句「机会」，会按你最近的口味再找一批。</div>${body}`;
@@ -633,17 +657,105 @@ function observationBlock(obs: MobileObservation | null): string {
     </div>`;
 }
 
+/**
+ * 本周值得读：HN / Lobsters 的轻量外链行。
+ *
+ * 数据早就每天入库（source_items），但产品从未展示。行比仓库卡轻——
+ * 标题去原文、右侧元信息去讨论页，不抢今日榜单的视觉；也不进推送。
+ */
+function readingBlock(items: MobileReadingItem[], limit = 5): string {
+  const shown = items.slice(0, limit);
+  if (shown.length === 0) return '';
+  const rows = shown
+    .map(
+      (item) => `<div class="read-row">
+      <a class="read-main" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.title)}</a>
+      <a class="read-talk" href="${escapeHtml(item.discussionUrl)}" target="_blank" rel="noopener noreferrer">${item.source === 'hackernews' ? 'HN' : 'Lobsters'} · ${item.score} 分 · ${item.comments} 评论</a>
+    </div>`,
+    )
+    .join('');
+  return `<div class="daylabel">本周值得读</div><div class="read-list">${rows}</div>`;
+}
+
+/**
+ * 新用户首屏：不是一句空态，而是「选方向 → 看一个 → 收藏」三步。
+ *
+ * 机会页对没有 attention 的新用户必然为空（档案要等第一次联想才写入），
+ * 所以这里用当日热榜前 3 条做真实内容，方向 chips 写进 preferences.topics，
+ * 明天的机会才有依据。先随便看看的链接保留，不强迫填表。
+ */
+function onboardingBlock(
+  ctx: CardCtx,
+  token: string,
+  repos: MobileRepo[],
+  reads: MobileReadingItem[],
+  topics: string[],
+): string {
+  const chips = DIRECTIONS.map(
+    (direction) =>
+      `<label class="pref-chip"><input type="checkbox" name="topics" value="${direction.key}"${
+        topics.includes(direction.key) ? ' checked' : ''
+      }><span>${escapeHtml(direction.label)}</span></label>`,
+  ).join('');
+  const names = repos.map((r) => r.fullName);
+  const rows = repos
+    .map(
+      (repo) => `<a class="rec-row" href="${escapeHtml(
+        buildClickLink(ctx.baseUrl, ctx.userid, repo.fullName),
+      )}">
+      <span class="rr-main"><span class="rr-name">${escapeHtml(displayRepoName(repo.fullName, names))}</span>${
+        repo.description?.trim()
+          ? `<span class="rr-desc">${escapeHtml(repo.description)}</span>`
+          : ''
+      }</span>
+      <span class="rr-meta">★ ${repo.stars.toLocaleString()}</span>
+    </a>`,
+    )
+    .join('');
+  const picked = topics.length > 0;
+  return `<div class="start">
+    <div class="start-title">今天先做三件事</div>
+    <form class="start-step" data-panel-action="save-topics">
+      <span class="step-no">1</span>
+      <div class="step-body">
+        <b>选你关心的方向</b>
+        <div class="hint">${picked ? '已记下，明天的机会按这些方向找。' : '选 1–3 个，明天的机会按这个找。'}</div>
+        <div class="pref-chips">${chips}</div>
+        <button type="submit" class="bind-btn">保存方向</button>
+      </div>
+    </form>
+    <div class="start-step">
+      <span class="step-no">2</span>
+      <div class="step-body">
+        <b>挑一个仓库看看</b>
+        <div class="rec-list">${rows || '<div class="hint">今天的榜还没生成，晚点再来。</div>'}</div>
+      </div>
+    </div>
+    <div class="start-step">
+      <span class="step-no">3</span>
+      <div class="step-body">
+        <b>收藏 = 同步 GitHub star</b>
+        <div class="hint">点收藏会在你的 GitHub 上 star 一份；点红心告诉它你感兴趣，机会会更准。</div>
+      </div>
+    </div>
+    ${readingBlock(reads, 3)}
+    <a class="start-skip" href="/api/panel?view=mobile&tab=trending&t=${encodeURIComponent(token)}">先随便看看今天的榜 →</a>
+  </div>`;
+}
+
 async function trendingView(userid: string, ctx: CardCtx): Promise<string> {
-  const [{ items, date, fresh }, sent, obs] = await Promise.all([
+  const [{ items, date, fresh }, sent, obs, reads] = await Promise.all([
     mobileTrending(),
     readSentDigests(userid, 7),
     mobileObservation(),
+    mobileWeeklyReads(),
   ]);
   const past = sentDigestBlock(sent, shanghaiToday(), ctx);
   const observation = observationBlock(obs);
+  const reading = readingBlock(reads);
   if (items.length === 0) {
     const head = `<div class="empty">榜单还没生成。<br>每天 08:30 更新一次，晚点再来。</div>`;
-    return observation + head + past;
+    return observation + reading + head + past;
   }
   // 零点到 08:30 之间没有「今天」的榜，往上找最近一期并说清是哪天的
   const label = fresh ? '今日热榜' : `热榜 · ${date.slice(5)}`;
@@ -653,7 +765,7 @@ async function trendingView(userid: string, ctx: CardCtx): Promise<string> {
   const cards = items.map((r) =>
     repoCard(r, items.map((x) => x.fullName), ctx),
   );
-  return `${observation}<div class="daylabel">${escapeHtml(label)}</div>
+  return `${observation}${reading}<div class="daylabel">${escapeHtml(label)}</div>
     <div class="daynote">${escapeHtml(note)}</div>
     <div class="list">${folded(cards, TRENDING_HEAD, 'trend-fold')}</div>
     ${past}`;
@@ -1002,6 +1114,22 @@ export function renderMobilePanel(
             if(btn) btn.disabled=false;
             show(j.message,true);
           }).catch(function(){ if(btn) btn.disabled=false; show('网络错误，稍后再试。',false); });
+        });
+      });
+      // 新用户首屏的偏好表单：topics 是多选，同名 key 必须 append 而不是覆盖。
+      // 保存后整页刷新，空态会带上已选方向与明天的说明。
+      document.querySelectorAll('form[data-panel-action]').forEach(function(f){
+        f.addEventListener('submit',function(e){
+          e.preventDefault();
+          var fd=new FormData(f), body=new URLSearchParams();
+          fd.forEach(function(v,k){ body.append(k,String(v)); });
+          var action=f.getAttribute('data-panel-action');
+          fetch('/api/panel?view=mobile&action='+action+'&t=${encodeURIComponent(token)}',{
+            method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:body
+          }).then(function(r){return r.json();}).then(function(j){
+            show(j.message,j.ok);
+            if(j.ok){ keep(j.message); setTimeout(function(){location.reload();},800); }
+          }).catch(function(){ show('网络错误，稍后再试。',false); });
         });
       });
       // 换一批：服务端重跑一次联想（排除已展示/已领），成功后整页刷新——

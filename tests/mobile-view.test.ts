@@ -16,6 +16,16 @@ const hoisted = vi.hoisted(() => ({
     claimedToday: boolean;
   },
   observation: null as null | { date: string; message: string; fresh: boolean },
+  reads: [] as Array<{
+    source: 'hackernews' | 'lobsters';
+    title: string;
+    url: string;
+    discussionUrl: string;
+    score: number;
+    comments: number;
+    daysSeen: number;
+  }>,
+  preferences: { topics: [] as string[] },
   bound: true,
 }));
 
@@ -36,6 +46,10 @@ vi.mock('../src/github/oauth.js', () => ({
 vi.mock('../src/agent/association-archive', () => ({
   readAssociationArchives: vi.fn(async () => hoisted.archives),
   ASSOCIATION_ARCHIVE_DAYS: 14,
+}));
+// 首屏空态会读订阅偏好（已选方向）——测试里不碰真实 DB。
+vi.mock('../src/agent/subscription-store', () => ({
+  readSubscription: vi.fn(async () => ({ active: true, preferences: hoisted.preferences })),
 }));
 vi.mock('../src/agent/sent-digest', () => ({
   readSentDigests: vi.fn(async () => hoisted.sent),
@@ -63,6 +77,7 @@ vi.mock('../src/panel/mobile-data', () => ({
     fresh: true,
   })),
   mobileObservation: vi.fn(async () => hoisted.observation),
+  mobileWeeklyReads: vi.fn(async () => hoisted.reads),
   mobileFavorites: vi.fn(async () => ({
     items: [
       { fullName: 'fav/repo', description: '收藏项目', stars: 200, htmlUrl: 'https://github.com/fav/repo', language: 'Go' },
@@ -101,6 +116,8 @@ describe('移动端面板', () => {
     hoisted.growth = null;
     hoisted.sent = [];
     hoisted.observation = null;
+    hoisted.reads = [];
+    hoisted.preferences = { topics: [] };
     hoisted.shuffleLeft = 3;
     hoisted.bound = true;
   });
@@ -240,11 +257,33 @@ describe('移动端面板', () => {
     expect(html).not.toContain('接住 5 颗星星');
   });
 
-  it('无归档时给明确提示，不白屏', async () => {
+  it('无归档时给新用户三步引导，而不是一句空态', async () => {
     hoisted.claims = new Set();
     hoisted.archives = [];
     const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
-    expect(html).toContain('还没有机会记录');
+    expect(html).toContain('今天先做三件事');
+    expect(html).toContain('选你关心的方向');
+    expect(html).toContain('data-panel-action="save-topics"');
+    expect(html).toContain('保存方向');
+    // 12 个方向 chip 全在，且是多选 checkbox
+    expect(html).toContain('name="topics" value="agent"');
+    expect(html).toContain('value="frontend"');
+    expect(html).toContain('type="checkbox"');
+    // 首屏有真实内容：热榜前 3 条推荐行（同名 owner 会被省略）
+    expect(html).toContain('class="rec-row"');
+    expect(html).toContain('热榜项目');
+    // 不强迫填表
+    expect(html).toContain('先随便看看今天的榜');
+    expect(html).not.toContain('还没有机会记录');
+  });
+
+  it('已选方向时首屏提示明天按方向找，并回显选中态', async () => {
+    hoisted.claims = new Set();
+    hoisted.archives = [];
+    hoisted.preferences = { topics: ['agent'] };
+    const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
+    expect(html).toContain('已记下，明天的机会按这些方向找');
+    expect(html).toMatch(/value="agent" checked/);
   });
 
   it('热榜 / 收藏 / 我的 Tab 显示真实数据，无「迁移中」占位', async () => {
@@ -291,7 +330,8 @@ describe('移动端面板', () => {
     hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
     const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
     expect(html).toContain('/api/panel?view=og-pixel&repo=o%2Fr');
-    expect(html).toContain('<div class="title">r</div>');
+    expect(html).toContain('class="repo-name" title="o/r">r</span>');
+    expect(html).toContain('<div class="headline">一个测试仓库</div>');
     expect(html).toMatch(/view=go(&amp;|&)t=/); // 走采集短链，token 内绑完整 repo
   });
 
@@ -302,11 +342,68 @@ describe('移动端面板', () => {
     expect(opportunity).toContain('data-action="like"');
     expect(opportunity).toContain('data-action="dislike"');
     expect(opportunity).toContain('不感兴趣');
+    // 抖音式语义：实心红心 = 感兴趣，灰色裂心 = 不感兴趣；不再用上下箭头
+    expect(opportunity).toContain('#ff2d55');
+    expect(opportunity).toContain('#c9c5bd');
+    expect(opportunity).not.toContain('#34a853'); // 旧箭头绿已不在卡片里
 
     const trending = await renderMobilePanelAsync('u1', 'tok', 'trending', 'https://ghtrending.cyou');
     expect(trending).not.toContain('data-action="like"');
     const favorites = await renderMobilePanelAsync('u1', 'tok', 'favorites', 'https://ghtrending.cyou');
     expect(favorites).not.toContain('data-action="dislike"');
+  });
+
+  it('卡片首行：仓库名 + 标签 + 星标，简介当标题', async () => {
+    hoisted.claims = new Set(['o/r']);
+    hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
+    const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
+    expect(html).toContain('class="topline"');
+    expect(html).toMatch(/topline[\s\S]*class="repo-name"[\s\S]*class="tags"[\s\S]*class="meta"/);
+    expect(html).toContain('<div class="headline">一个测试仓库</div>');
+  });
+
+  it('没有简介时退回「名字当标题」，不重复渲染小名字', async () => {
+    hoisted.claims = new Set(['o/r']);
+    hoisted.archives = [
+      { date: '2026-12-02', candidates: [{ ...CAND, description: null }] },
+    ];
+    const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
+    expect(html).not.toContain('class="repo-name"');
+    expect(html).toContain('<div class="headline">r</div>');
+  });
+
+  it('机会卡正文只放仓库描述，推荐理由前缀不重复占行', async () => {
+    hoisted.claims = new Set(['o/r']);
+    hoisted.archives = [
+      {
+        date: '2026-12-02',
+        candidates: [{ ...CAND, description: '与你的关注「claude」相关｜一个测试仓库' }],
+      },
+    ];
+    const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
+    expect(html).toContain('<div class="headline">一个测试仓库</div>');
+    expect(html).not.toContain('与你的关注「claude」相关');
+  });
+
+  it('热榜页展示「本周值得读」：标题去原文、元信息去讨论页', async () => {
+    hoisted.reads = [
+      {
+        source: 'hackernews',
+        title: 'A new kind of database',
+        url: 'https://example.com/db',
+        discussionUrl: 'https://news.ycombinator.com/item?id=1',
+        score: 342,
+        comments: 128,
+        daysSeen: 3,
+      },
+    ];
+    const html = await renderMobilePanelAsync('u1', 'tok', 'trending', 'https://ghtrending.cyou');
+    expect(html).toContain('本周值得读');
+    expect(html).toContain('A new kind of database');
+    expect(html).toContain('href="https://example.com/db"');
+    expect(html).toContain('href="https://news.ycombinator.com/item?id=1"');
+    expect(html).toContain('HN · 342 分 · 128 评论');
+    expect(html).toContain('target="_blank" rel="noopener noreferrer"');
   });
 
   it('机会/热榜/收藏三个 Tab 的卡片都走点击短链（行为记录）', async () => {

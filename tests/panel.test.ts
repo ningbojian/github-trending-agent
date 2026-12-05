@@ -458,6 +458,25 @@ describe('api/panel 视图', () => {
     expect(payload.pages).toBe(1);
   });
 
+  it('H5 首屏保存方向 → 只写合法 topics，脏值丢弃', async () => {
+    const { state, res } = response();
+    await handler(
+      {
+        method: 'POST',
+        query: { t: token(), view: 'mobile', action: 'save-topics' },
+        body: { topics: ['agent', 'frontend', 'not-a-direction'] },
+      },
+      res,
+    );
+    expect(state.status).toBe(200);
+    expect(prefsMock.mergePreferences).toHaveBeenCalledWith('alice', {
+      topics: ['agent', 'frontend'],
+    });
+    const payload = JSON.parse(state.body) as { ok: boolean; message: string };
+    expect(payload.ok).toBe(true);
+    expect(payload.message).toContain('方向记下了');
+  });
+
   it('收藏动作 → 校验 owner/repo 后调用 favoriteRepo', async () => {
     dbMock.selectQueue.push([]); // renderFavorites 的收藏列表
     const { state, res } = response();

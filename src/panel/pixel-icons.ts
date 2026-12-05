@@ -21,6 +21,10 @@ const PAL: Record<string, Record<string, string>> = {
   starFill: { D: '#8a6d1f', A: '#f0b429' },
   arrowUp: { D: '#1a1c2c', A: '#34a853' },
   arrowDown: { D: '#1a1c2c', A: '#9a9a9a' },
+  // 口味反馈：实心红心 = 感兴趣，灰色裂心 = 不感兴趣（抖音式语义）。
+  // 收藏仍是琥珀星——星是同步 GitHub star，心是告诉推荐器，两个动作不能混。
+  heartFill: { D: '#8a1538', A: '#ff2d55' },
+  heartBroken: { D: '#4b4b55', A: '#c9c5bd', C: '#2f2f38' },
   // 星露谷风：金币（深棕描边/金黄/浅金高光）+ 农夫（棕帽/肤色/蓝衣/深裤）
   coin: { D: '#6b4a1f', A: '#fbbf24', B: '#fde68a', H: '#fff7cc' },
   farmer: { D: '#3f2a12', A: '#fcd9b6', B: '#2563eb', H: '#dc2626', G: '#166534' },
@@ -78,6 +82,30 @@ const ICONS: Record<string, string[]> = {
     '..DAAAD..',
     '...DAD...',
     '....D....',
+  ],
+  // 红心：11×9，双圆弧顶 + 尖底；实心红 = 感兴趣
+  heartFill: [
+    '.DDD...DDD.',
+    'DAAAD.DAAAD',
+    'DAAAAAAAAAD',
+    'DAAAAAAAAAD',
+    '.DAAAAAAAD.',
+    '..DAAAAAD..',
+    '...DAAAD...',
+    '....DAD....',
+    '.....D.....',
+  ],
+  // 灰心 + 中间一道深色裂缝：同一副轮廓，只换填充色和裂纹
+  heartBroken: [
+    '.DDD...DDD.',
+    'DAAAD.DAAAD',
+    'DAAADCDAAAD',
+    'DAAADCDAAAD',
+    '.DAAACDCAD.',
+    '..DAAADCAD.',
+    '...DAACAD..',
+    '....DCD....',
+    '.....D.....',
   ],
   // 鸭舌帽：帽顶(y=0) + 右伸的帽檐(y=1，9 格宽)；眼睛/嘴用 D 深墨，衣服 B 蓝
   person: ['..HHHH..', '.HHHHHHHH', '.DAAAAD.', '.DADADD.', '.DAAAAD.', '.DADDAD.', 'DBBBBBBD', '.DD..DD.'],

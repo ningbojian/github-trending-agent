@@ -11,6 +11,8 @@ import {
 import { writeAssociationArchive } from './association-archive.js';
 import { loadCooccurringRepos } from './cooccurrence.js';
 import { readProfile, renderProfileForPrompt } from './profile.js';
+import { readSubscription } from './subscription-store.js';
+import { normalizePreferences } from './preferences.js';
 
 /**
  * 联想引擎：基于用户 attention 找「相关且未知」的仓库（领域邻接探索）。
@@ -150,11 +152,23 @@ export async function buildAssociations(
   }
 
   const attention = await loadAttention(userid, now);
+  // 用户主动保存的方向（首屏「选 1–3 个」/ 设置页）：新用户还没有任何点击收藏时，
+  // 这是唯一的主题来源——否则「明天的机会按这个找」就是一句空话。
+  // 读失败当没有：偏好不是联想链路的硬依赖。
+  // 显式追问（extraThemes，微信里现答的方向）是当次探索，优先且互不混用。
+  const savedTopics =
+    extraThemes.length > 0
+      ? []
+      : normalizePreferences((await readSubscription(userid).catch(() => null))?.preferences ?? {})
+          .topics;
+  const cleanThemes = (tokens: string[]): Array<{ token: string; weight: number }> =>
+    tokens
+      .filter((t) => t.length >= 3 && !STOP_TOKENS.has(t.toLowerCase()))
+      .map((token) => ({ token, weight: 2 }));
   const themes = [
     ...extractThemes(attention),
-    ...extraThemes
-      .filter((t) => t.length >= 3 && !STOP_TOKENS.has(t.toLowerCase()))
-      .map((token) => ({ token, weight: 2 })),
+    ...cleanThemes(savedTopics),
+    ...cleanThemes(extraThemes),
   ];
   if (themes.length === 0) return [];
 

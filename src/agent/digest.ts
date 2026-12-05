@@ -10,8 +10,9 @@ import { repos, searchCaches, subscribers, trendingEntries } from '../db/schema.
 import { loadStarredNames } from '../github/starred-names.js';
 import { note, traceError, withTrace } from '../obs/trace.js';
 import { sendWeComNews, sendWeComText } from '../shared/wecom-api.js';
-import { NEWS_MAX_ARTICLES, buildNewsArticles, deriveShort, type NewsArticle } from '../shared/news.js';
+import { NEWS_MAX_ARTICLES, buildNewsArticles, type NewsArticle } from '../shared/news.js';
 import { formatEntryLine } from '../shared/text.js';
+import { splitAssociationCard } from '../shared/association-card.js';
 import { loadAbstractSafe } from './abstract.js';
 import { applyHardFilters, passesGrowth } from './digest-filter.js';
 import {
@@ -367,31 +368,6 @@ export async function buildDigestFromSnapshot(
     entries: selected
       .slice(0, keptCount)
       .map((entry) => ({ fullName: entry.fullName })),
-  };
-}
-
-/**
- * 联想条目的 description 形如「推荐理由｜仓库原始描述」。
- * 卡片标题只能放得下 ≤18 字的完整短句；整句塞进 short 会被
- * normalizeShort 判定超宽后丢弃，标题就只剩仓库名——用户看到的
- * 就是「这条没有 Description」。正文则应该放仓库描述，而不是理由。
- * 按第一个「｜」拆开，两处各取所需。
- */
-export function splitAssociationCard(description: string | null): {
-  short?: string;
-  cardDescription?: string;
-} {
-  const text = (description ?? '').trim();
-  if (text === '') return {};
-  const separator = text.indexOf('｜');
-  if (separator < 0) {
-    return { short: deriveShort(text) || undefined, cardDescription: text };
-  }
-  const reason = text.slice(0, separator).trim();
-  const repo = text.slice(separator + 1).trim();
-  return {
-    short: reason === '' ? undefined : deriveShort(reason) || undefined,
-    cardDescription: repo === '' ? undefined : repo,
   };
 }
 

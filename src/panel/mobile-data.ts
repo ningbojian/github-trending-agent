@@ -1,7 +1,7 @@
-import { desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { env } from '../config.js';
-import { favorites, kvCache, repos } from '../db/schema.js';
+import { favorites, kvCache, repos, sourceItems } from '../db/schema.js';
 import { readDailySnapshotCache, type DigestSnapshotItem } from '../agent/digest-snapshot.js';
 import { listTracked } from '../agent/tracking-service.js';
 import { readSubscription } from '../agent/subscription-store.js';
@@ -115,6 +115,104 @@ export async function mobileObservation(
   } catch {
     // 观察是加分项：读不到就不显示，不让热榜页跟着挂
     return null;
+  }
+}
+
+export interface MobileReadingItem {
+  source: 'hackernews' | 'lobsters';
+  title: string;
+  url: string;
+  /** 讨论页：HN 用 item?id=，Lobsters 用 /s/<id>。 */
+  discussionUrl: string;
+  score: number;
+  comments: number;
+  /** 本周有几天出现在榜单快照里——比单日分数更能说明「一直值得读」。 */
+  daysSeen: number;
+}
+
+export interface MobileReadingRow {
+  source: string;
+  sourceId: string;
+  title: string;
+  url: string;
+  metrics: Record<string, number> | null;
+}
+
+/** 把 7 天的 source_items 行聚成「每条故事一条」，再按分源配额取 5 条。 */
+export function rankWeeklyReads(rows: MobileReadingRow[]): MobileReadingItem[] {
+  const map = new Map<string, MobileReadingItem>();
+  for (const row of rows) {
+    const source = row.source === 'lobsters' ? 'lobsters' : 'hackernews';
+    const key = `${source}:${row.sourceId}`;
+    const score = Number(row.metrics?.points ?? row.metrics?.score ?? 0);
+    const comments = Number(row.metrics?.comments ?? 0);
+    const existing = map.get(key);
+    if (existing === undefined) {
+      map.set(key, {
+        source,
+        title: row.title,
+        url: row.url,
+        discussionUrl:
+          source === 'hackernews'
+            ? `https://news.ycombinator.com/item?id=${row.sourceId}`
+            : `https://lobste.rs/s/${row.sourceId}`,
+        score,
+        comments,
+        daysSeen: 1,
+      });
+      continue;
+    }
+    existing.daysSeen += 1;
+    if (score > existing.score) {
+      existing.score = score;
+      existing.title = row.title;
+      existing.url = row.url;
+      existing.comments = comments;
+    }
+  }
+  const all = [...map.values()];
+  const byScore = (a: MobileReadingItem, b: MobileReadingItem): number => b.score - a.score;
+  const hn = all.filter((item) => item.source === 'hackernews').sort(byScore);
+  const lobsters = all.filter((item) => item.source === 'lobsters').sort(byScore);
+  const picked = [...hn.slice(0, 3), ...lobsters.slice(0, 2)];
+  if (picked.length < 5) {
+    const rest = all.filter((item) => !picked.includes(item)).sort(byScore);
+    picked.push(...rest.slice(0, 5 - picked.length));
+  }
+  return picked;
+}
+
+/**
+ * 本周值得读：source_items 里 HN / Lobsters 最近 7 天的条目。
+ *
+ * 数据每天 08:30 由 GitHub Actions 入库，产品运行时从未读过；这里只读不抓，
+ * 零边际成本。分源配额（HN 3 + Lobsters 2）而不是合并排序——两边分数量纲不同，
+ * 合并排序会让 HN 永远压死 Lobsters。查询失败降级为空，热榜页照常渲染。
+ */
+export async function mobileWeeklyReads(
+  now: Date = new Date(),
+  days = 7,
+): Promise<MobileReadingItem[]> {
+  try {
+    const start = shanghaiToday(new Date(now.getTime() - (days - 1) * 24 * 60 * 60 * 1000));
+    const rows = await db()
+      .select({
+        source: sourceItems.source,
+        sourceId: sourceItems.sourceId,
+        title: sourceItems.title,
+        url: sourceItems.url,
+        metrics: sourceItems.metrics,
+      })
+      .from(sourceItems)
+      .where(
+        and(
+          inArray(sourceItems.source, ['hackernews', 'lobsters']),
+          gte(sourceItems.capturedDate, start),
+        ),
+      );
+    return rankWeeklyReads(rows);
+  } catch {
+    return [];
   }
 }
 

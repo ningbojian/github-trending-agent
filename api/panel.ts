@@ -1627,6 +1627,25 @@ export default async function handler(
           json(200, true, '口味清空了，之后按热门推。想重新养，点点卡片就行。');
           return;
         }
+        if (action === 'save-topics') {
+          // 新用户首屏的方向快选：只接受 DIRECTIONS 的 key，未知值直接丢弃，
+          // 不把脏词写进 preferences（方向决定明天的联想候选，写错比不写更糟）。
+          const known = new Set(DIRECTIONS.map((direction) => direction.key));
+          const submitted = (fieldsAll.topics ?? []).flatMap((value) =>
+            String(value).split(/[,，]/),
+          );
+          const topics = [...new Set(submitted.map((value) => value.trim()).filter((value) => known.has(value)))];
+          await mergePreferences(userid, { topics });
+          await bumpPanelDirty(userid);
+          json(
+            200,
+            true,
+            topics.length > 0
+              ? '方向记下了，明天的机会按这些方向找。'
+              : '没选方向，之后按热门推。',
+          );
+          return;
+        }
         if (action === 'add-tracked') {
           const result = await addTrackedRepo(userid, fields.identifier ?? '');
           json(

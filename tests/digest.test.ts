@@ -993,6 +993,34 @@ describe('buildDigestNewsFromSnapshot — news 卡片', () => {
     expect(entries.filter((e) => e.fullName === 'opp/a')).toHaveLength(1);
   });
 
+  it('联想卡片：标题放推荐理由，description 放仓库描述', async () => {
+    const items = [makeSnapshotItem('s/0', { starsDelta: 100 })];
+    const { articles } = await buildDigestNewsFromSnapshot(
+      makeSub({ preferences: { languages: [], keywords: [], digestCount: 8 } }),
+      { date: '2026-10-28', dataDate: null, abstract: null, items },
+      {
+        personalized: {
+          opportunities: [
+            {
+              fullName: 'opp/a',
+              description:
+                '与你的关注「claude」相关｜Jetbrains Claude Code and Codex GUI Plugin',
+              stars: 7668,
+              htmlUrl: 'https://github.com/opp/a',
+            },
+          ],
+          panelUrl: 'https://ghtrending.cyou/api/panel?view=mobile&t=tok',
+        },
+      },
+    );
+
+    // 整句 38 字放不进标题；拆开后标题只放理由，仓库描述回到 description。
+    expect(articles[0].title).toContain('｜与你的关注「claude」相关');
+    expect(articles[0].description).toBe(
+      'Jetbrains Claude Code and Codex GUI Plugin',
+    );
+  });
+
   it('个性化降级：无机会时全热榜 7 篇 + 入口', async () => {
     const items = Array.from({ length: 10 }, (_, i) =>
       makeSnapshotItem(`s/${i}`, { starsDelta: 1000 - i }),

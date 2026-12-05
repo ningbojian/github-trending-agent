@@ -50,6 +50,12 @@ export interface NewsEntry {
   summary?: string;
   /** 模型生成的完整短句（≤18 个汉字）；缺省时退回完整分句。 */
   short?: string;
+  /**
+   * 卡片 description 的独立文案；缺省时退回 short/summary。
+   * 联想卡片需要「标题放推荐理由、description 放仓库描述」，
+   * 共用一个字段会把两者挤成同一句。
+   */
+  cardDescription?: string;
 }
 
 import type { NewsArticle } from './wecom-types.js';
@@ -173,7 +179,9 @@ export function buildNewsArticles(
     const htmlUrl = options.htmlUrlOf?.(entry)?.trim();
     // 电脑端新闻卡片的 description 会被右侧缩略图挤占：放短句（≤18 字），
     // 完整上下文在「今日观察」里；放 28 字完整简介会被截断。
-    const description = entry.short?.trim() || entry.summary?.trim();
+    // 联想卡片例外：标题用推荐理由，description 单独放仓库描述。
+    const description =
+      entry.cardDescription?.trim() || entry.short?.trim() || entry.summary?.trim();
     return {
       title: buildTitle(index, entry, hot.has(index), peerNames),
       ...(description ? { description } : {}),

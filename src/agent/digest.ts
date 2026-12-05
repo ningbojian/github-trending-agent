@@ -10,7 +10,7 @@ import { repos, searchCaches, subscribers, trendingEntries } from '../db/schema.
 import { loadStarredNames } from '../github/starred-names.js';
 import { note, traceError, withTrace } from '../obs/trace.js';
 import { sendWeComNews, sendWeComText } from '../shared/wecom-api.js';
-import { NEWS_MAX_ARTICLES, buildNewsArticles, type NewsArticle } from '../shared/news.js';
+import { NEWS_MAX_ARTICLES, buildNewsArticles, deriveShort, type NewsArticle } from '../shared/news.js';
 import { formatEntryLine } from '../shared/text.js';
 import { loadAbstractSafe } from './abstract.js';
 import { applyHardFilters, passesGrowth } from './digest-filter.js';
@@ -371,6 +371,69 @@ export async function buildDigestFromSnapshot(
 }
 
 /**
+ * 联想条目的 description 形如「推荐理由｜仓库原始描述」。
+ * 卡片标题只能放得下 ≤18 字的完整短句；整句塞进 short 会被
+ * normalizeShort 判定超宽后丢弃，标题就只剩仓库名——用户看到的
+ * 就是「这条没有 Description」。正文则应该放仓库描述，而不是理由。
+ * 按第一个「｜」拆开，两处各取所需。
+ */
+export function splitAssociationCard(description: string | null): {
+  short?: string;
+  cardDescription?: string;
+} {
+  const text = (description ?? '').trim();
+  if (text === '') return {};
+  const separator = text.indexOf('｜');
+  if (separator < 0) {
+    return { short: deriveShort(text) || undefined, cardDescription: text };
+  }
+  const reason = text.slice(0, separator).trim();
+  const repo = text.slice(separator + 1).trim();
+  return {
+    short: reason === '' ? undefined : deriveShort(reason) || undefined,
+    cardDescription: repo === '' ? undefined : repo,
+  };
+}
+
+/**
+ * 联想卡片的中文仓库描述：`repo-zh` 缓存优先，回退原始英文 description。
+ * 只在推送路径调用（每天每人最多 3 条）；失败不拖垮推送，直接回退。
+ */
+async function withAssociationSummaries<
+  T extends { fullName: string; description: string | null },
+>(items: T[]): Promise<Array<T & { summary?: string | null }>> {
+  const raw = new Map(
+    items.map((item) => [
+      item.fullName,
+      splitAssociationCard(item.description).cardDescription ?? null,
+    ]),
+  );
+  const fallback = items.map((item) => ({
+    ...item,
+    summary: raw.get(item.fullName) ?? null,
+  }));
+  if (items.length === 0) return fallback;
+  try {
+    const summaries = await loadRepoSummaries(
+      items.map((item) => ({
+        fullName: item.fullName,
+        description: raw.get(item.fullName) ?? null,
+      })),
+    );
+    return items.map((item) => ({
+      ...item,
+      summary: summaries.get(item.fullName) ?? raw.get(item.fullName) ?? null,
+    }));
+  } catch (err) {
+    console.warn(
+      '[digest] association summaries failed:',
+      err instanceof Error ? err.message : err,
+    );
+    return fallback;
+  }
+}
+
+/**
  * 从当日快照构建 news 卡片（企微的主格式）：
  * - 选择层与文本/邮件同源（语言过滤 + 关键词排序 + accept），再截到 8 篇；
  * - entries 与卡片顺序逐一对应，`收藏 N` 才能指向用户看到的那一条；
@@ -396,6 +459,8 @@ export async function buildDigestNewsFromSnapshot(
         description: string | null;
         stars: number;
         htmlUrl: string;
+        /** 中文仓库描述（联想卡片正文）；缺省回退 description。 */
+        summary?: string | null;
       }>;
       panelUrl: string;
     };
@@ -425,17 +490,19 @@ export async function buildDigestNewsFromSnapshot(
     .slice(0, 3)
     .map((o) => {
       const fromSnapshot = byName.get(o.fullName);
+      const card = splitAssociationCard(o.description);
       return {
         fullName: o.fullName,
-        description: o.description,
+        description: card.cardDescription ?? o.description,
         stars: o.stars,
         htmlUrl: o.htmlUrl,
         starsDelta: fromSnapshot?.starsDelta ?? 0,
         isNew: fromSnapshot?.isNew ?? false,
         language: fromSnapshot?.language ?? null,
         topics: fromSnapshot?.topics ?? [],
-        summary: o.description ?? undefined,
-        short: o.description ?? undefined,
+        summary: o.summary ?? card.cardDescription ?? o.description ?? undefined,
+        short: card.short,
+        cardDescription: o.summary ?? card.cardDescription,
       };
     });
   const selected = personal
@@ -466,6 +533,7 @@ export async function buildDigestNewsFromSnapshot(
       language: item.language,
       summary: item.summary,
       short: item.short,
+      cardDescription: item.cardDescription,
     })),
     { htmlUrlOf: linkOf },
   );
@@ -797,6 +865,7 @@ export async function buildExtraDigest(
       language: item.language,
       summary: item.summary,
       short: item.short,
+      cardDescription: item.cardDescription,
     })),
     { htmlUrlOf: (entry) => byName.get(entry.fullName)?.htmlUrl },
   );
@@ -944,14 +1013,16 @@ export async function pushDigests(
         if (digestBase !== null && sub.wecomUserid !== undefined && sub.wecomUserid !== '') {
           try {
             const opportunities = await buildAssociations(sub.wecomUserid, { limit: 3, now });
+            const cards = await withAssociationSummaries(opportunities);
             const version = await getPanelVersion(sub.wecomUserid);
             const panelToken = signPanelToken(sub.wecomUserid, version, now);
             personalized = {
-              opportunities: opportunities.map((o) => ({
+              opportunities: cards.map((o) => ({
                 fullName: o.fullName,
                 description: o.description,
                 stars: o.stars,
                 htmlUrl: o.htmlUrl,
+                summary: o.summary,
               })),
               panelUrl: `${digestBase}/api/panel?view=mobile&t=${encodeURIComponent(panelToken)}`,
             };

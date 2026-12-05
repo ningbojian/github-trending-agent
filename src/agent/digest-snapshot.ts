@@ -34,6 +34,8 @@ export interface DigestSnapshotItem {
   summary?: string;
   /** 卡片标题专用的完整短句（≤18 个汉字）；生成失败时缺省。 */
   short?: string;
+  /** 卡片 description 的独立文案；目前只有联想条目用（标题放理由，正文放仓库描述）。 */
+  cardDescription?: string;
 }
 
 export interface DigestSnapshot {

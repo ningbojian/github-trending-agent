@@ -1,4 +1,5 @@
 import { inArray, sql } from 'drizzle-orm';
+import { clearAssociationCache } from '../agent/association-cache.js';
 import { maybePromptConflict } from '../agent/conflict.js';
 import { loadRecentResults, type RecentResultItem } from '../agent/recent-results.js';
 import { normalizeRepoName } from '../agent/repo-name.js';
@@ -179,6 +180,9 @@ async function applyFeedback(msg: InboundMessage, kind: FeedbackKind): Promise<v
     await sendWeComText(userid, FEEDBACK_FAILED_REPLY);
     return;
   }
+  // 口味画像已经参与联想排序：当天联想缓存必须失效，否则「不感兴趣」
+  // 要到明天才进推荐。删缓存内部 fail-open，不影响回执。
+  await clearAssociationCache(userid);
 
   if (parsed.target.kind === 'batch') {
     const languages = displayLanguages(affected.languages, candidates);

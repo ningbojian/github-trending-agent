@@ -27,6 +27,7 @@ const hoisted = vi.hoisted(() => ({
   }>,
   preferences: { topics: [] as string[] },
   bound: true,
+  feedback: new Map<string, 'like' | 'dislike'>(),
 }));
 
 vi.mock('../src/config', () => ({
@@ -78,6 +79,7 @@ vi.mock('../src/panel/mobile-data', () => ({
   })),
   mobileObservation: vi.fn(async () => hoisted.observation),
   mobileWeeklyReads: vi.fn(async () => hoisted.reads),
+  mobileFeedback: vi.fn(async () => hoisted.feedback),
   mobileFavorites: vi.fn(async () => ({
     items: [
       { fullName: 'fav/repo', description: '收藏项目', stars: 200, htmlUrl: 'https://github.com/fav/repo', language: 'Go' },
@@ -120,6 +122,7 @@ describe('移动端面板', () => {
     hoisted.preferences = { topics: [] };
     hoisted.shuffleLeft = 3;
     hoisted.bound = true;
+    hoisted.feedback = new Map();
   });
 
   it('4 个 Tab，当前 Tab 高亮，底部工具栏样式', () => {
@@ -341,16 +344,56 @@ describe('移动端面板', () => {
     const opportunity = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
     expect(opportunity).toContain('data-action="like"');
     expect(opportunity).toContain('data-action="dislike"');
+    expect(opportunity).toContain('heart-btn');
     expect(opportunity).toContain('不感兴趣');
-    // 抖音式语义：实心红心 = 感兴趣，灰色裂心 = 不感兴趣；不再用上下箭头
+    // 静止态是空心：红实心/灰裂心只在按钮点亮后露出来
+    expect(opportunity).toContain('#1a1c2c');
     expect(opportunity).toContain('#ff2d55');
     expect(opportunity).toContain('#c9c5bd');
     expect(opportunity).not.toContain('#34a853'); // 旧箭头绿已不在卡片里
 
     const trending = await renderMobilePanelAsync('u1', 'tok', 'trending', 'https://ghtrending.cyou');
-    expect(trending).not.toContain('data-action="like"');
+    expect(trending).not.toContain('heart-btn');
     const favorites = await renderMobilePanelAsync('u1', 'tok', 'favorites', 'https://ghtrending.cyou');
-    expect(favorites).not.toContain('data-action="dislike"');
+    expect(favorites).not.toContain('heart-btn');
+  });
+
+  it('不感兴趣：灰裂心点亮，卡片原地收起但保留展开入口', async () => {
+    hoisted.claims = new Set(['o/r']);
+    hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
+    hoisted.feedback = new Map([['o/r', 'dislike']]);
+    const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
+    expect(html).toContain('data-feedback="dislike"');
+    expect(html).toContain('class="card is-collapsed"');
+    expect(html).toContain('class="card-stub"');
+    expect(html).toContain('已收起');
+    expect(html).toContain('展开');
+    expect(html).toMatch(/heart-btn dislike-btn on/);
+    expect(html).not.toMatch(/heart-btn like-btn on/);
+    // 收起和心形切换的样式必须一起在，否则图标会两套同屏
+    expect(html).toContain('.card.is-collapsed .card-stub{display:flex;}');
+    expect(html).toContain('.pix-btn.on .heart-on{display:inline-flex;}');
+  });
+
+  it('感兴趣：红实心点亮，卡片保持展开', async () => {
+    hoisted.claims = new Set(['o/r']);
+    hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
+    hoisted.feedback = new Map([['o/r', 'like']]);
+    const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
+    expect(html).toContain('data-feedback="like"');
+    expect(html).not.toContain('class="card is-collapsed"');
+    expect(html).toMatch(/heart-btn like-btn on/);
+    expect(html).not.toMatch(/heart-btn dislike-btn on/);
+  });
+
+  it('顶金币的奖品卡不参与收起，但红心状态照常显示', async () => {
+    hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
+    hoisted.feedback = new Map([['o/r', 'dislike']]);
+    const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
+    // 奖品卡：data-collapsible="false"，即使点了不感兴趣也不收
+    expect(html).toMatch(/class="card" data-feedback="dislike" data-collapsible="false"/);
+    // 归档卡：同一仓库，允许收起
+    expect(html).toMatch(/class="card is-collapsed" data-feedback="dislike" data-collapsible="true"/);
   });
 
   it('卡片首行：仓库名 + 标签 + 星标，简介当标题', async () => {

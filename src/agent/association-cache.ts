@@ -107,3 +107,21 @@ export async function writeAssociationCache(
     console.warn('[association] cache write failed:', err instanceof Error ? err.message : err);
   }
 }
+
+/**
+ * 口味反馈变了就把当天缓存删掉。
+ *
+ * 缓存本身按「用户 × 北京日」设计，原本一天内不随 attention 变化；
+ * 但「不感兴趣」是用户当面说的，下一次打开面板必须看得见效果，
+ * 不能等到明天。删失败只打日志——缓存失效最多多算一次，不能让反馈报错。
+ */
+export async function clearAssociationCache(
+  userid: string,
+  now: Date = new Date(),
+): Promise<void> {
+  try {
+    await db().delete(kvCache).where(eq(kvCache.key, associationCacheKey(userid, now)));
+  } catch (err) {
+    console.warn('[association] cache clear failed:', err instanceof Error ? err.message : err);
+  }
+}

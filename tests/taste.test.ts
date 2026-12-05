@@ -46,12 +46,14 @@ import {
   emptySignals,
   FEEDBACK_MAX_EVENTS,
   FEEDBACK_TTL_MS,
+  feedbackByRepo,
   feedbackWeights,
   loadUserSignals,
   loadUserSignalsStrict,
   rankByTaste,
   readFeedback,
   recordFeedback,
+  setRepoFeedback,
   tasteWeight,
   type DigestCandidate,
   type FeedbackEvent,
@@ -308,6 +310,8 @@ describe('recordFeedback', () => {
     expect(row.value.events).toHaveLength(1);
     expect(row.value.events[0].kind).toBe('dislike');
     expect(row.value.events[0].languages).toEqual(['go', 'rust']);
+    // 事件带上整批仓库名（小写归一），H5 才能还原每张卡的状态
+    expect(row.value.events[0].repos).toEqual(['a/1', 'a/2', 'a/3']);
     expect(FEEDBACK_TTL_MS).toBe(180 * DAY_MS);
     expect(row.expiresAt.getTime() - NOW.getTime()).toBe(FEEDBACK_TTL_MS);
   });
@@ -334,6 +338,87 @@ describe('recordFeedback', () => {
     await expect(
       recordFeedback('u1', 'like', [candidate('a/1', 'go')], NOW),
     ).rejects.toThrow();
+  });
+});
+
+describe('feedbackByRepo', () => {
+  it('只认恰好点了一个仓库的事件，后发生的覆盖先发生的', () => {
+    const events: FeedbackEvent[] = [
+      { ...event('like', ['go']), repos: ['A/One'] },
+      // 批量反馈拆不到单卡：即使只差一个仓库也不能算
+      { ...event('like', ['go']), repos: ['a/two', 'a/three'] },
+      { ...event('dislike', ['rust']), repos: ['a/one'] },
+    ];
+
+    const map = feedbackByRepo(events);
+
+    expect(map.get('a/one')).toBe('dislike');
+    expect(map.has('a/two')).toBe(false);
+    expect(map.size).toBe(1);
+  });
+
+  it('没带 repos 的裸词反馈不影响任何卡片', () => {
+    const map = feedbackByRepo([event('dislike', ['go'])]);
+    expect(map.size).toBe(0);
+  });
+});
+
+describe('setRepoFeedback', () => {
+  it('同一张卡先喜欢再不感兴趣：替换成后一个信号，不叠加', async () => {
+    dbMock.kvRows = [
+      {
+        value: { events: [{ ...event('like', ['go'], ['cli']), repos: ['o/r'] }] },
+        expiresAt: new Date(NOW.getTime() + DAY_MS),
+      },
+    ];
+
+    const affected = await setRepoFeedback('u1', 'O/R', 'dislike', candidate('o/r', 'Rust', ['agent']), NOW);
+
+    expect(affected).toEqual({ languages: ['rust'], topics: ['agent'] });
+    const row = dbMock.insertValues[0] as { key: string; value: { events: FeedbackEvent[] } };
+    expect(row.key).toBe('taste:u1');
+    expect(row.value.events).toHaveLength(1);
+    expect(row.value.events[0].kind).toBe('dislike');
+    expect(row.value.events[0].repos).toEqual(['o/r']);
+    expect(row.value.events[0].languages).toEqual(['rust']);
+  });
+
+  it('kind=null 撤销该仓库的信号，别的仓库原样保留', async () => {
+    dbMock.kvRows = [
+      {
+        value: {
+          events: [
+            { ...event('like', ['go']), repos: ['a/keep'] },
+            { ...event('dislike', ['rust']), repos: ['a/clear'] },
+          ],
+        },
+        expiresAt: new Date(NOW.getTime() + DAY_MS),
+      },
+    ];
+
+    await setRepoFeedback('u1', 'a/clear', null, candidate('a/clear', 'Rust'), NOW);
+
+    const row = dbMock.insertValues[0] as { value: { events: FeedbackEvent[] } };
+    expect(row.value.events).toHaveLength(1);
+    expect(row.value.events[0].repos).toEqual(['a/keep']);
+    expect(row.value.events[0].kind).toBe('like');
+  });
+
+  it('批量事件不拆：撤销单卡不会动多仓库事件', async () => {
+    dbMock.kvRows = [
+      {
+        value: {
+          events: [{ ...event('dislike', ['go']), repos: ['a/one', 'a/two'] }],
+        },
+        expiresAt: new Date(NOW.getTime() + DAY_MS),
+      },
+    ];
+
+    await setRepoFeedback('u1', 'a/one', null, candidate('a/one', 'Go'), NOW);
+
+    const row = dbMock.insertValues[0] as { value: { events: FeedbackEvent[] } };
+    expect(row.value.events).toHaveLength(1);
+    expect(row.value.events[0].repos).toEqual(['a/one', 'a/two']);
   });
 });
 

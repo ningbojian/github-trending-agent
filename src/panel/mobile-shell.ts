@@ -76,6 +76,26 @@ export const MOBILE_CSS = `
   .pix-btn.on .fav-yes{display:inline-flex;}
   .pix-btn.on .fav-no{display:none;}
   .fav-form{display:inline-flex;margin:0;}
+  /* 心形按钮：空心是静止态，点亮后只换图标（红实心 / 灰裂心），文案不动。
+     两套图标同屏，.on 决定露哪一套——和收藏按钮同一套做法。 */
+  .pix-btn .heart-on,.pix-btn .heart-off{display:inline-flex;align-items:center;gap:5px;}
+  .pix-btn .heart-on{display:none;}
+  .pix-btn.on .heart-on{display:inline-flex;}
+  .pix-btn.on .heart-off{display:none;}
+  /* 和收藏的淡黄底分开：喜欢是淡粉、不喜欢是淡灰，状态一眼可分 */
+  .like-btn.on{background:#ffe9ef;}
+  .dislike-btn.on{background:#eeece6;}
+  /* 不感兴趣 → 原地收成一行；仓库名还在，「展开」常驻，后悔了随时点回来。
+     展开只是查看，不撤反馈信号——想撤销就再点一次灰心。 */
+  .card-stub{display:none;width:100%;align-items:center;gap:8px;padding:0;background:none;border:0;
+    font:inherit;color:var(--muted);cursor:pointer;text-align:left;}
+  .card.is-collapsed .card-stub{display:flex;}
+  .card.is-collapsed .card-full{display:none;}
+  .card-stub svg{shape-rendering:crispEdges;flex:none;display:block;opacity:.8;}
+  .card-stub .stub-name{flex:1;min-width:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    font-size:12px;font-weight:700;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .card-stub .stub-note{flex:none;font-size:10px;}
+  .card-stub .stub-expand{flex:none;font-size:11px;font-weight:600;color:var(--ink);text-decoration:underline;}
   /* 展开更多：虚线按钮，不抢卡片视觉 */
   .more-btn{display:block;width:calc(100% - 0px);margin:-2px 0 14px;padding:8px;background:#f4f1ea;color:var(--ink);
     border:2px dashed var(--ink);font:600 12px/1.4 inherit;cursor:pointer;font-family:inherit;}

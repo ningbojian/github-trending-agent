@@ -8,6 +8,7 @@ import { readSubscription } from '../agent/subscription-store.js';
 import { normalizePreferences } from '../agent/preferences.js';
 import { signSetKeyToken } from '../agent/setkey-token.js';
 import { loadUserLlm } from '../agent/user-llm.js';
+import { feedbackByRepo, readFeedback, type FeedbackKind } from '../agent/taste.js';
 import { shanghaiToday } from '../agent/time.js';
 
 /** H5 四个 Tab 的数据来源。所有读取异常都降级为空，面板永不因数据挂掉。 */
@@ -214,6 +215,16 @@ export async function mobileWeeklyReads(
   } catch {
     return [];
   }
+}
+
+/**
+ * 机会卡的红心状态：仓库名小写 → like/dislike。
+ *
+ * readFeedback 内部已 fail-open（坏值/超期/DB 错都返回空），这里不再兜底；
+ * 第一屏拿不到状态就按未点过渲染，不影响卡片本身。
+ */
+export async function mobileFeedback(userid: string): Promise<Map<string, FeedbackKind>> {
+  return feedbackByRepo(await readFeedback(userid));
 }
 
 /**

@@ -13,6 +13,7 @@ import { loadCooccurringRepos } from './cooccurrence.js';
 import { readProfile, renderProfileForPrompt } from './profile.js';
 import { readSubscription } from './subscription-store.js';
 import { normalizePreferences } from './preferences.js';
+import { loadUserSignals, tasteWeightFor, type UserSignals } from './taste.js';
 
 /**
  * 联想引擎：基于用户 attention 找「相关且未知」的仓库（领域邻接探索）。
@@ -124,6 +125,33 @@ function withRuleReason(candidate: AssociationCandidate): AssociationCandidate {
   };
 }
 
+/**
+ * 口味画像对单个候选的加减分。
+ *
+ * 复用简报的 tasteWeight（语言全额 + 话题夹在 ±2），再整体夹到 ±3：
+ * 主题匹配仍然是「相关性」本身，口味只负责把同一片领域里的候选前后挪，
+ * 不能让十次反馈把整个池子翻过来。语言被压到屏蔽线时不是降分，是直接丢。
+ */
+export function associationTasteBoost(
+  language: string | null,
+  topics: string[],
+  signals: UserSignals,
+): number {
+  return Math.max(-3, Math.min(3, tasteWeightFor(language, topics, signals)));
+}
+
+/** 告诉重排模型「用户明确说过少看什么」；没有负信号就不占 prompt 一行。 */
+export function tastePromptNote(signals: UserSignals): string {
+  const languages = [...signals.suppressed].slice(0, 3);
+  const topics = [...signals.topicBoost.entries()]
+    .filter(([, weight]) => weight <= -1)
+    .sort((a, b) => a[1] - b[1])
+    .slice(0, 3)
+    .map(([topic]) => topic);
+  const terms = [...new Set([...languages, ...topics])];
+  return terms.length === 0 ? '' : `用户最近明确表示少看：${terms.join('、')}。不要挑这些方向。`;
+}
+
 export async function buildAssociations(
   userid: string,
   options: { limit?: number; now?: Date; extraThemes?: string[]; exclude?: string[] } = {},
@@ -175,16 +203,20 @@ export async function buildAssociations(
   // 候选池：全表扫描后按主题匹配筛，而不是先按 star 取前 400——
   // 后者会让 79k★ 的 codegraph 这种"正好合适"的中长尾永远进不了池。
   // 实测教训：按 star 截断推出的全是 300k+ 大路货（用户明确说不会点）。
-  const pool = await db()
-    .select({
-      fullName: repos.fullName,
-      description: repos.description,
-      stars: repos.stars,
-      htmlUrl: repos.htmlUrl,
-      language: repos.language,
-      topics: repos.topics,
-    })
-    .from(repos);
+  // 口味画像与池子并行读；画像读不到只影响排序，不影响功能。
+  const [pool, signals] = await Promise.all([
+    db()
+      .select({
+        fullName: repos.fullName,
+        description: repos.description,
+        stars: repos.stars,
+        htmlUrl: repos.htmlUrl,
+        language: repos.language,
+        topics: repos.topics,
+      })
+      .from(repos),
+    loadUserSignals(userid, now),
+  ]);
 
   const candidates: AssociationCandidate[] = [];
   for (const row of pool) {
@@ -192,6 +224,9 @@ export async function buildAssociations(
     if (attention.has(key) || exclude.has(key)) continue; // 曝光去重 + 换一批的排除
     const theme = matchesTheme(row.description, row.fullName, themes);
     if (theme === null) continue;
+    // 「不感兴趣」压到屏蔽线的语言直接丢：这不是降权，是用户说过不想看。
+    const language = row.language?.trim().toLowerCase() ?? '';
+    if (language !== '' && signals.suppressed.has(language)) continue;
     // 大路货惩罚：>200k★ 降权（用户明确说 330k 的 superpowers 他早装过、不会点）。
     // 但完全不加权也不行——极冷门的仓库没有验证价值。用一个温和的钟形曲线。
     const stars = Math.max(1, row.stars);
@@ -202,9 +237,11 @@ export async function buildAssociations(
       stars: row.stars,
       htmlUrl: row.htmlUrl,
       matchedTheme: theme.token,
-      score: theme.weight * starFactor,
-      language: row.language,
-      topics: row.topics,
+      score:
+        theme.weight * starFactor +
+        associationTasteBoost(row.language ?? null, row.topics ?? [], signals),
+      language: row.language ?? null,
+      topics: row.topics ?? [],
     });
   }
 
@@ -271,8 +308,13 @@ export async function buildAssociations(
   const facts = renderProfileForPrompt(await readProfile(userid).catch(() => null));
   const semanticPool = ranked.slice(0, LLM_POOL_SIZE);
   const result =
-    (await rerankBySemantics(semanticPool, seenRepos, limit, facts)) ??
-    ranked.slice(0, limit).map(withRuleReason);
+    (await rerankBySemantics(
+      semanticPool,
+      seenRepos,
+      limit,
+      facts,
+      tastePromptNote(signals),
+    )) ?? ranked.slice(0, limit).map(withRuleReason);
   await persist(result);
   return result;
 }
@@ -295,6 +337,7 @@ export function buildRerankPrompt(
   seenRepos: string[],
   limit: number,
   facts = '',
+  tasteNote = '',
 ): string {
   const candidateList = candidates
     .slice(0, LLM_POOL_SIZE)
@@ -324,6 +367,8 @@ export function buildRerankPrompt(
           '它不能改变你挑哪几个仓库——挑谁仍然只看领域相关性与「他是否已经知道」。',
           '',
         ]),
+    // 用户亲口说的「少看」比模型推断的「相关」优先；没有负信号就不占一行。
+    ...(tasteNote === '' ? [] : [tasteNote, '']),
     '候选仓库：',
     candidateList,
     '',
@@ -342,10 +387,11 @@ async function rerankBySemantics(
   seenRepos: string[],
   limit: number,
   facts = '',
+  tasteNote = '',
 ): Promise<AssociationCandidate[] | null> {
   const out = await generateObjectSafe(
     associationSchema,
-    buildRerankPrompt(candidates, seenRepos, limit, facts),
+    buildRerankPrompt(candidates, seenRepos, limit, facts, tasteNote),
   );
   if (out === null || !Array.isArray(out.picks)) return null;
   const byName = new Map(candidates.map((c) => [c.fullName.toLowerCase(), c]));

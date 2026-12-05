@@ -1668,12 +1668,14 @@ export default async function handler(
           json(200, true, action === 'resubscribe' ? '已恢复订阅。' : '已暂停，收藏和跟踪都还在。');
           return;
         }
-        // 口味反馈：从归档候选拿 language/topics；旧归档缺字段时回查 repos 兜底
-        if (action === 'like' || action === 'dislike') {
+        // 口味反馈：从归档候选拿 language/topics；旧归档缺字段时回查 repos 兜底。
+        // like / dislike / clear 共用一条路：clear 是「再点一次同一个心」的撤销。
+        if (action === 'like' || action === 'dislike' || action === 'clear') {
           const repo = (fields.repo ?? '').trim().toLowerCase();
           if (repo === '') { json(400, false, '没指定仓库。'); return; }
           const { readAssociationArchives } = await import('../src/agent/association-archive.js');
-          const { recordFeedback } = await import('../src/agent/taste.js');
+          const { setRepoFeedback } = await import('../src/agent/taste.js');
+          const { clearAssociationCache } = await import('../src/agent/association-cache.js');
           const archives = await readAssociationArchives(userid, 7).catch(() => []);
           const hit = archives.flatMap((a) => a.candidates).find((c) => c.fullName.toLowerCase() === repo);
           let language = hit?.language ?? null;
@@ -1689,11 +1691,20 @@ export default async function handler(
             topics = rows[0]?.topics ?? [];
           }
           try {
-            const affected = await recordFeedback(userid, action === 'like' ? 'like' : 'dislike', [
-              { fullName: repo, language, topics },
-            ]);
-            json(200, true, action === 'like' ? '记住了，这类多推。' : '记住了，这类少推。');
-            void affected;
+            const kind = action === 'clear' ? null : action;
+            await setRepoFeedback(userid, repo, kind, { fullName: repo, language, topics });
+            // 口味画像现在已经参与联想排序：缓存必须当场失效，
+            // 不然「不感兴趣」要到明天才生效。删失败只打日志，不影响反馈本身。
+            await clearAssociationCache(userid);
+            json(
+              200,
+              true,
+              action === 'clear'
+                ? '撤销了，这类恢复推荐。'
+                : action === 'like'
+                  ? '记住了，这类多推。'
+                  : '记住了，这类少推。',
+            );
           } catch (err) {
             console.error('[mobile feedback] failed:', err instanceof Error ? err.message : err);
             json(500, false, '没记住，稍后再试。');

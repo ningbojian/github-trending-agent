@@ -46,6 +46,14 @@ export interface FeedbackEvent {
   kind: FeedbackKind;
   languages: string[];
   topics: string[];
+  /**
+   * 这条反馈点名的仓库（可选）。
+   *
+   * H5 的单卡反馈、微信里「不感兴趣 owner/repo」会带；裸词作用于整批时不带
+   * （或者带多个）——批量事件无法安全地拆出单个仓库的权重，所以卡片状态只认
+   * 恰好一个仓库的事件。
+   */
+  repos?: string[];
 }
 
 /** 同一语言收藏 ≥2 个才算偏好（单个收藏是偶然）。 */
@@ -221,11 +229,15 @@ function parseEvent(value: unknown): FeedbackEvent | null {
   if (typeof raw.at !== 'string') return null;
   const strings = (input: unknown): string[] =>
     Array.isArray(input) ? input.filter((t): t is string => typeof t === 'string') : [];
+  const repos = strings(raw.repos)
+    .map((repo) => normalizeRepoName(repo))
+    .filter(Boolean);
   return {
     at: raw.at,
     kind: raw.kind,
     languages: strings(raw.languages).map(normalize).filter(Boolean),
     topics: strings(raw.topics).map(normalize).filter(Boolean),
+    ...(repos.length > 0 ? { repos } : {}),
   };
 }
 
@@ -266,13 +278,83 @@ export async function recordFeedback(
 ): Promise<{ languages: string[]; topics: string[] }> {
   const affected = dominantSignals(items);
   const previous = await readFeedback(userid, now);
+  const repos = items.map((item) => normalizeRepoName(item.fullName)).filter(Boolean);
   const event: FeedbackEvent = {
     at: now.toISOString(),
     kind,
     languages: affected.languages,
     topics: affected.topics,
+    ...(repos.length > 0 ? { repos } : {}),
   };
   const events = [...previous, event].slice(-FEEDBACK_MAX_EVENTS);
+  await db()
+    .insert(kvCache)
+    .values({
+      key: feedbackKey(userid),
+      value: { events },
+      expiresAt: new Date(now.getTime() + FEEDBACK_TTL_MS),
+    })
+    .onConflictDoUpdate({
+      target: kvCache.key,
+      set: { value: sql`excluded.value`, expiresAt: sql`excluded.expires_at` },
+    });
+  return affected;
+}
+
+/**
+ * 从反馈事件还原「每张卡」的状态（仓库名小写 → like/dislike）。
+ *
+ * 只认恰好点了一个仓库的事件：批量反馈的权重是按整批语言/话题算的，
+ * 拆到单个仓库会失真；后发生的事件覆盖先发生的。
+ */
+export function feedbackByRepo(events: FeedbackEvent[]): Map<string, FeedbackKind> {
+  const map = new Map<string, FeedbackKind>();
+  for (const event of events) {
+    const repos = event.repos ?? [];
+    if (repos.length !== 1) continue;
+    const repo = normalizeRepoName(repos[0]);
+    if (repo !== '') map.set(repo, event.kind);
+  }
+  return map;
+}
+
+/**
+ * H5 单卡反馈：按仓库**替换**而不是追加。
+ *
+ * 同一张卡先喜欢再不感兴趣，应该只剩后一个信号；再点一次同一个按钮
+ * （kind = null）就是撤销。只清理「恰好一个仓库」的旧事件，批量反馈不动。
+ */
+export async function setRepoFeedback(
+  userid: string,
+  repo: string,
+  kind: FeedbackKind | null,
+  candidate: DigestCandidate,
+  now: Date = new Date(),
+): Promise<{ languages: string[]; topics: string[] }> {
+  const target = normalizeRepoName(repo);
+  const previous = await readFeedback(userid, now);
+  const kept = previous.filter((event) => {
+    const repos = event.repos ?? [];
+    return !(repos.length === 1 && normalizeRepoName(repos[0]) === target);
+  });
+  const affected =
+    kind === null
+      ? { languages: [] as string[], topics: [] as string[] }
+      : dominantSignals([candidate]);
+  const next =
+    kind === null
+      ? kept
+      : [
+          ...kept,
+          {
+            at: now.toISOString(),
+            kind,
+            languages: affected.languages,
+            topics: affected.topics,
+            repos: [target],
+          } satisfies FeedbackEvent,
+        ];
+  const events = next.slice(-FEEDBACK_MAX_EVENTS);
   await db()
     .insert(kvCache)
     .values({
@@ -342,15 +424,23 @@ export async function loadUserSignalsStrict(
 }
 
 /** 一条候选的偏好权重；话题贡献最多 ±2，防话题多的条目通吃。 */
-export function tasteWeight(item: DigestCandidate, signals: UserSignals): number {
-  const language = normalize(item.language);
-  const languageWeight = language ? (signals.languageBoost.get(language) ?? 0) : 0;
+export function tasteWeightFor(
+  language: string | null,
+  topics: string[],
+  signals: UserSignals,
+): number {
+  const lang = normalize(language);
+  const languageWeight = lang ? (signals.languageBoost.get(lang) ?? 0) : 0;
   let topicWeight = 0;
-  for (const topic of item.topics) {
+  for (const topic of topics ?? []) {
     const name = normalize(topic);
     if (name) topicWeight += signals.topicBoost.get(name) ?? 0;
   }
   return languageWeight + clamp(topicWeight, -FEEDBACK_MAX_TOPIC_WEIGHT, FEEDBACK_MAX_TOPIC_WEIGHT);
+}
+
+export function tasteWeight(item: DigestCandidate, signals: UserSignals): number {
+  return tasteWeightFor(item.language, item.topics, signals);
 }
 
 /** 稳定排序：权重相同保持原顺序（原顺序已是 stars_delta DESC），不丢条目。 */

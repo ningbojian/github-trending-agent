@@ -23,6 +23,7 @@ import {
   ensureRepoMeta,
   mobileAccount,
   mobileFavorites,
+  mobileFeedback,
   mobileObservation,
   mobileTrending,
   mobileWeeklyReads,
@@ -32,6 +33,7 @@ import {
   type MobileRepo,
 } from './mobile-data.js';
 import { mobileDocument } from './mobile-shell.js';
+import type { FeedbackKind } from '../agent/taste.js';
 
 /**
  * 移动端面板：机会/热榜/收藏/我的 四 Tab，浅色像素语言。
@@ -69,6 +71,8 @@ interface CardCtx {
   baseUrl: string;
   /** 已收藏的 fullName（小写），决定按钮显示「收藏」还是「取消收藏」。 */
   favorited: Set<string>;
+  /** 机会卡红心状态：仓库名小写 → like/dislike（只认单仓库反馈）。 */
+  feedback: Map<string, FeedbackKind>;
 }
 
 interface CardOpts {
@@ -76,11 +80,8 @@ interface CardOpts {
   theme?: string;
   /** 口味反馈按钮：只有机会页有。 */
   feedback?: boolean;
-}
-
-/** 像素按钮：图标 + 文案，和底部 Tab 同一套「硬边框 + 偏移阴影」。 */
-function pixButton(icon: string, label: string, on = false): string {
-  return `<button type="submit" class="pix-btn${on ? ' on' : ''}">${pixelIcon(icon, 12)}<span>${escapeHtml(label)}</span></button>`;
+  /** 不感兴趣时是否允许收起；顶金币的奖品卡传 false（刚抽到就藏起来很怪）。 */
+  collapsible?: boolean;
 }
 
 /**
@@ -93,6 +94,22 @@ function favButton(faved: boolean): string {
   return `<button type="submit" class="pix-btn${faved ? ' on' : ''}">
       <span class="fav-yes">${pixelIcon('starFill', 12)}<span>取消收藏</span></span>
       <span class="fav-no">${pixelIcon('star', 12)}<span>收藏</span></span>
+    </button>`;
+}
+
+/**
+ * 心形按钮：静止态是空心，点下去才点亮。
+ *
+ * 图标是状态不是动作说明：感兴趣 → 红实心，不感兴趣 → 灰裂心；
+ * 文案不动（「感兴趣 / 不感兴趣」），避免点亮时按钮宽度跳一下。
+ * 两套图标都渲进 DOM，前端只翻 `.on`——和收藏按钮同一套做法。
+ */
+function heartButton(kind: FeedbackKind, active: boolean): string {
+  const label = kind === 'like' ? '感兴趣' : '不感兴趣';
+  const onIcon = kind === 'like' ? 'heartFill' : 'heartBroken';
+  return `<button type="submit" class="pix-btn heart-btn ${kind}-btn${active ? ' on' : ''}">
+      <span class="heart-on">${pixelIcon(onIcon, 12)}<span>${escapeHtml(label)}</span></span>
+      <span class="heart-off">${pixelIcon('heart', 12)}<span>${escapeHtml(label)}</span></span>
     </button>`;
 }
 
@@ -117,6 +134,9 @@ function repoCard(
   // 卡片点击走短链：记 repo_clicks，行为画像才有信号（直接跳 GitHub 等于白点）
   const clickUrl = buildClickLink(ctx.baseUrl, ctx.userid, repo.fullName);
   const faved = ctx.favorited.has(repo.fullName.toLowerCase());
+  // 红心只表示「点过没有」，不表示这个仓库本身好不好；收起也只是一种视觉状态。
+  const kind = opts.feedback ? (ctx.feedback.get(repo.fullName.toLowerCase()) ?? null) : null;
+  const collapsible = opts.collapsible !== false;
   const description = repo.description?.trim() ?? '';
   // 标签统一成「语言 + 这一页的语义」两个：热榜是语言、机会是语言+主题、
   // 收藏是语言+收藏。只显示一个的话，用户分不清「前端」是语言还是主题。
@@ -136,26 +156,39 @@ function repoCard(
     ? `<div class="headline">${escapeHtml(description)}</div>`
     : `<div class="headline">${escapeHtml(shown)}</div>`;
   const topline = `<div class="topline">${name}${tag}<div class="meta"><span>★ ${repo.stars.toLocaleString()}</span></div></div>`;
-  return `<div class="card">
-    <a class="card-main" href="${escapeHtml(clickUrl)}" target="_self">
-      <div class="body">
-        ${topline}
-        ${headline}
+  // 收起态：只留一行「已收起 · 展开」，仓库名还在，用户知道藏的是谁。
+  // 整行是按钮，点一下就地展开——不撤反馈信号，也不发请求。
+  const stub = opts.feedback
+    ? `<button type="button" class="card-stub" aria-label="展开已收起的卡片">
+        ${pixelIcon('heartBroken', 12)}
+        <span class="stub-name">${escapeHtml(shown)}</span>
+        <span class="stub-note">已收起</span>
+        <span class="stub-expand">展开</span>
+      </button>`
+    : '';
+  return `<div class="card${kind === 'dislike' && collapsible ? ' is-collapsed' : ''}" data-feedback="${kind ?? ''}" data-collapsible="${collapsible ? 'true' : 'false'}">
+    ${stub}
+    <div class="card-full">
+      <a class="card-main" href="${escapeHtml(clickUrl)}" target="_self">
+        <div class="body">
+          ${topline}
+          ${headline}
+        </div>
+        <img class="anchor" src="${ogUrl}" alt="" width="60" height="60" loading="lazy" decoding="async">
+      </a>
+      <div class="card-actions">
+        <form class="fav-form" data-repo="${escapeHtml(repo.fullName)}" data-action="${faved ? 'unfavorite' : 'favorite'}">
+          ${favButton(faved)}
+        </form>
+        ${opts.feedback
+          ? `<form class="fav-form" data-repo="${escapeHtml(repo.fullName)}" data-action="like">
+          ${heartButton('like', kind === 'like')}
+        </form>
+        <form class="fav-form" data-repo="${escapeHtml(repo.fullName)}" data-action="dislike">
+          ${heartButton('dislike', kind === 'dislike')}
+        </form>`
+          : ''}
       </div>
-      <img class="anchor" src="${ogUrl}" alt="" width="60" height="60" loading="lazy" decoding="async">
-    </a>
-    <div class="card-actions">
-      <form class="fav-form" data-repo="${escapeHtml(repo.fullName)}" data-action="${faved ? 'unfavorite' : 'favorite'}">
-        ${favButton(faved)}
-      </form>
-      ${opts.feedback
-        ? `<form class="fav-form" data-repo="${escapeHtml(repo.fullName)}" data-action="like">
-        ${pixButton('heartFill', '感兴趣')}
-      </form>
-      <form class="fav-form" data-repo="${escapeHtml(repo.fullName)}" data-action="dislike">
-        ${pixButton('heartBroken', '不感兴趣')}
-      </form>`
-        : ''}
     </div>
   </div>`;
 }
@@ -237,7 +270,7 @@ function oppPane(
           },
           [pick.fullName],
           ctx,
-          { theme: pick.label, feedback: true },
+          { theme: pick.label, feedback: true, collapsible: false },
         )}</div>
       </div>
     </div>`
@@ -1072,6 +1105,11 @@ export function renderMobilePanel(
           e.preventDefault();
           var repo=f.getAttribute('data-repo'), action=f.getAttribute('data-action');
           var btn=f.querySelector('button'), card=f.closest('.card');
+          // 心形是开关：点已点亮的那个 = 撤销；点另一个 = 覆盖。收藏仍是单向切换。
+          var isHeart=(action==='like'||action==='dislike');
+          var current=card?(card.getAttribute('data-feedback')||''):'';
+          var next=isHeart?(current===action?'':action):action;
+          var postAction=(isHeart&&next==='')?'clear':next;
           // 收藏按钮的图标和文案两套都渲在 DOM 里，这里只翻 class 和 data-action。
           // 不拼字符串：拼过一次就会出现「文字翻回收藏、星星还是实心」的自相矛盾。
           var setFav=function(on){
@@ -1079,15 +1117,32 @@ export function renderMobilePanel(
             if(on) btn.classList.add('on'); else btn.classList.remove('on');
             f.setAttribute('data-action', on?'unfavorite':'favorite');
           };
+          // 心形两态互斥；不感兴趣收成一行。展开只是看看，不撤信号。
+          var setFeedback=function(kind){
+            if(!card) return;
+            var like=card.querySelector('form[data-action="like"] button');
+            var dislike=card.querySelector('form[data-action="dislike"] button');
+            if(like){ if(kind==='like') like.classList.add('on'); else like.classList.remove('on'); }
+            if(dislike){ if(kind==='dislike') dislike.classList.add('on'); else dislike.classList.remove('on'); }
+            card.setAttribute('data-feedback',kind||'');
+            if(kind==='dislike'&&card.getAttribute('data-collapsible')!=='false') card.classList.add('is-collapsed');
+            else card.classList.remove('is-collapsed');
+          };
           var body=new URLSearchParams(); body.set('repo',repo);
           show('处理中…',true);
           if(btn) btn.disabled=true;
-          fetch('/api/panel?view=mobile&action='+action+'&tab=${encodeURIComponent(current)}&t=${encodeURIComponent(token)}',{
+          fetch('/api/panel?view=mobile&action='+postAction+'&tab=${encodeURIComponent(current)}&t=${encodeURIComponent(token)}',{
             method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:body
           }).then(function(r){return r.json();}).then(function(j){
             // 未绑定 GitHub：后端把授权链接带回来，直接送过去，别让用户自己找路
             if(j.needBind&&j.url){ show(j.message,true); location.href=j.url; return; }
             if(!j.ok){ if(btn) btn.disabled=false; show(j.message,false); return; }
+            if(isHeart){
+              setFeedback(next);
+              if(btn) btn.disabled=false;
+              show(j.message,true);
+              return;
+            }
             // 成功就地改可见状态：等网络往返的这一拍里，按钮还是「取消收藏」、
             // 卡片还在原位，最容易被当成没生效。
             if(action==='unfavorite'){
@@ -1114,6 +1169,13 @@ export function renderMobilePanel(
             if(btn) btn.disabled=false;
             show(j.message,true);
           }).catch(function(){ if(btn) btn.disabled=false; show('网络错误，稍后再试。',false); });
+        });
+      });
+      // 已收起的机会卡：点整行展开，只是查看，不撤「不感兴趣」信号。
+      document.querySelectorAll('.card-stub').forEach(function(s){
+        s.addEventListener('click',function(){
+          var card=s.closest('.card');
+          if(card) card.classList.remove('is-collapsed');
         });
       });
       // 新用户首屏的偏好表单：topics 是多选，同名 key 必须 append 而不是覆盖。
@@ -1191,12 +1253,17 @@ export async function renderMobilePanelAsync(
 ): Promise<string> {
   const validTabs = new Set(['opportunity', 'trending', 'favorites', 'account']);
   const current = validTabs.has(tab) ? tab : 'opportunity';
-  // 收藏状态只在需要按钮的两个 Tab 查，收藏页自己那份就是全集
-  const favorited =
+  // 收藏状态只在需要按钮的两个 Tab 查，收藏页自己那份就是全集；
+  // 红心状态只有机会页要（热榜/收藏没有反馈按钮）。
+  const [favorited, feedback] = await Promise.all([
     current === 'opportunity' || current === 'trending'
-      ? await favoriteNames(userid)
-      : new Set<string>();
-  const ctx: CardCtx = { userid, token, baseUrl, favorited };
+      ? favoriteNames(userid)
+      : Promise.resolve(new Set<string>()),
+    current === 'opportunity'
+      ? mobileFeedback(userid)
+      : Promise.resolve(new Map<string, FeedbackKind>()),
+  ]);
+  const ctx: CardCtx = { userid, token, baseUrl, favorited, feedback };
   let body: string;
   if (current === 'opportunity') body = await opportunityView(userid, token, ctx);
   else if (current === 'trending') body = await trendingView(userid, ctx);

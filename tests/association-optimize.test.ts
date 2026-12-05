@@ -5,6 +5,12 @@ const hoisted = vi.hoisted(() => ({
   cacheRead: vi.fn(async () => null as unknown),
   cacheWrite: vi.fn(async () => {}),
   loadUserClicks: vi.fn(async () => [] as unknown[]),
+  loadUserSignals: vi.fn(async () => ({
+    starred: new Set<string>(),
+    languageBoost: new Map<string, number>(),
+    topicBoost: new Map<string, number>(),
+    suppressed: new Set<string>(),
+  })),
   readSubscription: vi.fn(async () => null as unknown),
   loadCooccurringRepos: vi.fn(async () => [] as unknown[]),
   selectCalls: 0,
@@ -13,6 +19,8 @@ const hoisted = vi.hoisted(() => ({
     description: string | null;
     stars: number;
     htmlUrl: string;
+    language?: string | null;
+    topics?: string[];
   }>,
   favRows: [] as Array<{ fullName: string; createdAt: Date }>,
   cooccurRows: [] as Array<{
@@ -34,6 +42,11 @@ vi.mock('../src/agent/association-cache', async (importOriginal) => {
   };
 });
 vi.mock('../src/panel/click', () => ({ loadUserClicks: hoisted.loadUserClicks }));
+// 口味画像在真实实现里要读收藏与 kv；测试只关心它怎么影响排序，直接给替身。
+vi.mock('../src/agent/taste', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/agent/taste.js')>();
+  return { ...actual, loadUserSignals: hoisted.loadUserSignals };
+});
 vi.mock('../src/agent/subscription-store', () => ({
   readSubscription: hoisted.readSubscription,
 }));
@@ -86,6 +99,13 @@ beforeEach(() => {
   hoisted.cacheWrite.mockResolvedValue(undefined);
   hoisted.loadUserClicks.mockReset();
   hoisted.loadUserClicks.mockResolvedValue([]);
+  hoisted.loadUserSignals.mockReset();
+  hoisted.loadUserSignals.mockResolvedValue({
+    starred: new Set<string>(),
+    languageBoost: new Map<string, number>(),
+    topicBoost: new Map<string, number>(),
+    suppressed: new Set<string>(),
+  });
   hoisted.readSubscription.mockReset();
   hoisted.readSubscription.mockResolvedValue(null);
   hoisted.reposRows = [];
@@ -305,5 +325,94 @@ describe('buildAssociations — 省钱链路', () => {
     // 显式主题是当次探索：不读保存的方向，也不写缓存/归档
     expect(hoisted.readSubscription).not.toHaveBeenCalled();
     expect(hoisted.cacheWrite).not.toHaveBeenCalled();
+  });
+
+  it('不感兴趣压到屏蔽线的语言直接不进候选（不是降权）', async () => {
+    hoisted.favRows = [{ fullName: 'o/agent-anchor', createdAt: now }];
+    hoisted.reposRows = [
+      {
+        fullName: 'o/agent-go',
+        description: 'agent runtime',
+        stars: 5000,
+        htmlUrl: 'https://github.com/o/agent-go',
+        language: 'Go',
+        topics: ['agent'],
+      },
+      {
+        fullName: 'o/agent-ts',
+        description: 'agent runtime',
+        stars: 5000,
+        htmlUrl: 'https://github.com/o/agent-ts',
+        language: 'TypeScript',
+        topics: ['agent'],
+      },
+    ];
+    hoisted.loadUserSignals.mockResolvedValue({
+      starred: new Set<string>(),
+      languageBoost: new Map([['go', -3]]),
+      topicBoost: new Map<string, number>(),
+      suppressed: new Set(['go']),
+    });
+
+    const result = await buildAssociations('u1', { now, limit: 3 });
+
+    expect(result.map((c) => c.fullName)).toEqual(['o/agent-ts']);
+  });
+
+  it('口味 boost 能在同一主题内改变先后', async () => {
+    hoisted.favRows = [{ fullName: 'o/agent-anchor', createdAt: now }];
+    hoisted.reposRows = [
+      {
+        fullName: 'o/agent-rust',
+        description: 'agent runtime',
+        stars: 5000,
+        htmlUrl: 'https://github.com/o/agent-rust',
+        language: 'Rust',
+        topics: ['agent'],
+      },
+      {
+        fullName: 'o/agent-go',
+        description: 'agent runtime',
+        stars: 5000,
+        htmlUrl: 'https://github.com/o/agent-go',
+        language: 'Go',
+        topics: ['agent'],
+      },
+    ];
+    hoisted.loadUserSignals.mockResolvedValue({
+      starred: new Set<string>(),
+      languageBoost: new Map([['go', 2]]),
+      topicBoost: new Map<string, number>(),
+      suppressed: new Set<string>(),
+    });
+
+    const result = await buildAssociations('u1', { now, limit: 3 });
+
+    // 池里 Rust 在前，但 Go 有正向口味信号 → 排到第一
+    expect(result.map((c) => c.fullName)).toEqual(['o/agent-go', 'o/agent-rust']);
+  });
+
+  it('用户说过「少看」的方向会写进重排 prompt', async () => {
+    hoisted.favRows = [{ fullName: 'o/agent-anchor', createdAt: now }];
+    hoisted.reposRows = Array.from({ length: 25 }, (_, i) => ({
+      fullName: `o/agent-${i}`,
+      description: 'x'.repeat(200),
+      stars: 5000,
+      htmlUrl: `https://github.com/o/agent-${i}`,
+      language: 'TypeScript',
+      topics: ['agent'],
+    }));
+    hoisted.loadUserSignals.mockResolvedValue({
+      starred: new Set<string>(),
+      languageBoost: new Map<string, number>(),
+      topicBoost: new Map([['blockchain', -2]]),
+      suppressed: new Set(['cobol']),
+    });
+
+    await buildAssociations('u1', { now, limit: 3 });
+
+    expect(hoisted.generateObjectSafe).toHaveBeenCalledTimes(1);
+    const prompt = String(hoisted.generateObjectSafe.mock.calls[0]![1]);
+    expect(prompt).toContain('用户最近明确表示少看：cobol、blockchain。不要挑这些方向。');
   });
 });

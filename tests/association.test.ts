@@ -6,10 +6,13 @@ vi.mock('../src/panel/click', () => ({ loadUserClicks: vi.fn(async () => []) }))
 vi.mock('../src/agent/llm', () => ({ generateObjectSafe: vi.fn(async () => null) }));
 
 import {
+  associationTasteBoost,
   buildRerankPrompt,
   extractThemes,
+  tastePromptNote,
   type AssociationCandidate,
 } from '../src/agent/association.js';
+import { emptySignals } from '../src/agent/taste.js';
 import { buildAssociationArticles } from '../src/agent/association-command.js';
 import type { AttentionEntry } from '../src/agent/attention.js';
 
@@ -80,6 +83,49 @@ describe('buildRerankPrompt — 重排提示词', () => {
 
   it('条数上限写进提示词', () => {
     expect(buildRerankPrompt(pool, [], 2)).toContain('最多挑 2 个');
+  });
+
+  it('「少看」提示放在候选清单之前（模型先看到约束再挑）', () => {
+    const note = '用户最近明确表示少看：go。不要挑这些方向。';
+    const prompt = buildRerankPrompt(pool, ['seen/repo'], 3, '', note);
+    expect(prompt).toContain(note);
+    expect(prompt.indexOf(note)).toBeLessThan(prompt.indexOf('候选仓库：'));
+  });
+});
+
+describe('tastePromptNote — 只把用户亲口说的「少看」带进重排', () => {
+  it('没有负信号时返回空串（不占 prompt 一行）', () => {
+    expect(tastePromptNote(emptySignals())).toBe('');
+  });
+
+  it('屏蔽语言 + 负话题去重后列出，正话题不算少看', () => {
+    const signals = emptySignals();
+    signals.suppressed.add('go');
+    signals.topicBoost.set('blockchain', -2);
+    signals.topicBoost.set('agent', 1);
+    expect(tastePromptNote(signals)).toBe(
+      '用户最近明确表示少看：go、blockchain。不要挑这些方向。',
+    );
+  });
+});
+
+describe('associationTasteBoost — 口味只挪位置，不压过主题相关性', () => {
+  it('没有画像时是 0', () => {
+    expect(associationTasteBoost('go', ['agent'], emptySignals())).toBe(0);
+  });
+
+  it('语言 + 话题叠加后整体夹在 ±3', () => {
+    const signals = emptySignals();
+    signals.languageBoost.set('go', 3);
+    signals.topicBoost.set('agent', 2);
+    signals.topicBoost.set('cli', 2);
+
+    expect(associationTasteBoost('Go', ['agent', 'cli'], signals)).toBe(3);
+
+    signals.languageBoost.set('go', -3);
+    signals.topicBoost.set('agent', -2);
+    signals.topicBoost.set('cli', -2);
+    expect(associationTasteBoost('Go', ['agent', 'cli'], signals)).toBe(-3);
   });
 });
 

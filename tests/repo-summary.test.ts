@@ -47,7 +47,11 @@ vi.mock('../src/db/client', () => ({
 
 vi.mock('../src/config', () => ({ env: configMock.env }));
 
-import { loadRepoShortSummaries, loadRepoSummaries } from '../src/agent/repo-summary';
+import {
+  loadRepoLongSummaries,
+  loadRepoShortSummaries,
+  loadRepoSummaries,
+} from '../src/agent/repo-summary';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const LONG_TTL_MS = 180 * DAY_MS;
@@ -562,5 +566,254 @@ describe('loadRepoShortSummaries — 分批', () => {
 
     expect(result.size).toBeGreaterThan(0);
     expect(result.size).toBeLessThan(20);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 两句推荐 + 「适合谁」：公开页 / 邮件 / 面板详情
+// ---------------------------------------------------------------------------
+const LONG_TEXT =
+  '把仓库的中文简介整理成两句推荐文案，帮助用户判断值不值得打开。第二句补充适用人群和具体使用场景，避免空话和营销词。';
+const FIT_TEXT = '独立开发者';
+
+function longCacheRow(fullName: string, long: string, src: string): Record<string, unknown> {
+  return {
+    key: `repo-long:v1:${fullName}`,
+    value: { long, src },
+    expiresAt: new Date(Date.now() + LONG_TTL_MS),
+  };
+}
+
+function fitCacheRow(fullName: string, fit: string, src: string): Record<string, unknown> {
+  return {
+    key: `repo-fit:v1:${fullName}`,
+    value: { fit, src },
+    expiresAt: new Date(Date.now() + LONG_TTL_MS),
+  };
+}
+
+describe('loadRepoLongSummaries — 两句推荐缓存', () => {
+  it('long/fit 双命中：不调 LLM，直接返回', async () => {
+    const src = '中文简介一|desc one';
+    dbMock.selectRows.push(
+      longCacheRow('a/one', LONG_TEXT, src),
+      fitCacheRow('a/one', FIT_TEXT, src),
+    );
+
+    const map = await loadRepoLongSummaries([
+      { fullName: 'a/one', zh: '中文简介一', description: 'desc one' },
+    ]);
+
+    expect(map.get('a/one')).toEqual({ long: LONG_TEXT, fit: FIT_TEXT });
+    expect(llmMock.generateObjectSafe).not.toHaveBeenCalled();
+    expect(dbMock.insertValues).toHaveLength(0);
+  });
+
+  it('只有 long 命中、fit 缺失：整条重新生成，两个 key 一起写', async () => {
+    const src = '中文简介一|desc one';
+    dbMock.selectRows.push(longCacheRow('a/one', LONG_TEXT, src));
+    llmMock.generateObjectSafe.mockResolvedValue({
+      summaries: [{ fullName: 'a/one', long: LONG_TEXT, fit: FIT_TEXT }],
+    });
+
+    const map = await loadRepoLongSummaries([
+      { fullName: 'a/one', zh: '中文简介一', description: 'desc one' },
+    ]);
+
+    expect(map.get('a/one')).toEqual({ long: LONG_TEXT, fit: FIT_TEXT });
+    expect(llmMock.generateObjectSafe).toHaveBeenCalledTimes(1);
+    expect(dbMock.insertValues.map((row) => row.key).sort()).toEqual([
+      'repo-fit:v1:a/one',
+      'repo-long:v1:a/one',
+    ]);
+  });
+
+  it('src 变化：long/fit 都失效，重新生成', async () => {
+    dbMock.selectRows.push(
+      longCacheRow('a/one', LONG_TEXT, '旧简介|旧 desc'),
+      fitCacheRow('a/one', FIT_TEXT, '旧简介|旧 desc'),
+    );
+    llmMock.generateObjectSafe.mockResolvedValue({
+      summaries: [{ fullName: 'a/one', long: LONG_TEXT, fit: FIT_TEXT }],
+    });
+
+    const map = await loadRepoLongSummaries([
+      { fullName: 'a/one', zh: '中文简介一', description: 'desc one' },
+    ]);
+
+    expect(map.size).toBe(1);
+    expect(llmMock.generateObjectSafe).toHaveBeenCalledTimes(1);
+  });
+
+  it('生成成功：写 long/fit 两个键、180 天 TTL、src=zh|description，且不碰 repo-zh/repo-short', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-06T00:00:00Z'));
+    try {
+      llmMock.generateObjectSafe.mockResolvedValue({
+        summaries: [{ fullName: 'a/one', long: LONG_TEXT, fit: FIT_TEXT }],
+      });
+
+      await loadRepoLongSummaries([
+        { fullName: 'a/one', zh: '中文简介一', description: 'desc one' },
+      ]);
+
+      expect(dbMock.insertValues).toHaveLength(2);
+      const byKey = new Map(dbMock.insertValues.map((row) => [row.key, row]));
+      expect(byKey.get('repo-long:v1:a/one')!.value).toEqual({
+        long: LONG_TEXT,
+        src: '中文简介一|desc one',
+      });
+      expect(byKey.get('repo-fit:v1:a/one')!.value).toEqual({
+        fit: FIT_TEXT,
+        src: '中文简介一|desc one',
+      });
+      for (const row of dbMock.insertValues) {
+        expect((row.expiresAt as Date).getTime()).toBe(Date.now() + LONG_TTL_MS);
+      }
+      expect(dbMock.insertValues.some((row) => String(row.key).startsWith('repo-zh:'))).toBe(false);
+      expect(dbMock.insertValues.some((row) => String(row.key).startsWith('repo-short:'))).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('规范化：fit 去掉「适合：」前缀和句号；long 只保留前两句', async () => {
+    llmMock.generateObjectSafe.mockResolvedValue({
+      summaries: [
+        {
+          fullName: 'a/one',
+          long: `${LONG_TEXT}第三句话应该被丢掉。`,
+          fit: '适合：独立开发者。',
+        },
+      ],
+    });
+
+    const map = await loadRepoLongSummaries([
+      { fullName: 'a/one', zh: '中文简介一', description: null },
+    ]);
+
+    expect(map.get('a/one')).toEqual({ long: LONG_TEXT, fit: FIT_TEXT });
+
+    const written = new Map(dbMock.insertValues.map((row) => [row.key, row]));
+    expect((written.get('repo-long:v1:a/one')!.value as { long: string }).long).toBe(LONG_TEXT);
+    expect((written.get('repo-fit:v1:a/one')!.value as { fit: string }).fit).toBe(FIT_TEXT);
+  });
+
+  it('模型只给一句 / fit 超长：丢弃该条，不写缓存', async () => {
+    llmMock.generateObjectSafe.mockResolvedValue({
+      summaries: [
+        { fullName: 'a/one', long: '只有一句话，不能当两句推荐用。', fit: FIT_TEXT },
+        { fullName: 'b/two', long: LONG_TEXT, fit: '适合所有开发者使用因为真的非常强大' },
+      ],
+    });
+
+    const map = await loadRepoLongSummaries([
+      { fullName: 'a/one', zh: '简介一', description: null },
+      { fullName: 'b/two', zh: '简介二', description: null },
+    ]);
+
+    expect(map.size).toBe(0);
+    expect(dbMock.insertValues).toHaveLength(0);
+  });
+
+  it('模型返回未请求的仓库：直接丢弃', async () => {
+    llmMock.generateObjectSafe.mockResolvedValue({
+      summaries: [
+        { fullName: 'a/one', long: LONG_TEXT, fit: FIT_TEXT },
+        { fullName: 'evil/repo', long: LONG_TEXT, fit: FIT_TEXT },
+      ],
+    });
+
+    const map = await loadRepoLongSummaries([
+      { fullName: 'a/one', zh: '简介一', description: null },
+    ]);
+
+    expect(map.has('evil/repo')).toBe(false);
+    expect(map.size).toBe(1);
+    expect(dbMock.insertValues.map((row) => row.key).sort()).toEqual([
+      'repo-fit:v1:a/one',
+      'repo-long:v1:a/one',
+    ]);
+  });
+
+  it('kind: none / REPO_SUMMARY_MODE=off：只读缓存，不调模型、不写缓存', async () => {
+    dbMock.selectRows.push(
+      longCacheRow('a/one', LONG_TEXT, '简介一|'),
+      fitCacheRow('a/one', FIT_TEXT, '简介一|'),
+      longCacheRow('b/two', LONG_TEXT, '简介二|'),
+      fitCacheRow('b/two', FIT_TEXT, '简介二|'),
+    );
+
+    for (const [choice, mode] of [
+      [{ kind: 'none' as const }, undefined],
+      [{ kind: 'operator' as const }, 'off'],
+    ] as const) {
+      configMock.env.REPO_SUMMARY_MODE = mode;
+      const map = await loadRepoLongSummaries(
+        [
+          { fullName: 'a/one', zh: '简介一', description: null },
+          { fullName: 'c/three', zh: '简介三', description: null },
+        ],
+        choice,
+      );
+      expect(map.get('a/one')).toEqual({ long: LONG_TEXT, fit: FIT_TEXT });
+      expect(map.has('c/three')).toBe(false);
+    }
+    expect(llmMock.generateObjectSafe).not.toHaveBeenCalled();
+    expect(dbMock.insertValues).toHaveLength(0);
+  });
+
+  it('LLM 返回 null / 抛错：不写缓存，也不抛出', async () => {
+    llmMock.generateObjectSafe.mockResolvedValueOnce(null);
+    const nullMap = await loadRepoLongSummaries([
+      { fullName: 'a/one', zh: '简介一', description: null },
+    ]);
+    expect(nullMap.size).toBe(0);
+
+    llmMock.generateObjectSafe.mockRejectedValueOnce(new Error('timeout'));
+    const failMap = await loadRepoLongSummaries([
+      { fullName: 'b/two', zh: '简介二', description: null },
+    ]);
+    expect(failMap.size).toBe(0);
+    expect(dbMock.insertValues).toHaveLength(0);
+  });
+
+  it('超过 8 条拆批，批次上限放宽到 8', async () => {
+    const items = Array.from({ length: 9 }, (_, i) => ({
+      fullName: `a/r${i}`,
+      zh: `简介${i}`,
+      description: `desc${i}`,
+    }));
+    llmMock.generateObjectSafe.mockImplementation(async (_schema, prompt: string) => {
+      const names = [...prompt.matchAll(/- (a\/r\d+)：中文简介：/g)].map((m) => m[1]!);
+      return { summaries: names.map((fullName) => ({ fullName, long: LONG_TEXT, fit: FIT_TEXT })) };
+    });
+
+    const map = await loadRepoLongSummaries(items);
+
+    expect(map.size).toBe(9);
+    expect(llmMock.generateObjectSafe).toHaveBeenCalledTimes(2);
+    expect(dbMock.insertValues).toHaveLength(18);
+  });
+
+  it('prompt 明确两句 50–65 字、fit 5–11 字和 JSON 输出契约', async () => {
+    llmMock.generateObjectSafe.mockResolvedValue({ summaries: [] });
+
+    await loadRepoLongSummaries([
+      {
+        fullName: 'a/one',
+        zh: '中文简介一',
+        description: 'desc one',
+        topics: ['cli', 'rust'],
+      },
+    ]);
+
+    const prompt = String(llmMock.generateObjectSafe.mock.calls[0]?.[1]);
+    expect(prompt).toContain('恰好两句话');
+    expect(prompt).toContain('50–65');
+    expect(prompt).toContain('5–11');
+    expect(prompt).toContain('{"summaries"');
+    expect(prompt).toContain('desc one');
+    expect(prompt).toContain('cli, rust');
   });
 });

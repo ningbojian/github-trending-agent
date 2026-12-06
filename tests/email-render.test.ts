@@ -48,25 +48,25 @@ describe('renderDigestEmail — HTML', () => {
     expect(html).toContain(BRAND.name);
     expect(html).toContain('2026-10-25');
     expect(html).toContain('北京时间 09:00');
-    expect(html).toContain('background:#F5F6F8');
+    expect(html).toContain('background:#E4E7EC');
   });
 
   it('uses the light skin with an explicit color-scheme declaration', () => {
     const { html } = renderDigestEmail(BASE);
-    // 浅色纸面 + 白卡片；声明 light only 防止系统深色模式把白底翻黑。
+    // 浅灰纸面 + 浅灰卡片；声明 light only 防止系统深色模式把浅底翻黑。
     expect(html).toContain('name="color-scheme" content="light only"');
-    expect(html).toContain('bgcolor="#F5F6F8"');
-    expect(html).toContain('background:#FFFFFF');
+    expect(html).toContain('bgcolor="#E4E7EC"');
+    expect(html).toContain('background:#F5F6F8');
     expect(html).toContain(`color:${BRAND.colors.accent}`);
   });
 
-  it('puts the brand header in a dark band like a book wrapper', () => {
+  it('keeps the brand header on the same light sheet instead of a black band', () => {
     const { html } = renderDigestEmail(BASE);
-    // 页眉腰封：深色带 + 白字，横贯卡片顶部（像书的腰封）。
-    expect(html).toContain('bgcolor="#18181B"');
+    // 页眉和正文同一张浅灰纸：浅灰带 + 深色字，不再用黑条把页眉切开。
+    expect(html).toContain('bgcolor="#E9ECF1"');
     expect(html).toContain('border-radius:11px 11px 0 0');
-    expect(html).toContain('color:#FFFFFF');
-    expect(html).toContain('color:#A1A1AA');
+    expect(html).toContain('color:#18181B');
+    expect(html).toContain('color:#5F6673');
   });
 
   it('is mobile-first: viewport meta and table layout', () => {
@@ -139,6 +139,34 @@ describe('renderDigestEmail — HTML', () => {
     expect(html).toContain(' · 新');
     expect(html).toContain('一个命令行工具。');
     expect(html).not.toContain('+0');
+  });
+
+  it('优先渲染两句推荐和「适合谁」，旧快照回退 summary', () => {
+    const { html } = renderDigestEmail({
+      ...BASE,
+      items: [
+        item({
+          summary: '旧短简介',
+          long: '第一句说明用途。第二句说明适合人群。',
+          fit: '独立开发者',
+        }),
+        item({ fullName: 'b/two', summary: '只有旧短简介' }),
+      ],
+    });
+
+    expect(html).toContain('第一句说明用途。第二句说明适合人群。');
+    expect(html).toContain('适合：独立开发者');
+    expect(html).toContain('只有旧短简介');
+    expect(html).not.toContain('>旧短简介<');
+  });
+
+  it('转义「适合谁」标签', () => {
+    const { html } = renderDigestEmail({
+      ...BASE,
+      items: [item({ fit: '<b>所有</b>开发者' })],
+    });
+    expect(html).not.toContain('<b>所有</b>');
+    expect(html).toContain('适合：&lt;b&gt;所有&lt;/b&gt;开发者');
   });
 
   it('escapes every dynamic text（仓库名 / 简介 / 概览）', () => {
@@ -224,6 +252,25 @@ describe('renderDigestEmail — plain text', () => {
     expect(text).toContain(
       '退订：https://agent.example.com/api/email-unsubscribe?t=tok%20en%2F1',
     );
+  });
+
+  it('纯文本同样优先两句推荐，并单独一行「适合：」', () => {
+    const { text } = renderDigestEmail({
+      ...BASE,
+      items: [
+        item({
+          summary: '旧短简介',
+          long: '第一句说明用途。第二句说明适合人群。',
+          fit: '独立开发者',
+        }),
+        item({ fullName: 'b/two', summary: '只有旧短简介' }),
+      ],
+    });
+
+    expect(text).toContain('第一句说明用途。第二句说明适合人群。');
+    expect(text).toContain('适合：独立开发者');
+    expect(text).toContain('只有旧短简介');
+    expect(text).not.toContain('\n旧短简介\n');
   });
 
   it('marks new entries and falls back to a github.com URL', () => {

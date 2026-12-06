@@ -8,7 +8,14 @@ import { readSubscription } from '../agent/subscription-store.js';
 import { normalizePreferences } from '../agent/preferences.js';
 import { signSetKeyToken } from '../agent/setkey-token.js';
 import { loadUserLlm } from '../agent/user-llm.js';
-import { feedbackByRepo, readFeedback, type FeedbackKind } from '../agent/taste.js';
+import {
+  feedbackByRepo,
+  loadUserSignals,
+  readFeedback,
+  type FeedbackKind,
+} from '../agent/taste.js';
+import { loadRepoSummaries } from '../agent/repo-summary.js';
+import { loadStorySummaries, storyCacheKey } from '../agent/story-summary.js';
 import { shanghaiToday } from '../agent/time.js';
 
 /** H5 四个 Tab 的数据来源。所有读取异常都降级为空，面板永不因数据挂掉。 */
@@ -17,6 +24,10 @@ export interface MobileRepo {
   fullName: string;
   /** 中文摘要优先——用户是中文受众，英文原描述只作兜底。 */
   description: string | null;
+  /** 公开页/面板详情用的两句推荐；缺省时回退 description。 */
+  longDescription?: string;
+  /** 「适合谁」标签（不含「适合：」前缀）；缺省不渲染。 */
+  fitFor?: string;
   stars: number;
   htmlUrl: string;
   /** 主语言；卡片左上角第一个标签。null 表示没识别出来（不占位）。 */
@@ -31,14 +42,16 @@ export interface MobileTrending {
   fresh: boolean;
 }
 
-/** 热榜一次给多少条（展开前的默认值）；展开后是快照里的全部。 */
-export const TRENDING_HEAD = 10;
+/** 热榜每页多少条：翻页看，不再「展开全部」堆一屏。 */
+export const TRENDING_PAGE_SIZE = 10;
 
 function mapSnapshot(items: DigestSnapshotItem[]): MobileRepo[] {
   return items.map((item: DigestSnapshotItem) => ({
     fullName: item.fullName,
     // summary 是整句中文摘要，short 是短版；都缺才回退英文 description
     description: item.summary ?? item.short ?? item.description,
+    longDescription: item.long,
+    fitFor: item.fit,
     stars: item.stars,
     htmlUrl: item.htmlUrl,
     language: item.language,
@@ -121,7 +134,14 @@ export async function mobileObservation(
 
 export interface MobileReadingItem {
   source: 'hackernews' | 'lobsters';
+  sourceId?: string;
   title: string;
+  /** 中文标题（有缓存/翻译成功时）；渲染层优先用它。 */
+  titleZh?: string;
+  /** 原文摘要（HN story_text / Lobsters description_plain），可能为空。 */
+  abstract?: string | null;
+  /** 中文摘要：原文有摘要且翻译成功时才有。 */
+  abstractZh?: string;
   url: string;
   /** 讨论页：HN 用 item?id=，Lobsters 用 /s/<id>。 */
   discussionUrl: string;
@@ -136,6 +156,7 @@ export interface MobileReadingRow {
   sourceId: string;
   title: string;
   url: string;
+  description?: string | null;
   metrics: Record<string, number> | null;
 }
 
@@ -151,7 +172,9 @@ export function rankWeeklyReads(rows: MobileReadingRow[]): MobileReadingItem[] {
     if (existing === undefined) {
       map.set(key, {
         source,
+        sourceId: row.sourceId,
         title: row.title,
+        abstract: row.description ?? null,
         url: row.url,
         discussionUrl:
           source === 'hackernews'
@@ -167,6 +190,7 @@ export function rankWeeklyReads(rows: MobileReadingRow[]): MobileReadingItem[] {
     if (score > existing.score) {
       existing.score = score;
       existing.title = row.title;
+      existing.abstract = row.description ?? null;
       existing.url = row.url;
       existing.comments = comments;
     }
@@ -202,6 +226,7 @@ export async function mobileWeeklyReads(
         sourceId: sourceItems.sourceId,
         title: sourceItems.title,
         url: sourceItems.url,
+        description: sourceItems.description,
         metrics: sourceItems.metrics,
       })
       .from(sourceItems)
@@ -211,7 +236,30 @@ export async function mobileWeeklyReads(
           gte(sourceItems.capturedDate, start),
         ),
       );
-    return rankWeeklyReads(rows);
+    const picked = rankWeeklyReads(rows);
+    // 标题/摘要转中文：同一个故事全局只翻一次（180 天缓存）。
+    // 翻译失败不影响列表——渲染层退回英文原文，下周再试。
+    try {
+      const summaries = await loadStorySummaries(
+        picked
+          .filter((item) => (item.sourceId ?? '') !== '')
+          .map((item) => ({
+            source: item.source,
+            sourceId: item.sourceId as string,
+            title: item.title,
+            description: item.abstract,
+          })),
+      );
+      return picked.map((item) => {
+        if (!item.sourceId) return item;
+        const summary = summaries.get(storyCacheKey(item.source, item.sourceId));
+        return summary
+          ? { ...item, titleZh: summary.title, abstractZh: summary.abstract || undefined }
+          : item;
+      });
+    } catch {
+      return picked;
+    }
   } catch {
     return [];
   }
@@ -260,6 +308,34 @@ async function readZhSummaries(fullNames: string[]): Promise<Map<string, string>
     // 读不到就当没有——描述栏留空，不影响卡片
   }
   return map;
+}
+
+/**
+ * 机会归档的中文简介（只读缓存，零模型调用）。
+ *
+ * 新归档在构建联想时已经带 `summaryZh`；这里救的是上线前的旧归档——
+ * 命中全局 `repo-zh:` 缓存就显示中文，没命中由渲染层退回中文占位，
+ * 后台再补翻（见 translateArchiveSummaries），下次进页面就是完整中文。
+ */
+export async function mobileArchiveSummaries(
+  fullNames: string[],
+): Promise<Map<string, string>> {
+  return readZhSummaries(fullNames);
+}
+
+/** 后台补翻旧归档缺失的中文简介；失败只打日志，绝不影响本次渲染。 */
+export async function translateArchiveSummaries(
+  items: Array<{ fullName: string; description: string | null; topics?: string[] }>,
+): Promise<void> {
+  if (items.length === 0) return;
+  try {
+    await loadRepoSummaries(items);
+  } catch (err) {
+    console.warn(
+      '[mobile] archive summary translation failed:',
+      err instanceof Error ? err.message : err,
+    );
+  }
 }
 
 /**
@@ -415,6 +491,19 @@ export async function favoriteNames(userid: string): Promise<Set<string>> {
   }
 }
 
+export interface MobileTaste {
+  /** 红心记录：感兴趣 / 不感兴趣各多少个。 */
+  likes: number;
+  dislikes: number;
+  /** 已收藏仓库数。 */
+  favorites: number;
+  /** 正向信号（来自收藏 + 红心），按权重取前几。 */
+  languages: Array<{ name: string; weight: number }>;
+  topics: Array<{ name: string; weight: number }>;
+  /** 被「不感兴趣」压到屏蔽线的语言。 */
+  suppressed: string[];
+}
+
 export interface MobileAccount {
   active: boolean;
   digestCount: number;
@@ -425,6 +514,8 @@ export interface MobileAccount {
   topics: string[];
   languages: string[];
   keywords: string[];
+  /** 真正攒出来的口味（收藏 + 红心），和上面手动设置的三组分开显示。 */
+  taste: MobileTaste;
   /** 设置模型页的一次性 token（15 分钟、只能用一次），面板拼 H5 内页链接用。 */
   setKeyToken: string;
   /** AI Key 现状：换 Key 前先告诉用户「现在用的是哪套」。 */
@@ -438,12 +529,20 @@ export interface MobileAccount {
  * 少一次 DB 往返，也少一个用户不知道填什么好的输入框。
  */
 export async function mobileAccount(userid: string): Promise<MobileAccount> {
-  const [sub, tracked, llm] = await Promise.all([
+  const [sub, tracked, llm, signals, events] = await Promise.all([
     readSubscription(userid).catch(() => null),
     listTracked(userid).catch(() => []),
     loadUserLlm(userid).catch(() => null),
+    loadUserSignals(userid).catch(() => null),
+    readFeedback(userid).catch(() => []),
   ]);
   const prefs = normalizePreferences(sub?.preferences ?? {});
+  const ranked = (weights: Map<string, number> | undefined): Array<{ name: string; weight: number }> =>
+    [...(weights ?? new Map<string, number>())]
+      .filter(([, weight]) => weight > 0)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .slice(0, 4)
+      .map(([name, weight]) => ({ name, weight }));
   return {
     active: sub?.active ?? false,
     digestCount: prefs.digestCount,
@@ -457,6 +556,14 @@ export async function mobileAccount(userid: string): Promise<MobileAccount> {
     topics: prefs.topics,
     languages: prefs.languages,
     keywords: prefs.keywords,
+    taste: {
+      likes: events.filter((event) => event.kind === 'like').length,
+      dislikes: events.filter((event) => event.kind === 'dislike').length,
+      favorites: signals?.starred.size ?? 0,
+      languages: ranked(signals?.languageBoost),
+      topics: ranked(signals?.topicBoost),
+      suppressed: [...(signals?.suppressed ?? [])].sort(),
+    },
     setKeyToken: signSetKeyToken(userid),
     llm: { custom: llm !== null, model: llm?.model ?? null },
   };

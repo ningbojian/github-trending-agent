@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>样品 2/2 · Join 承接页（改版） | Pulse</title>
+<link rel="stylesheet" href="mockup.css">
+<script>document.documentElement.classList.add('js')</script>
+</head>
+<body>
+
+<div class="stage">
+  <div class="sample-note">
+    <span><b>样品 2/2</b> · Join 承接页（改版）</span>
+    <span><a href="preview.html">← 回预览页</a></span>
+  </div>
+
+  <div class="phone">
+    <div class="topbar"><i></i><i></i><i></i></div>
+
+    <header class="cover small">
+      <div class="brand">PULSE</div>
+      <a class="back" href="preview.html">← 返回预览</a>
+      <h1>你刚看的那份，<br>明天按你的口味挑</h1>
+      <div class="meta">
+        <span>12-06 · 公开预览</span>
+      </div>
+    </header>
+
+    <div class="lead" data-reveal>
+      你刚看的是 <b>12-06 的公开版</b>。加入后发一句「你好」，今天这份马上发你；明早 09:00 起每天按你的口味挑。
+    </div>
+
+    <section class="join-card wecom" data-reveal>
+      <div class="join-head">
+        <span class="pill">推荐</span>
+        <h2>在微信里每天收个性化简报</h2>
+      </div>
+
+      <div class="qr big" data-qr="2"></div>
+      <div class="qr-caption qr-center">
+        <strong>长按识别二维码</strong><br>
+        加入后给机器人发「你好」，立刻收到今日简报
+      </div>
+
+      <ul class="benefits">
+        <li>每天 09:00 自动送，随时可改时间或退订</li>
+        <li>按你收藏和点过的方向挑，附相关仓库和机会</li>
+        <li>能收藏仓库、同步 GitHub、直接提问</li>
+      </ul>
+
+      <details>
+        <summary>怎么加入？</summary>
+        <ol>
+          <li>长按上面的二维码，点「识别图中二维码」。</li>
+          <li>按提示加入企业；是否审核取决于管理员设置。</li>
+          <li>在微信里启用「企业微信插件」，给机器人发「你好」。</li>
+        </ol>
+      </details>
+    </section>
+
+    <section class="join-card email" id="email" data-reveal>
+      <h2>不想加入企业？用邮箱</h2>
+      <p>内容一样，每天一封；确认后明早开始收到。</p>
+      <form class="email-form" onsubmit="return fakeSubmit(event)">
+        <input type="email" placeholder="you@example.com" required>
+        <button class="btn block" type="submit">用邮箱订阅</button>
+      </form>
+      <div class="form-msg" id="form-msg" role="status" hidden>
+        样品页：不会真的提交。真实页面会发一封确认邮件。
+      </div>
+      <div class="email-note">
+        确认邮件里点一下才生效；明早 09:00 起收到第一封。
+      </div>
+    </section>
+
+    <div class="after" data-reveal>
+      加入后给机器人发「你好」，立刻收到今日简报 + 面板入口。
+      已经在用？从最新简报里的链接打开，就是你的面板。
+    </div>
+
+    <div class="foot">
+      Pulse · 非 GitHub 官方产品<br>
+      样品页：二维码为示例，不可扫描；真实页面按名额状态切换入口
+    </div>
+  </div>
+</div>
+
+<aside class="notes">
+  <h2>这一版改了什么</h2>
+  <ul>
+    <li>封面、日期、配色和上一页连续，不像另一个产品</li>
+    <li>主文案改成「按你的口味挑」，和公开版的总榜形成差异</li>
+    <li>企微二维码是主入口，邮箱是备选；隐私那句已删</li>
+    <li>「怎么加入」折叠，加入后的承诺写清楚</li>
+  </ul>
+  <p>真实页面会按名额状态切换主次；名额满时邮箱升为主入口。</p>
+</aside>
+
+<script src="mockup.js"></script>
+</body>
+</html>

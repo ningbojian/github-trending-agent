@@ -33,14 +33,18 @@ function clipTitle(text: string, maxBytes = 120): string {
 export function buildAssociationArticles(
   candidates: AssociationCandidate[],
 ): NewsArticle[] {
-  return candidates.slice(0, NEWS_MAX_ARTICLES).map((item, index) => ({
-    title: clipTitle(`${item.fullName}｜相关·${item.matchedTheme}`),
-    ...(item.description ? { description: item.description.slice(0, 100) } : {}),
-    url: item.htmlUrl,
-    ...(index === 0
-      ? { picurl: `https://opengraph.githubassets.com/1/${item.fullName}` }
-      : {}),
-  }));
+  return candidates.slice(0, NEWS_MAX_ARTICLES).map((item, index) => {
+    // 优先中文简介：机会卡是中文产品，仓库原始描述是英文时只作兜底。
+    const description = item.summaryZh ?? item.description;
+    return {
+      title: clipTitle(`${item.fullName}｜相关·${item.matchedTheme}`),
+      ...(description ? { description: description.slice(0, 100) } : {}),
+      url: item.htmlUrl,
+      ...(index === 0
+        ? { picurl: `https://opengraph.githubassets.com/1/${item.fullName}` }
+        : {}),
+    };
+  });
 }
 
 /**

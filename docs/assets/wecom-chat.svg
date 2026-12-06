@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="420" height="700" viewBox="0 0 420 700" role="img" aria-label="个人微信里的聊天示意：欢迎语、每日简报、自然语言提问">
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="700" viewBox="0 0 420 700" role="img" aria-label="个人微信里的聊天示意：欢迎语、每日简报卡片、自然语言提问">
   <defs>
     <style>
       .t { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; fill: #1f2328; }
@@ -7,12 +7,13 @@
       .muted { fill: #656d76; }
       .bubble { fill: #ffffff; stroke: #d0d7de; stroke-width: 1; }
       .mine { fill: #dafbe1; stroke: #1a7f37; stroke-width: 1; }
+      .news { fill: #ffffff; stroke: #d0d7de; stroke-width: 1; }
+      .hair { stroke: #eceff3; stroke-width: 1; }
     </style>
     <linearGradient id="brandGrad" gradientUnits="userSpaceOnUse" x1="112" y1="150" x2="400" y2="380">
       <stop offset="0" stop-color="#3B82F6"/>
       <stop offset="1" stop-color="#2563EB"/>
     </linearGradient>
-    <!-- 应用头像的圆角方形裁切（与微信里的显示一致） -->
     <clipPath id="av"><rect width="512" height="512" rx="64"/></clipPath>
   </defs>
 
@@ -29,37 +30,47 @@
 
   <!-- 欢迎语 -->
   <g transform="translate(44,114) scale(0.05859375)" clip-path="url(#av)"><rect width="512" height="512" fill="#0B1220"/><g transform="rotate(-5 256 268)"><circle cx="256" cy="88" r="27" fill="#22D3EE" opacity="0.18"/><rect x="248" y="96" width="16" height="60" rx="8" fill="#3B82F6"/><circle cx="256" cy="88" r="19" fill="#22D3EE"/><path d="M176 348 L150 416 Q147 426 161 419 L246 378 Z" fill="url(#brandGrad)"/><rect x="112" y="150" width="288" height="230" rx="70" fill="url(#brandGrad)"/><circle cx="204" cy="252" r="29" fill="#ffffff"/><circle cx="308" cy="252" r="29" fill="#ffffff"/><circle cx="204" cy="259" r="13" fill="#0B1220"/><circle cx="308" cy="259" r="13" fill="#0B1220"/><path d="M214 316 Q256 342 298 316" fill="none" stroke="#ffffff" stroke-width="14" stroke-linecap="round"/></g></g>
-  <rect class="bubble" x="80" y="112" width="274" height="142" rx="12"/>
-  <text class="t msg" x="96" y="136">你好！我是 GitHub 热榜助手，</text>
-  <text class="t msg" x="96" y="156">已为你自动开通每日简报</text>
-  <text class="t msg" x="96" y="176">（默认每天 09:00 北京时间推送）。</text>
-  <text class="t msg" x="96" y="200">发自然语言就能搜榜，例如</text>
-  <text class="t msg" x="96" y="220">「本周 rust 的 ai 项目」。</text>
-  <text class="t msg" x="96" y="240">发「帮助」查看全部指令。</text>
+  <rect class="bubble" x="80" y="112" width="292" height="112" rx="12"/>
+  <text class="t msg" x="96" y="136">你好！已为你开通每日简报</text>
+  <text class="t msg" x="96" y="156">（默认每天 09:00 推送）。</text>
+  <text class="t msg" x="96" y="180">发自然语言就能搜榜，例如</text>
+  <text class="t msg" x="96" y="200">「本周 rust 的 ai 项目」。</text>
 
-  <!-- 当日简报 -->
-  <g transform="translate(44,272) scale(0.05859375)" clip-path="url(#av)"><rect width="512" height="512" fill="#0B1220"/><g transform="rotate(-5 256 268)"><circle cx="256" cy="88" r="27" fill="#22D3EE" opacity="0.18"/><rect x="248" y="96" width="16" height="60" rx="8" fill="#3B82F6"/><circle cx="256" cy="88" r="19" fill="#22D3EE"/><path d="M176 348 L150 416 Q147 426 161 419 L246 378 Z" fill="url(#brandGrad)"/><rect x="112" y="150" width="288" height="230" rx="70" fill="url(#brandGrad)"/><circle cx="204" cy="252" r="29" fill="#ffffff"/><circle cx="308" cy="252" r="29" fill="#ffffff"/><circle cx="204" cy="259" r="13" fill="#0B1220"/><circle cx="308" cy="259" r="13" fill="#0B1220"/><path d="M214 316 Q256 342 298 316" fill="none" stroke="#ffffff" stroke-width="14" stroke-linecap="round"/></g></g>
-  <rect class="bubble" x="80" y="270" width="274" height="190" rx="12"/>
-  <text class="t" x="96" y="296" font-size="13" font-weight="700">今日 GitHub 热榜 · 10-25</text>
-  <text class="t small" x="96" y="322">1. openai/openai-python ★21.3k (+812)</text>
-  <text class="t small muted" x="108" y="340">官方 Python SDK</text>
-  <text class="t small" x="96" y="362">2. vercel/next.js ★128k (+430)</text>
-  <text class="t small muted" x="108" y="380">React 全栈框架</text>
-  <text class="t small" x="96" y="402">3. rust-lang/rust ★99.1k (+305)</text>
-  <text class="t small muted" x="108" y="420">系统级编程语言</text>
-  <text class="t small muted" x="96" y="444">回复「收藏 1」同步 star 到你的 GitHub</text>
+  <!-- 当日简报：news 卡片，只有标题可见，短简介跟在仓库名后面 -->
+  <g transform="translate(44,238) scale(0.05859375)" clip-path="url(#av)"><rect width="512" height="512" fill="#0B1220"/><g transform="rotate(-5 256 268)"><circle cx="256" cy="88" r="27" fill="#22D3EE" opacity="0.18"/><rect x="248" y="96" width="16" height="60" rx="8" fill="#3B82F6"/><circle cx="256" cy="88" r="19" fill="#22D3EE"/><path d="M176 348 L150 416 Q147 426 161 419 L246 378 Z" fill="url(#brandGrad)"/><rect x="112" y="150" width="288" height="230" rx="70" fill="url(#brandGrad)"/><circle cx="204" cy="252" r="29" fill="#ffffff"/><circle cx="308" cy="252" r="29" fill="#ffffff"/><circle cx="204" cy="259" r="13" fill="#0B1220"/><circle cx="308" cy="259" r="13" fill="#0B1220"/><path d="M214 316 Q256 342 298 316" fill="none" stroke="#ffffff" stroke-width="14" stroke-linecap="round"/></g></g>
+  <rect class="news" x="80" y="236" width="292" height="336" rx="10"/>
+
+  <text class="t" x="94" y="260" font-size="12.5" font-weight="700">今日 GitHub 热榜 · 10-25</text>
+  <text class="t muted" x="94" y="277" font-size="10.5">8 篇 · 首篇 OG 大图，其余文字卡片</text>
+
+  <!-- 第 1 篇：大图 -->
+  <rect x="94" y="289" width="56" height="56" rx="6" fill="#E8F0FE" stroke="#C7D7F5" stroke-width="1"/>
+  <text class="t" x="122" y="314" text-anchor="middle" font-size="10" style="fill:#2563EB">OG</text>
+  <text class="t" x="122" y="330" text-anchor="middle" font-size="9" style="fill:#2563EB">大图</text>
+  <text class="t" x="160" y="306" font-size="11.5" font-weight="700">1. openai-python ★21.3k (+812)</text>
+  <text class="t muted" x="160" y="323" font-size="10.5">官方 Python SDK，兼容 OpenAI API</text>
+  <text class="t muted" x="160" y="339" font-size="10">🔥 本周增长最快</text>
+
+  <line class="hair" x1="94" y1="355" x2="358" y2="355"/>
+
+  <!-- 第 2–5 篇：标题 + ｜短简介 -->
+  <text class="t" x="94" y="376" font-size="11.5">2. next.js ★128k (+430)｜React 全栈框架</text>
+  <line class="hair" x1="94" y1="390" x2="358" y2="390"/>
+  <text class="t" x="94" y="411" font-size="11.5">3. rust ★99.1k (+305)｜系统级编程语言</text>
+  <line class="hair" x1="94" y1="425" x2="358" y2="425"/>
+  <text class="t" x="94" y="446" font-size="11.5">4. superpowers ★332k (+1020)｜技能框架</text>
+  <line class="hair" x1="94" y1="460" x2="358" y2="460"/>
+  <text class="t" x="94" y="481" font-size="11.5">5. firecrawl ★216k (+966)｜网页接进智能体</text>
+  <line class="hair" x1="94" y1="495" x2="358" y2="495"/>
+
+  <!-- 面板入口固定最后 -->
+  <text class="t" x="94" y="516" font-size="11.5" font-weight="700" style="fill:#2563EB">打开完整面板 →</text>
+  <text class="t muted" x="94" y="533" font-size="10.5">每天的机会 · 热榜 · 收藏，都在里面</text>
+  <text class="t muted" x="94" y="555" font-size="10">回复「收藏 1」把 star 同步到 GitHub</text>
 
   <!-- 用户提问 -->
-  <rect class="mine" x="150" y="476" width="204" height="44" rx="12"/>
-  <text class="t msg" x="336" y="502" text-anchor="end">本周 rust 的 ai 项目</text>
+  <rect class="mine" x="150" y="586" width="222" height="40" rx="12"/>
+  <text class="t msg" x="356" y="611" text-anchor="end">本周 rust 的 ai 项目</text>
 
-  <!-- 回复 -->
-  <g transform="translate(44,538) scale(0.05859375)" clip-path="url(#av)"><rect width="512" height="512" fill="#0B1220"/><g transform="rotate(-5 256 268)"><circle cx="256" cy="88" r="27" fill="#22D3EE" opacity="0.18"/><rect x="248" y="96" width="16" height="60" rx="8" fill="#3B82F6"/><circle cx="256" cy="88" r="19" fill="#22D3EE"/><path d="M176 348 L150 416 Q147 426 161 419 L246 378 Z" fill="url(#brandGrad)"/><rect x="112" y="150" width="288" height="230" rx="70" fill="url(#brandGrad)"/><circle cx="204" cy="252" r="29" fill="#ffffff"/><circle cx="308" cy="252" r="29" fill="#ffffff"/><circle cx="204" cy="259" r="13" fill="#0B1220"/><circle cx="308" cy="259" r="13" fill="#0B1220"/><path d="M214 316 Q256 342 298 316" fill="none" stroke="#ffffff" stroke-width="14" stroke-linecap="round"/></g></g>
-  <rect class="bubble" x="80" y="536" width="274" height="112" rx="12"/>
-  <text class="t msg" x="96" y="560">本周 rust 榜里的 AI 项目：</text>
-  <text class="t small" x="96" y="584">1. rust-lang/rust ★99.1k (+305)</text>
-  <text class="t small" x="96" y="606">2. tauri-apps/tauri ★88.2k (+410)</text>
-  <text class="t small muted" x="96" y="630">回复「收藏 1」即可收藏并同步 star</text>
-
-  <text class="t small muted" x="210" y="666" text-anchor="middle">全程在微信内完成，无需安装企业微信</text>
+  <text class="t small muted" x="210" y="656" text-anchor="middle">全程在微信内完成，无需安装企业微信</text>
 </svg>

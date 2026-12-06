@@ -45,7 +45,8 @@ function isCandidate(value: unknown): value is CachedCandidate {
     typeof c.htmlUrl === 'string' &&
     typeof c.matchedTheme === 'string' &&
     typeof c.score === 'number' &&
-    (c.description === null || typeof c.description === 'string')
+    (c.description === null || typeof c.description === 'string') &&
+    (c.summaryZh === undefined || typeof c.summaryZh === 'string')
   );
 }
 

@@ -13,8 +13,8 @@ import {
  * 品牌化每日简报邮件：内联样式 + table 布局 + 无外链图片/追踪像素。
  * 邮件展示订阅者条数设置内的全部条目（不套用企微的 1900 字节截断）。
  *
- * 视觉：浅色纸面（白底 + 近黑正文 + 克制蓝强调），接近 ChatGPT 邮件的克制感。
- * 网页面板仍是深墨主题，这里刻意分开——邮件客户端普遍白底，深色块在收件箱里突兀。
+ * 视觉：浅灰纸面（浅灰底 + 同色系页眉 + 近黑正文 + 克制蓝强调），接近 ChatGPT 邮件的克制感。
+ * 网页面板仍是深墨主题，这里刻意分开——邮件客户端普遍浅底，深色块在收件箱里突兀。
  * 邮件客户端不支持半透明与毛玻璃，所以全部用**实色**。声明 `color-scheme: light only`，
  * 避免系统深色模式把白底翻黑、导致近黑正文看不见。
  */
@@ -24,28 +24,28 @@ import {
  * 强调色取 `BRAND.colors.accent` 的蓝——白底上对比度 5.2:1，青色在白底几乎不可见。
  */
 const EMAIL = {
-  /** 页面底：浅灰，让白色卡片浮出来。 */
-  page: '#F5F6F8',
-  card: '#FFFFFF',
-  cardBorder: '#E5E7EB',
-  headerBg: '#FFFFFF',
-  /** 页眉腰封：白底纸面上的一条深色带，像书的腰封，给整封邮件定调。 */
-  band: '#18181B',
-  bandText: '#FFFFFF',
-  bandMuted: '#A1A1AA',
+  /** 页面底：浅灰，让浅灰卡片浮出来；不要用纯白，收件箱里会和背景连成一片。 */
+  page: '#E4E7EC',
+  card: '#F5F6F8',
+  cardBorder: '#D5D9E0',
+  headerBg: '#F5F6F8',
+  /** 页眉腰封：浅灰底 + 深色字，和正文同一张纸，不再用黑条把页眉切开。 */
+  band: '#E9ECF1',
+  bandText: '#18181B',
+  bandMuted: '#5F6673',
   text: '#18181B',
   /** 条目简介：比标题暗一档，读起来有层次但不费劲。 */
   summary: '#52525B',
   muted: '#71717A',
   faint: '#A1A1AA',
   accent: BRAND.colors.accent,
-  divider: '#ECEEF1',
-  pillBg: '#F4F4F5',
-  pillBorder: '#E4E4E7',
+  divider: '#DDE1E7',
+  pillBg: '#FFFFFF',
+  pillBorder: '#DDE1E7',
   pillText: '#52525B',
   growthBg: '#ECFDF5',
   growthText: '#047857',
-  abstractBg: '#F4F4F5',
+  abstractBg: '#E9ECF1',
   abstractText: '#3F3F46',
 } as const;
 
@@ -101,7 +101,9 @@ function renderItemHtml(
   last: boolean,
 ): string {
   const url = item.htmlUrl || `https://github.com/${item.fullName}`;
-  const summary = item.summary?.trim();
+  // 邮件正文和面板共用两句推荐；旧快照只有 28 字 summary 时照样能发。
+  const summary = item.long?.trim() || item.summary?.trim();
+  const fit = item.fit?.trim();
   const meta = [
     `★ ${formatNumber(item.stars)}`,
     item.starsDelta > 0 ? `+${formatNumber(item.starsDelta)}` : null,
@@ -117,6 +119,7 @@ function renderItemHtml(
       <span style="color:${EMAIL.muted};font-size:11px;"> ${meta}</span>
     </div>
     ${summary ? `<div style="margin-top:2px;font-size:12px;line-height:1.55;color:${EMAIL.summary};">${escapeHtml(summary)}</div>` : ''}
+    ${fit ? `<div style="margin-top:2px;font-size:11px;line-height:1.5;color:${EMAIL.muted};">适合：${escapeHtml(fit)}</div>` : ''}
   </td>
 </tr>`;
 }
@@ -237,11 +240,13 @@ export function renderDigestEmail(input: DigestEmailInput): RenderedEmail {
       ]
         .filter((part): part is string => part !== null)
         .join(' · ');
-      const summary = item.summary?.trim();
+      const summary = item.long?.trim() || item.summary?.trim();
+      const fit = item.fit?.trim();
       return [
         `${index + 1}. ${item.fullName}（${meta}）`,
         item.htmlUrl || `https://github.com/${item.fullName}`,
         ...(summary ? [summary] : []),
+        ...(fit ? [`适合：${fit}`] : []),
         '',
       ];
     }),
@@ -322,7 +327,7 @@ function renderEmailDocument(input: {
     <td align="center">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:${BRAND.maxWidth}px;background:${EMAIL.card};border:1px solid ${EMAIL.cardBorder};border-radius:14px;">
         <tr>
-          <td style="background:${EMAIL.headerBg};border-bottom:1px solid ${EMAIL.cardBorder};border-radius:14px 14px 0 0;padding:12px 16px;">
+          <td style="background:${EMAIL.headerBg};border-radius:14px 14px 0 0;padding:12px 16px;">
             <div style="font-size:17px;font-weight:700;letter-spacing:.2px;">${BRAND.name}</div>
             <div style="margin-top:2px;font-size:12px;color:${EMAIL.muted};">${escapeHtml(input.subtitle)}</div>
           </td>

@@ -4,7 +4,7 @@ import { kvCache } from '../db/schema.js';
 import { shanghaiToday } from './time.js';
 import { filterByDirections, directionByAlias } from './directions.js';
 import { loadAbstractSafe } from './abstract.js';
-import { loadRepoShortSummaries, loadRepoSummaries } from './repo-summary.js';
+import { loadRepoLongSummaries, loadRepoShortSummaries, loadRepoSummaries } from './repo-summary.js';
 
 /**
  * 每日快照：一天只构建一次，企微与邮件两个渠道共用（一轮模型）。
@@ -34,6 +34,10 @@ export interface DigestSnapshotItem {
   summary?: string;
   /** 卡片标题专用的完整短句（≤18 个汉字）；生成失败时缺省。 */
   short?: string;
+  /** 公开页/邮件用的两句推荐（50–65 字）；生成失败时缺省，渲染回退 summary。 */
+  long?: string;
+  /** 「适合谁」标签（5–11 字，不含「适合：」前缀）；生成失败时缺省。 */
+  fit?: string;
   /** 卡片 description 的独立文案；目前只有联想条目用（标题放理由，正文放仓库描述）。 */
   cardDescription?: string;
 }
@@ -226,6 +230,40 @@ async function loadShortsSafe(
   return merged;
 }
 
+async function loadLongsOnce(
+  items: ShortSource[],
+): Promise<Map<string, { long: string; fit: string }>> {
+  try {
+    return await loadRepoLongSummaries(items);
+  } catch (err) {
+    // 公开页/邮件回退到 28 字 summary；快照本身绝不能因此失败。
+    console.error('snapshot long summaries failed (degrade to summary):', err);
+    return new Map();
+  }
+}
+
+async function loadLongsSafe(
+  items: DigestSnapshotItem[],
+  summaries: Map<string, string>,
+): Promise<Map<string, { long: string; fit: string }>> {
+  const withSummary = items
+    .filter((item) => (summaries.get(item.fullName) ?? '').trim() !== '')
+    .map((item) => ({
+      fullName: item.fullName,
+      zh: summaries.get(item.fullName) as string,
+      description: item.description,
+      topics: item.topics,
+    }));
+  if (withSummary.length === 0) return new Map();
+  const merged = await loadLongsOnce(withSummary);
+  // 模型漏条目/单批失败：对缺口再补一轮，避免整页全是 28 字旧文案。
+  const missing = withSummary.filter((item) => !merged.has(item.fullName));
+  if (missing.length === 0) return merged;
+  const retried = await loadLongsOnce(missing);
+  for (const [fullName, value] of retried) merged.set(fullName, value);
+  return merged;
+}
+
 function isSnapshot(value: unknown): value is DigestSnapshot {
   if (!value || typeof value !== 'object') return false;
   const snapshot = value as Partial<DigestSnapshot>;
@@ -317,10 +355,18 @@ async function buildSnapshot(
     const zh = summaries.get(item.fullName);
     if (zh !== undefined) item.summary = zh;
   }
-  const shorts = await loadShortsSafe(items, summaries);
+  const [shorts, longs] = await Promise.all([
+    loadShortsSafe(items, summaries),
+    loadLongsSafe(items, summaries),
+  ]);
   for (const item of items) {
     const short = shorts.get(item.fullName);
     if (short !== undefined) item.short = short;
+    const long = longs.get(item.fullName);
+    if (long !== undefined) {
+      item.long = long.long;
+      item.fit = long.fit;
+    }
   }
   const previousAbstracts = await loadPreviousAbstracts(date);
   const abstract = await loadAbstractSafe(items, summaries, previousAbstracts);

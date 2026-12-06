@@ -5,25 +5,25 @@
       .muted { fill: #656d76; }
       .green { fill: #1a7f37; }
       .link { fill: #2563EB; }
-      .card { fill: #ffffff; stroke: #d0d7de; stroke-width: 1; }
+      .card { fill: #F5F6F8; stroke: #D5D9E0; stroke-width: 1; }
     </style>
   </defs>
 
-  <rect width="660" height="720" fill="#f6f8fa"/>
+  <rect width="660" height="720" fill="#E4E7EC"/>
 
   <!-- 邮件卡片 -->
   <rect class="card" x="30" y="24" width="600" height="672" rx="12"/>
 
-  <!-- 品牌头 -->
-  <rect x="30" y="24" width="600" height="88" rx="12" fill="#0B1220"/>
-  <rect x="30" y="80" width="600" height="32" fill="#0B1220"/>
-  <text class="t" x="56" y="64" font-size="20" font-weight="700" style="fill:#ffffff">GitHub 热榜</text>
-  <text class="t" x="56" y="88" font-size="13" style="fill:#b1bac4">每日简报</text>
-  <text class="t" x="604" y="88" font-size="12.5" style="fill:#b1bac4" text-anchor="end">2026-10-25 · 北京时间</text>
+  <!-- 品牌头：和正文同一张浅灰纸，不再用黑条切开 -->
+  <rect x="30" y="24" width="600" height="88" rx="12" fill="#E9ECF1"/>
+  <rect x="30" y="80" width="600" height="32" fill="#E9ECF1"/>
+  <text class="t" x="56" y="64" font-size="20" font-weight="700" style="fill:#18181B">GitHub 热榜</text>
+  <text class="t" x="56" y="88" font-size="13" style="fill:#5F6673">每日简报</text>
+  <text class="t" x="604" y="88" font-size="12.5" style="fill:#5F6673" text-anchor="end">2026-10-25 · 北京时间</text>
 
   <!-- 问候 + 概览 -->
   <text class="t" x="56" y="146" font-size="15">你好，这是今天的 GitHub 热榜简报。</text>
-  <rect x="56" y="162" width="548" height="60" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+  <rect x="56" y="162" width="548" height="60" rx="8" fill="#E9ECF1" stroke="#D5D9E0" stroke-width="1"/>
   <text class="t muted" x="72" y="186" font-size="13">今天的榜单集中在 AI 工具与开发效率上，</text>
   <text class="t muted" x="72" y="206" font-size="13">TypeScript 与 Rust 项目增长最明显。</text>
 
@@ -58,7 +58,7 @@
   <text class="t muted" x="56" y="556" font-size="12">……（按设置的条数展示，最多 20 条，不截断）</text>
 
   <!-- 页脚 -->
-  <line x1="56" y1="580" x2="604" y2="580" stroke="#d0d7de" stroke-width="1"/>
+  <line x1="56" y1="580" x2="604" y2="580" stroke="#DDE1E7" stroke-width="1"/>
   <text class="t link" x="56" y="608" font-size="12.5">调整推送时间 / 频率</text>
   <text class="t muted" x="196" y="608" font-size="12.5">·</text>
   <text class="t link" x="210" y="608" font-size="12.5">退订</text>

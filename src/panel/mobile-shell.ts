@@ -50,8 +50,11 @@ export const MOBILE_CSS = `
   .tags{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:7px;line-height:1.2;}
   .tag{display:inline-block;font-size:11px;color:var(--ink);background:#eef2ff;border:2px solid var(--ink);padding:1px 5px;}
   .tags .tag:nth-child(2){background:#fdf3d0;}
-  /* 中文简介是标题：15px 两行封顶，和头像 60px 同高，卡片高度稳定 */
-  .headline{font-size:15px;font-weight:600;line-height:1.35;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;}
+  /* 中文简介是标题：4 行封顶，容纳两句推荐（50–65 字）；旧快照 28 字只占 2 行 */
+  .headline{font-size:14px;font-weight:600;line-height:1.4;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;}
+  /* 「适合谁」单独一行：虚线边框和分类标签区分开，不跟仓库名抢首行宽度 */
+  .fit-line{margin-top:6px;}
+  .tag.fit{font-size:11px;color:var(--muted);background:transparent;border:2px dashed var(--muted);padding:0 5px;}
   .meta{font-size:11px;margin:0;display:flex;gap:10px;flex:none;line-height:1.2;}
   .meta .up{color:var(--red);}
   .anchor{flex:none;width:60px;height:60px;border:2px solid var(--ink);image-rendering:pixelated;background:#f4f1ea;}
@@ -142,12 +145,18 @@ export const MOBILE_CSS = `
   .rr-desc{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
   .rr-meta{flex:none;font-size:10px;color:var(--muted);}
   .start .daylabel{margin:12px 0 6px;}
-  /* 本周值得读：一行一条，标题去原文、右侧去讨论页 */
-  .read-list{padding:0 12px;margin-bottom:4px;}
-  .read-row{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px dashed #ddd;}
-  .read-row:last-child{border-bottom:0;}
-  .read-main{flex:1;min-width:0;font-size:12px;color:var(--ink);text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-  .read-talk{flex:none;font-size:10px;color:var(--muted);text-decoration:none;}
+  /* 本周值得读：横向卡片，左右滑；标题/摘要完整换行，不截断 */
+  .reads-block{margin:2px 0 14px;}
+  .read-list{display:flex;gap:8px;padding:2px 12px 10px;overflow-x:auto;scroll-snap-type:x mandatory;
+    -webkit-overflow-scrolling:touch;scrollbar-width:none;}
+  .read-list::-webkit-scrollbar{display:none;}
+  .read-row{flex:0 0 min(78%,280px);display:flex;flex-direction:column;justify-content:space-between;gap:6px;
+    padding:8px;background:#fff;border:2px solid var(--ink);box-shadow:3px 3px 0 var(--ink);scroll-snap-align:start;}
+  .read-main{min-width:0;font-size:12px;line-height:1.5;}
+  .read-title{color:var(--ink);text-decoration:none;font-weight:600;white-space:normal;overflow-wrap:anywhere;}
+  .read-abs{font-size:11px;line-height:1.45;color:var(--muted);margin-top:2px;white-space:normal;overflow-wrap:anywhere;}
+  .read-talk{font-size:10px;color:var(--muted);text-decoration:none;}
+  .read-hint{font-size:10px;color:var(--muted);text-align:right;padding:0 12px;margin-top:-4px;}
   /* 换一批 */
   .shuffle-btn{display:block;width:calc(100% - 24px);margin:0 12px 6px;padding:10px;background:#fff;color:var(--ink);
     border:2px solid var(--ink);box-shadow:3px 3px 0 var(--ink);font:600 12px/1.4 inherit;font-family:inherit;cursor:pointer;}
@@ -259,6 +268,7 @@ export const MOBILE_CSS = `
   .form-note{font-size:11px;color:var(--muted);line-height:1.55;margin:2px 0 8px;}
   .info label{display:block;font-size:12px;color:var(--muted);margin:8px 0;}
   .info input{display:block;width:100%;margin-top:4px;padding:7px;border:2px solid var(--ink);font-family:inherit;font-size:13px;background:#fff;color:var(--ink);}
+  .info select{display:block;width:100%;margin-top:4px;padding:7px;border:2px solid var(--ink);font-family:inherit;font-size:13px;background:#fff;color:var(--ink);appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--ink) 50%),linear-gradient(135deg,var(--ink) 50%,transparent 50%);background-position:calc(100% - 16px) 50%,calc(100% - 11px) 50%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;}
   .info button,.info .link{display:inline-block;margin-top:10px;padding:8px 12px;background:var(--ink);color:#fff;border:2px solid var(--ink);font-size:12px;font-family:inherit;cursor:pointer;text-decoration:none;}
   .info button.wide,.info .link.wide{display:block;width:100%;text-align:center;}
   .info .link.wide{background:#fff;color:var(--ink);}

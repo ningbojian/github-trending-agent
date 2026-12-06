@@ -43,6 +43,11 @@ export interface CachedCandidate {
    */
   language?: string | null;
   topics?: string[];
+  /**
+   * 仓库中文简介（构建联想时顺手生成并缓存）。
+   * 面板和企微卡片优先显示它；旧归档没有这个字段也能正常读。
+   */
+  summaryZh?: string;
 }
 
 function isCandidate(value: unknown): value is CachedCandidate {
@@ -59,6 +64,7 @@ function isCandidate(value: unknown): value is CachedCandidate {
   // 新字段可选，但出现时必须形状正确——脏数据不当候选
   if (c.language !== undefined && c.language !== null && typeof c.language !== 'string') return false;
   if (c.topics !== undefined && (!Array.isArray(c.topics) || !c.topics.every((t) => typeof t === 'string'))) return false;
+  if (c.summaryZh !== undefined && typeof c.summaryZh !== 'string') return false;
   return true;
 }
 

@@ -41,6 +41,7 @@ vi.mock('../src/db/client', () => ({
 }));
 
 import {
+  clearFeedback,
   composeSignals,
   dominantSignals,
   emptySignals,
@@ -338,6 +339,22 @@ describe('recordFeedback', () => {
     await expect(
       recordFeedback('u1', 'like', [candidate('a/1', 'go')], NOW),
     ).rejects.toThrow();
+  });
+});
+
+describe('clearFeedback', () => {
+  it('写空事件窗口，不删收藏，也不动其它 key', async () => {
+    await clearFeedback('u1', NOW);
+
+    expect(dbMock.insertValues).toHaveLength(1);
+    const row = dbMock.insertValues[0] as {
+      key: string;
+      value: { events: FeedbackEvent[] };
+      expiresAt: Date;
+    };
+    expect(row.key).toBe('taste:u1');
+    expect(row.value.events).toEqual([]);
+    expect(row.expiresAt.getTime() - NOW.getTime()).toBe(FEEDBACK_TTL_MS);
   });
 });
 

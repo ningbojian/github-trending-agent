@@ -31,7 +31,7 @@ Deployment and integration steps: [docs/deploy.md](docs/deploy.md).
 
 ![Data flow: scheduled scrape → storage → daily snapshot (one model round) → WeCom and email channels](docs/assets/flow.svg)
 
-In one sentence: **scraping and translation happen once, and both channels share the same daily snapshot**—WeCom truncates at 1900 bytes (the text body caps at 2048), email does not; personalization only selects different rows in memory by preference and does not call the model again.
+In one sentence: **scraping and translation happen once, and both channels share the same daily snapshot**—each item carries an ≤18-char short summary for WeCom card titles and a 40–70-char long summary plus a 「适合：…」 line for the H5 panel and email; WeCom truncates at 1900 bytes (the text body caps at 2048), email does not; personalization only selects different rows in memory by preference and does not call the model again.
 
 ## Usage (WeCom)
 
@@ -105,14 +105,14 @@ Details and the “bump `parse:v1` whenever `buildPrompt` changes” rule: [docs
 ## Two delivery channels
 
 - **WeCom member + WeChat plugin (main path)**: users scan the “join enterprise” code to become a member, enable the WeCom plugin in WeChat, and send “hello” to enable subscription; afterwards they receive digests in personal WeChat and can reply to chat. No WeCom app installation required. Unverified enterprises have about 100 member slots; after verification (sole proprietorships can apply), capacity follows the console limit; slot gating uses `WECOM_ACCEPTING` / `WECOM_MEMBER_LIMIT`.
-- **Email (fallback)**: the email entry on the `/api/join` landing page → double opt-in → receives the same digest at a fixed time daily (**no truncation**, forwardable, unsubscribe/change frequency). Suitable for people who do not want to join the enterprise or when slots are full; digest only, no chat. The email uses a **light paper skin** (white card, near-black body text, restrained blue accent) with a dark “belly band” header, and declares `color-scheme: light only` so system dark mode cannot flip the white background; the H5 mobile panel shares the light pixel style, and a few rounded corners in email are only a visual convention of mail clients (unrelated to spam filtering). **Email captures no clicks and carries no association cards**.
+- **Email (fallback)**: the email entry on the `/api/join` landing page → double opt-in → receives the same digest at a fixed time daily (**no truncation**, forwardable, unsubscribe/change frequency). Suitable for people who do not want to join the enterprise or when slots are full; digest only, no chat. The email uses a **light-gray paper skin** (light-gray outer background, a card in the same color family, near-black body text, restrained blue accent) with a matching header instead of a dark bar that splits the header from the body, and declares `color-scheme: light only` so system dark mode cannot flip the light background; the H5 mobile panel shares the light pixel style, and a few rounded corners in email are only a visual convention of mail clients (unrelated to spam filtering). **Email captures no clicks and carries no association cards**.
 - Thresholds and DNS configuration (Resend + custom domain, no ICP filing required) are in [docs/deploy.md](docs/deploy.md) section 9.
 
 The landing page puts **WeCom first and email second** by default; the email entry is always visible above the fold. When WeCom slots are full (`WECOM_ACCEPTING=false` or the member limit is reached) **the two cards swap places**: email moves first and is marked “recommended”, while the WeCom card keeps its fallback copy:
 
 ![Landing page: WeCom card first normally; email card moves first and is marked recommended when slots are full](docs/assets/join-page.svg)
 
-Email digest layout (light paper skin + dark belly-band header, daily overview, item cards, footer settings/unsubscribe links):
+Email digest layout (light-gray paper skin + matching header, daily overview, item cards, footer settings/unsubscribe links):
 
 ![Email digest: brand header, daily overview, item cards, unsubscribe links](docs/assets/email-digest.svg)
 
@@ -132,10 +132,10 @@ So: **users do not need to and should not paste their own token into chat**—bi
 Only three required settings:
 
 ```bash
-LLM_PROVIDER=deepseek        # see table below
-LLM_API_KEY=sk-...           # provider key
-LLM_MODEL=deepseek-chat      # model ID
-# LLM_BASE_URL=              # optional: override built-in endpoint or use a self-hosted/proxy gateway
+LLM_PROVIDER=opencode        # see table below
+LLM_API_KEY=...              # OpenCode Go key
+LLM_MODEL=deepseek-v4.1-flash
+# LLM_BASE_URL=              # empty for the Go subscription; https://opencode.ai/inference/openai/v1 for pay-as-you-go
 ```
 
 | `LLM_PROVIDER` | Built-in endpoint | Common model examples |
@@ -156,9 +156,10 @@ LLM_MODEL=deepseek-chat      # model ID
 | `custom` | Specified by `LLM_BASE_URL` (**required**) | Any OpenAI-compatible gateway |
 
 - Provider names are case-insensitive and trimmed; setting `LLM_BASE_URL` **overrides** the built-in endpoint (no code change when switching proxies).
+- Production runs `opencode` + `deepseek-v4.1-flash` (OpenCode Go subscription). Direct `deepseek` is a separate optional provider with higher pay-as-you-go pricing and is not the recommended default.
 - `opencode` uses an [OpenCode Console](https://opencode.ai/console/login) key: leave `LLM_BASE_URL` empty for the Go subscription ($10/month); set it to `https://opencode.ai/inference/openai/v1` for pay-as-you-go. This gateway only offers chat/completions, and the code pins the `.chatModel()` entry.
 - **Interactive replies use the user's own key** (configured with “设置模型”, stored AES-256-GCM encrypted): without one the bot does **rule parsing only** — it does not even read the shared parse cache — and makes zero model calls. Daily digests and the daily snapshot still run on the operator's key, so cost does not grow with chat volume.
-- Only structured output and short text generation are used: a cheaper model is sufficient; `REPO_SUMMARY_MODE=off` disables only **repo summary** generation (summaries fall back to truncated English descriptions). The daily snapshot still makes one Abstract call, so this is one call per day rather than zero cost.
+- Only structured output and short text generation are used: a cheaper model is sufficient; `REPO_SUMMARY_MODE=off` disables **short summaries, long summaries and the “fit” line** (all three fall back to truncated English descriptions; already-cached ones still render). The daily snapshot still makes one Abstract call, so this is one call per day rather than zero cost.
 - After switching, check Vercel logs for `[llm] provider=… model=… input_tokens=… output_tokens=…`. Token usage from interactive replies and the tool loop accumulates into `agent_runs.input_tokens / output_tokens` and is summed by `/api/metrics`; **snapshot model calls run outside the trace context** (once per day), so they are not in those columns — the dashboard's token count covers interactive usage. Any LLM failure only degrades gracefully (search falls back to regex parsing, summaries omitted).
 
 **Deployment and integration**: see [docs/deploy.md](docs/deploy.md).

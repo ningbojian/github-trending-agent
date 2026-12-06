@@ -11,6 +11,7 @@ const hoisted = vi.hoisted(() => ({
     topicBoost: new Map<string, number>(),
     suppressed: new Set<string>(),
   })),
+  loadRepoSummaries: vi.fn(async () => new Map<string, string>()),
   readSubscription: vi.fn(async () => null as unknown),
   loadCooccurringRepos: vi.fn(async () => [] as unknown[]),
   selectCalls: 0,
@@ -50,6 +51,11 @@ vi.mock('../src/agent/taste', async (importOriginal) => {
 vi.mock('../src/agent/subscription-store', () => ({
   readSubscription: hoisted.readSubscription,
 }));
+// 中文简介：测试只关心「最终 3 条带没带 summaryZh」，不让它去碰真实 DB/模型。
+vi.mock('../src/agent/repo-summary', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/agent/repo-summary.js')>();
+  return { ...actual, loadRepoSummaries: hoisted.loadRepoSummaries };
+});
 vi.mock('../src/agent/cooccurrence', () => ({
   loadCooccurringRepos: hoisted.loadCooccurringRepos,
 }));
@@ -106,6 +112,8 @@ beforeEach(() => {
     topicBoost: new Map<string, number>(),
     suppressed: new Set<string>(),
   });
+  hoisted.loadRepoSummaries.mockReset();
+  hoisted.loadRepoSummaries.mockResolvedValue(new Map<string, string>());
   hoisted.readSubscription.mockReset();
   hoisted.readSubscription.mockResolvedValue(null);
   hoisted.reposRows = [];
@@ -390,6 +398,47 @@ describe('buildAssociations — 省钱链路', () => {
 
     // 池里 Rust 在前，但 Go 有正向口味信号 → 排到第一
     expect(result.map((c) => c.fullName)).toEqual(['o/agent-go', 'o/agent-rust']);
+  });
+
+  it('最终候选带中文简介并随缓存写入；英文兜底不算', async () => {
+    hoisted.favRows = [{ fullName: 'o/agent-anchor', createdAt: now }];
+    hoisted.reposRows = [
+      {
+        fullName: 'o/agent-one',
+        description: 'agent runtime',
+        stars: 5000,
+        htmlUrl: 'https://github.com/o/agent-one',
+        language: 'TypeScript',
+        topics: ['agent'],
+      },
+      {
+        fullName: 'o/agent-two',
+        description: 'agent toolbox',
+        stars: 5000,
+        htmlUrl: 'https://github.com/o/agent-two',
+        language: 'TypeScript',
+        topics: ['agent'],
+      },
+    ];
+    hoisted.loadRepoSummaries.mockResolvedValue(
+      new Map([
+        ['o/agent-one', 'Agent 运行时'],
+        // 模型失败时的英文截断兜底：不能当成中文简介
+        ['o/agent-two', 'agent toolbox for…'],
+      ]),
+    );
+
+    const result = await buildAssociations('u1', { now, limit: 3 });
+
+    expect(result.find((c) => c.fullName === 'o/agent-one')?.summaryZh).toBe('Agent 运行时');
+    expect(result.find((c) => c.fullName === 'o/agent-two')?.summaryZh).toBeUndefined();
+    expect(hoisted.cacheWrite).toHaveBeenCalledWith(
+      'u1',
+      expect.arrayContaining([
+        expect.objectContaining({ fullName: 'o/agent-one', summaryZh: 'Agent 运行时' }),
+      ]),
+      now,
+    );
   });
 
   it('用户说过「少看」的方向会写进重排 prompt', async () => {

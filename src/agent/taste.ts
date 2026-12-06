@@ -302,12 +302,31 @@ export async function recordFeedback(
 }
 
 /**
+ * 清空「感兴趣 / 不感兴趣」窗口。
+ *
+ * 收藏不动：收藏是内容，不是口味设置；「重置口味」只该忘掉点过的红心。
+ * 写空列表而不是删 key——读路径本来就容忍空窗口，少一条分支。
+ */
+export async function clearFeedback(userid: string, now: Date = new Date()): Promise<void> {
+  await db()
+    .insert(kvCache)
+    .values({
+      key: feedbackKey(userid),
+      value: { events: [] },
+      expiresAt: new Date(now.getTime() + FEEDBACK_TTL_MS),
+    })
+    .onConflictDoUpdate({
+      target: kvCache.key,
+      set: { value: sql`excluded.value`, expiresAt: sql`excluded.expires_at` },
+    });
+}
+
+/**
  * 从反馈事件还原「每张卡」的状态（仓库名小写 → like/dislike）。
  *
  * 只认恰好点了一个仓库的事件：批量反馈的权重是按整批语言/话题算的，
  * 拆到单个仓库会失真；后发生的事件覆盖先发生的。
- */
-export function feedbackByRepo(events: FeedbackEvent[]): Map<string, FeedbackKind> {
+ */export function feedbackByRepo(events: FeedbackEvent[]): Map<string, FeedbackKind> {
   const map = new Map<string, FeedbackKind>();
   for (const event of events) {
     const repos = event.repos ?? [];

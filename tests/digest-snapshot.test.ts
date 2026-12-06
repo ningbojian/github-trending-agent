@@ -71,6 +71,15 @@ const shortState = vi.hoisted(() => ({
   calls: [] as string[][],
 }));
 
+const longState = vi.hoisted(() => ({
+  longs: new Map<string, { long: string; fit: string }>(),
+  /** 首次调用故意遗漏、之后恢复。 */
+  missFirstCallFor: new Set<string>(),
+  /** 整批抛错：快照必须降级到 28 字 summary，而不是构建失败。 */
+  fail: false,
+  calls: [] as string[][],
+}));
+
 vi.mock('../src/agent/repo-summary', () => ({
   loadRepoSummaries: async (items: Array<{ fullName: string }>) => {
     summaryState.calls.push(items.map((item) => item.fullName));
@@ -103,6 +112,20 @@ vi.mock('../src/agent/repo-summary', () => ({
       }
       const short = shortState.shorts.get(item.fullName);
       if (short !== undefined) out.set(item.fullName, short);
+    }
+    return out;
+  },
+  loadRepoLongSummaries: async (items: Array<{ fullName: string }>) => {
+    longState.calls.push(items.map((item) => item.fullName));
+    if (longState.fail) throw new Error('long batch failed');
+    const out = new Map<string, { long: string; fit: string }>();
+    for (const item of items) {
+      if (longState.missFirstCallFor.has(item.fullName)) {
+        longState.missFirstCallFor.delete(item.fullName);
+        continue;
+      }
+      const value = longState.longs.get(item.fullName);
+      if (value !== undefined) out.set(item.fullName, value);
     }
     return out;
   },
@@ -168,6 +191,10 @@ beforeEach(() => {
   shortState.shorts = new Map();
   shortState.missFirstCallFor = new Set();
   shortState.calls = [];
+  longState.longs = new Map();
+  longState.missFirstCallFor = new Set();
+  longState.fail = false;
+  longState.calls = [];
 });
 
 describe('getDailySnapshot', () => {
@@ -223,6 +250,84 @@ describe('getDailySnapshot', () => {
 
     expect(snapshot?.items[0].short).toBe('第一个项目');
     expect(shortState.calls).toHaveLength(2);
+  });
+
+  it('为有摘要的条目附上两句推荐和「适合谁」，没有摘要的不请求', async () => {
+    const long =
+      '把仓库的中文简介整理成两句推荐文案，帮助用户判断值不值得打开。第二句补充适用人群和具体使用场景，避免空话和营销词。';
+    dbState.executeRows = [row('a/one'), row('b/two')];
+    summaryState.summaries.set('a/one', '第一个项目。');
+    longState.longs.set('a/one', { long, fit: '独立开发者' });
+
+    const snapshot = await getDailySnapshot(NOW);
+
+    expect(snapshot?.items[0].long).toBe(long);
+    expect(snapshot?.items[0].fit).toBe('独立开发者');
+    expect(snapshot?.items[1].long).toBeUndefined();
+    // 没摘要的条目连 long 请求都不发：省 token，也避免生成无源文案。
+    expect(longState.calls).toEqual([['a/one']]);
+  });
+
+  it('两句推荐批次失败时降级到 28 字 summary，快照本身仍然生成', async () => {
+    dbState.executeRows = [row('a/one')];
+    summaryState.summaries.set('a/one', '第一个项目。');
+    longState.fail = true;
+
+    const snapshot = await getDailySnapshot(NOW);
+
+    expect(snapshot?.items[0].summary).toBe('第一个项目。');
+    expect(snapshot?.items[0].long).toBeUndefined();
+    expect(snapshot?.items[0].fit).toBeUndefined();
+  });
+
+  it('两句推荐漏条目时重试一次，避免公开页只剩旧文案', async () => {
+    const long =
+      '把仓库的中文简介整理成两句推荐文案，帮助用户判断值不值得打开。第二句补充适用人群和具体使用场景，避免空话和营销词。';
+    dbState.executeRows = [row('a/one')];
+    summaryState.summaries.set('a/one', '第一个项目。');
+    longState.longs.set('a/one', { long, fit: '独立开发者' });
+    longState.missFirstCallFor.add('a/one');
+
+    const snapshot = await getDailySnapshot(NOW);
+
+    expect(snapshot?.items[0].long).toBe(long);
+    expect(longState.calls).toHaveLength(2);
+  });
+
+  it('旧快照没有 long/fit 字段：直接读取仍有效，不触发重建', async () => {
+    dbState.executeRows = [row('a/one')];
+    dbState.cacheRows = [
+      {
+        key: 'digest-snapshot:2026-10-25',
+        value: {
+          date: '2026-10-25',
+          dataDate: '2026-10-25',
+          abstract: '旧快照。',
+          items: [
+            {
+              fullName: 'a/one',
+              description: null,
+              topics: [],
+              language: 'typescript',
+              stars: 1,
+              starsDelta: 1,
+              isNew: false,
+              htmlUrl: 'https://github.com/a/one',
+              summary: '旧文案。',
+            },
+          ],
+        },
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      },
+    ];
+
+    const snapshot = await getDailySnapshot(NOW);
+
+    expect(snapshot?.items[0].summary).toBe('旧文案。');
+    expect(snapshot?.items[0].long).toBeUndefined();
+    expect(dbState.executeCalls).toBe(1);
+    expect(summaryState.calls).toEqual([]);
+    expect(longState.calls).toEqual([]);
   });
 
   it('确实拿不到简介时给一个完整兜底，绝不留空描述', async () => {

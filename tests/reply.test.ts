@@ -19,6 +19,7 @@ const searchMock = vi.hoisted(() => ({
 
 const summaryMock = vi.hoisted(() => ({
   loadRepoSummaries: vi.fn(),
+  loadRepoShortSummaries: vi.fn(),
 }));
 
 const userLlmMock = vi.hoisted(() => ({
@@ -61,6 +62,7 @@ vi.mock('../src/agent/search', () => ({
 
 vi.mock('../src/agent/repo-summary', () => ({
   loadRepoSummaries: summaryMock.loadRepoSummaries,
+  loadRepoShortSummaries: summaryMock.loadRepoShortSummaries,
 }));
 
 vi.mock('../src/agent/user-llm', () => ({
@@ -188,6 +190,8 @@ beforeEach(() => {
   searchMock.searchTrending.mockResolvedValue([]);
   summaryMock.loadRepoSummaries.mockReset();
   summaryMock.loadRepoSummaries.mockResolvedValue(new Map());
+  summaryMock.loadRepoShortSummaries.mockReset();
+  summaryMock.loadRepoShortSummaries.mockResolvedValue(new Map());
   // 默认「用户已配好自己的 Key」：既有用例都是「LLM 路径」的断言。
   userLlmMock.loadUserLlm.mockReset();
   userLlmMock.loadUserLlm.mockResolvedValue(USER_LLM);
@@ -893,6 +897,37 @@ describe('handleSearch 搜索结果卡片化', () => {
     expect(articles).toHaveLength(8);
     expect(String(apiMock.sendWeComText.mock.calls[0]?.[1])).toContain('只放了前 8 条');
     expect(digestMock.saveRecentResults.mock.calls[0]?.[1]).toHaveLength(8);
+  });
+
+  it('完整简介第一句超宽时，用单独生成的短句补标题尾部（不再只剩一行）', async () => {
+    apiMock.sendWeComNews.mockResolvedValue(undefined);
+    llmMock.generateObjectSafe.mockResolvedValue(makeQuery({ keywords: [] }));
+    const item = makeItem({
+      fullName: 'elementalsouls/Claude-BugHunter',
+      description: 'A Claude Code skill bundle for bug hunting',
+    });
+    searchMock.searchTrending.mockResolvedValue([item]);
+    summaryMock.loadRepoSummaries.mockResolvedValue(
+      new Map([[item.fullName, '用于漏洞挖掘与外部红队工作的 Claude Code 技能包']]),
+    );
+    summaryMock.loadRepoShortSummaries.mockResolvedValue(
+      new Map([[item.fullName, '漏洞挖掘与红队技能包']]),
+    );
+
+    await handleSearch(makeMsg({ content: 'claude 技能' }));
+
+    expect(summaryMock.loadRepoShortSummaries).toHaveBeenCalledWith(
+      [
+        {
+          fullName: item.fullName,
+          zh: '用于漏洞挖掘与外部红队工作的 Claude Code 技能包',
+          description: 'A Claude Code skill bundle for bug hunting',
+        },
+      ],
+      { kind: 'user', config: USER_LLM },
+    );
+    const articles = apiMock.sendWeComNews.mock.calls[0]?.[1] as Array<{ title: string }>;
+    expect(articles[0]?.title).toContain('｜漏洞挖掘与红队技能包');
   });
 
   it('卡片被拒 → 退回编号文本', async () => {

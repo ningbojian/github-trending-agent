@@ -6,14 +6,14 @@ import { takeKeyHint } from '../agent/key-hint.js';
 import { readLastRepo, rememberRepo } from '../agent/last-repo.js';
 import type { LlmChoice } from '../agent/llm.js';
 import { parseSearchQuery } from '../agent/parse-query.js';
-import { loadRepoSummaries } from '../agent/repo-summary.js';
+import { loadRepoShortSummaries, loadRepoSummaries } from '../agent/repo-summary.js';
 import { searchTrending, type SearchResultItem } from '../agent/search.js';
 import { loadUserLlm } from '../agent/user-llm.js';
 import { note, traceError } from '../obs/trace.js';
 import { tryAgentReply } from './agent-route.js';
 import { sendWeComNews, sendWeComText } from './api.js';
 import { buildSetKeyLink } from './llm-settings.js';
-import { NEWS_MAX_ARTICLES, buildNewsArticles } from './news.js';
+import { NEWS_MAX_ARTICLES, buildNewsArticles, deriveShort } from './news.js';
 import { saveRecentResults } from '../agent/digest.js';
 import { ABOUT_REPLY, OFF_TOPIC_REPLY } from './onboarding.js';
 import { routeToTools, findRepoRef } from './tool-route.js';
@@ -131,6 +131,26 @@ async function loadSummariesSafe(
     return await loadRepoSummaries(items, choice);
   } catch (err) {
     console.error('loadRepoSummaries failed (degrade to no-summary):', err);
+    traceError(err);
+    return new Map();
+  }
+}
+
+/**
+ * 卡片标题里的 ≤18 字短句。
+ *
+ * 只靠 `deriveShort(完整简介)` 会在「第一句超过 40 列」时直接放弃，
+ * 卡片就只剩仓库名一行——用户实测同一批里有的两行、有的一行。
+ * 这里补一次 `loadRepoShortSummaries`：缓存优先，缺的才用用户自己的 Key 生成。
+ */
+async function loadShortsSafe(
+  items: Array<{ fullName: string; zh: string; description: string | null }>,
+  choice: LlmChoice,
+): Promise<Map<string, string>> {
+  try {
+    return await loadRepoShortSummaries(items, choice);
+  } catch (err) {
+    console.error('loadRepoShortSummaries failed (degrade to no-short):', err);
     traceError(err);
     return new Map();
   }
@@ -269,6 +289,18 @@ export async function handleSearch(msg: InboundMessage): Promise<void> {
     // 搜索结果本质是「一批仓库 + 链接」：前 8 条用 news 卡片（与每日简报同一形态），
     // 比编号文本更直观。带「没找到关键词、退回总榜」的说明时不切卡片——那句话必须看得见。
     const shown = items.slice(0, NEWS_MAX_ARTICLES);
+    // 标题尾部短句单独生成：完整简介的第一句可能超宽，deriveShort 会直接放弃。
+    // 只补「自己拼不出短句」的条目，能拼出来的不再多调一次模型。
+    const shorts = await loadShortsSafe(
+      shown.flatMap((item) => {
+        const zh = summaries.get(item.fullName);
+        return zh === undefined || deriveShort(zh) !== ''
+          ? []
+          : [{ fullName: item.fullName, zh, description: item.description }];
+      }),
+      choice,
+    );
+    note('shorts', `${shorts.size}/${shown.length} 有卡片短句`);
     if (!retriedKeywords && shown.length > 0) {
       try {
         const byName = new Map(shown.map((item) => [item.fullName, item]));
@@ -286,6 +318,9 @@ export async function handleSearch(msg: InboundMessage): Promise<void> {
             isNew: item.isNew,
             language: item.language,
             summary: summaries.get(item.fullName),
+            short: shorts.get(item.fullName),
+            // 标题尾部用短句；卡片的 description 仍放完整简介（首篇大图卡会显示）。
+            cardDescription: summaries.get(item.fullName),
           })),
           { htmlUrlOf: linkOf },
         );

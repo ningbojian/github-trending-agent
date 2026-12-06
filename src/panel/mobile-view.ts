@@ -10,6 +10,7 @@ import { buildAuthorizeUrl } from '../github/oauth.js';
 import { loadBindingAuth } from '../github/stars.js';
 import { displayRepoName } from '../shared/repo-display.js';
 import { splitAssociationCard } from '../shared/association-card.js';
+import { looksChinese } from '../agent/repo-summary.js';
 import { pixelIcon, plantIcon } from './pixel-icons.js';
 import { signPixelRepo } from './pixel-sign.js';
 import { githubCatFooterH5 } from './github-cat.js';
@@ -22,12 +23,14 @@ import {
   favoriteNames,
   ensureRepoMeta,
   mobileAccount,
+  mobileArchiveSummaries,
   mobileFavorites,
   mobileFeedback,
   mobileObservation,
   mobileTrending,
   mobileWeeklyReads,
-  TRENDING_HEAD,
+  translateArchiveSummaries,
+  TRENDING_PAGE_SIZE,
   type MobileObservation,
   type MobileReadingItem,
   type MobileRepo,
@@ -137,7 +140,9 @@ function repoCard(
   // 红心只表示「点过没有」，不表示这个仓库本身好不好；收起也只是一种视觉状态。
   const kind = opts.feedback ? (ctx.feedback.get(repo.fullName.toLowerCase()) ?? null) : null;
   const collapsible = opts.collapsible !== false;
-  const description = repo.description?.trim() ?? '';
+  // 公开页/邮件/面板详情优先用两句推荐；旧快照没有 long 时回退 28 字 summary。
+  const description = repo.longDescription?.trim() || repo.description?.trim() || '';
+  const fit = repo.fitFor?.trim() ?? '';
   // 标签统一成「语言 + 这一页的语义」两个：热榜是语言、机会是语言+主题、
   // 收藏是语言+收藏。只显示一个的话，用户分不清「前端」是语言还是主题。
   const tags = [repo.language, opts.theme]
@@ -155,6 +160,11 @@ function repoCard(
   const headline = description !== ''
     ? `<div class="headline">${escapeHtml(description)}</div>`
     : `<div class="headline">${escapeHtml(shown)}</div>`;
+  // 「适合谁」比语言标签更贴决策前一秒的问题；单独一行，不挤进 topline，
+  // 否则窄屏下名字、语言、适合谁三样一起抢宽度，全都会被截断。
+  const fitLine = fit !== ''
+    ? `<div class="fit-line"><span class="tag fit">适合：${escapeHtml(fit)}</span></div>`
+    : '';
   const topline = `<div class="topline">${name}${tag}<div class="meta"><span>★ ${repo.stars.toLocaleString()}</span></div></div>`;
   // 收起态：只留一行「已收起 · 展开」，仓库名还在，用户知道藏的是谁。
   // 整行是按钮，点一下就地展开——不撤反馈信号，也不发请求。
@@ -173,6 +183,7 @@ function repoCard(
         <div class="body">
           ${topline}
           ${headline}
+          ${fitLine}
         </div>
         <img class="anchor" src="${ogUrl}" alt="" width="60" height="60" loading="lazy" decoding="async">
       </a>
@@ -224,6 +235,8 @@ interface OppPick {
   stars: number;
   language: string | null;
   label: string;
+  /** 卡片标题：中文简介；没有时用「相关方向」的中文占位。 */
+  description: string;
 }
 
 function oppPane(
@@ -263,7 +276,7 @@ function oppPane(
         <div class="list">${repoCard(
           {
             fullName: pick.fullName,
-            description: pick.label,
+            description: pick.description,
             stars: pick.stars,
             htmlUrl: pick.htmlUrl,
             language: pick.language,
@@ -555,13 +568,59 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
 
   // 首屏顶金币：窗口内归档里挑一个未领的项目（服务端锁定，前端只揭晓）。
   // 不局限今天——用户可能今天没发「机会」，但昨天/前天有归档，也该有游戏玩。
-  const firstUnclaimed = archives
-    .flatMap((a) => a.candidates)
-    .find((c) => !claimed.has(c.fullName));
+  const allCandidates = archives.flatMap((archive) =>
+    archive.candidates.map((candidate) => ({ ...candidate, date: archive.date })),
+  );
+  const firstUnclaimed = allCandidates.find((c) => !claimed.has(c.fullName));
 
   // 今天还没领、且池子里有货 → 展开着给人玩；今天领过了 → 收成一行，
   // 首屏省下的空间全给下面的机会列表。头部那行仍然写着连续天数和档位。
   const canPlay = firstUnclaimed !== undefined && todayClaims.size === 0;
+
+  // ---- 中文简介 ---------------------------------------------------------
+  // 新归档在构建联想时已带 summaryZh；旧归档只读一次 `repo-zh` 缓存。
+  // 都没有时用中文占位（绝不把英文原文当中文显示），并在后台补翻。
+  const backfill = await mobileArchiveSummaries([
+    ...new Set(allCandidates.map((c) => c.fullName)),
+  ]);
+  const rawDescriptionOf = (description: string | null): string =>
+    splitAssociationCard(description).cardDescription ?? '';
+  const zhFor = (candidate: {
+    fullName: string;
+    description: string | null;
+    summaryZh?: string;
+    matchedTheme: string;
+  }): string => {
+    const own = (candidate.summaryZh ?? '').trim();
+    if (own !== '' && looksChinese(own)) return own;
+    const cached = (backfill.get(candidate.fullName.toLowerCase()) ?? '').trim();
+    if (cached !== '' && looksChinese(cached)) return cached;
+    const raw = rawDescriptionOf(candidate.description);
+    if (raw === '') return '';
+    if (looksChinese(raw)) return raw;
+    return candidate.matchedTheme === '共现'
+      ? '和你关注的方向相关'
+      : `与「${candidate.matchedTheme}」相关`;
+  };
+  // 旧归档缺中文：后台补翻（本次渲染不等它）。先顾今天，再顾历史，最多 20 条。
+  const needsTranslation = allCandidates
+    .filter((c) => {
+      if ((c.summaryZh ?? '').trim() !== '') return false;
+      if ((backfill.get(c.fullName.toLowerCase()) ?? '').trim() !== '') return false;
+      const raw = rawDescriptionOf(c.description);
+      return raw === '' || !looksChinese(raw);
+    })
+    .sort((a, b) => Number(b.date === today) - Number(a.date === today))
+    .slice(0, 20)
+    .map((c) => ({ fullName: c.fullName, description: c.description, topics: c.topics }));
+  if (needsTranslation.length > 0) {
+    try {
+      waitUntil(translateArchiveSummaries(needsTranslation));
+    } catch {
+      // 非 Vercel 环境（测试、本地脚本）没有 waitUntil，忽略
+    }
+  }
+
   let dock = '';
   if (firstUnclaimed || growth) {
     dock = `<div class="dock">${oppPane(
@@ -573,6 +632,7 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
             stars: firstUnclaimed.stars,
             language: firstUnclaimed.language ?? null,
             label: firstUnclaimed.matchedTheme,
+            description: zhFor(firstUnclaimed),
           }
         : null,
       todayClaims.size,
@@ -581,31 +641,56 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
     )}</div>`;
   }
 
-  let body = '';
+  // 奖品还没揭晓前不能出现在下面的时间流里——否则「顶金币」还没玩，
+  // 用户已经在列表里看到奖励是什么了。领完之后卡片回归列表。
+  const hiddenPrize = canPlay && firstUnclaimed ? firstUnclaimed.fullName.toLowerCase() : '';
+  const todayBlocks: string[] = [];
+  const historyBlocks: string[] = [];
   archives.forEach((archive, index) => {
     const dateLabel = archive.date === today ? '今天' : archive.date;
-    const cards = archive.candidates.map((c) => {
-      // 归档里的 description 可能带「推荐理由｜」前缀；正文只放仓库描述，
-      // 理由已经由 matchedTheme 标签表达，不再重复占一行。
-      const card = splitAssociationCard(c.description);
-      return repoCard(
-        {
-          fullName: c.fullName,
-          description: card.cardDescription ?? c.description,
-          stars: c.stars,
-          htmlUrl: c.htmlUrl,
-          language: c.language ?? null,
-        },
-        allNames,
-        ctx,
-        { theme: c.matchedTheme, feedback: true },
-      );
-    });
-    body += `<div class="daylabel">${escapeHtml(dateLabel)}</div>
+    const cards = archive.candidates
+      .filter((c) => c.fullName.toLowerCase() !== hiddenPrize)
+      .map((c) => {
+        // 归档里的 description 可能带「推荐理由｜」前缀；正文只放仓库描述，
+        // 理由已经由 matchedTheme 标签表达，不再重复占一行。
+        return repoCard(
+          {
+            fullName: c.fullName,
+            description: zhFor(c),
+            stars: c.stars,
+            htmlUrl: c.htmlUrl,
+            language: c.language ?? null,
+          },
+          allNames,
+          ctx,
+          { theme: c.matchedTheme, feedback: true },
+        );
+      });
+    if (cards.length === 0) return;
+    const group = `<div class="daylabel">${escapeHtml(dateLabel)}</div>
       <div class="list">${folded(cards, OPP_HEAD, `opp-fold-${index}`)}</div>`;
+    if (archive.date === today) todayBlocks.push(group);
+    else historyBlocks.push(group);
   });
 
-  if (!dock && !body) {
+  // 「换一批」放在当日机会之后、历史机会之前：它换的是今天这一批，
+  // 不是历史。按钮被冷却挡住时也把原因写出来。
+  let shuffle = '';
+  if (archives.length > 0) {
+    const gate = await readShuffleGate(userid);
+    const note =
+      gate.left === 0
+        ? '今天换够了，明天再来 · 回微信发「机会」还能再找一批'
+        : `从没见过的里再找 3 个 · 今天还能换 ${gate.left} 次`;
+    shuffle = `<button type="button" class="shuffle-btn" data-shuffle="1"${
+      gate.left === 0 ? ' disabled' : ''
+    }>换一批 ↻</button>
+      <div class="shuffle-note">${escapeHtml(note)}</div>`;
+  }
+
+  let body = `${todayBlocks.join('')}${shuffle}${historyBlocks.join('')}`;
+
+  if (!dock && body === '') {
     // 新用户首屏：空态里直接给真实内容和偏好采集，而不是让他自己找路。
     const [trending, reads] = await Promise.all([mobileTrending(), mobileWeeklyReads()]);
     const sub = await readSubscription(userid).catch(() => null);
@@ -614,18 +699,6 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
   } else if (archives.length > 0 && firstUnclaimed === undefined) {
     // 池子翻完了：说清楚是「领完了」而不是「没有机会」，并指回去哪儿再要
     body = `<div class="daynote">这 ${ASSOCIATION_ARCHIVE_DAYS} 天的机会都领过了。回微信发一句「机会」，会按你最近的口味再找一批。</div>${body}`;
-  }
-  if (archives.length > 0) {
-    // 把「今天还能换几次」直接写出来：按钮被冷却挡住时，用户至少知道为什么
-    const gate = await readShuffleGate(userid);
-    const note =
-      gate.left === 0
-        ? '今天换够了，明天再来 · 回微信发「机会」还能再找一批'
-        : `从没见过的里再找 3 个 · 今天还能换 ${gate.left} 次`;
-    body += `<button type="button" class="shuffle-btn" data-shuffle="1"${
-      gate.left === 0 ? ' disabled' : ''
-    }>换一批 ↻</button>
-      <div class="shuffle-note">${escapeHtml(note)}</div>`;
   }
   return dock + body + (dock === '' ? '' : opportunityScript(
     token,
@@ -700,14 +773,23 @@ function readingBlock(items: MobileReadingItem[], limit = 5): string {
   const shown = items.slice(0, limit);
   if (shown.length === 0) return '';
   const rows = shown
-    .map(
-      (item) => `<div class="read-row">
-      <a class="read-main" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(item.title)}</a>
+    .map((item) => {
+      // 中文标题/摘要优先；翻译没回来时退回英文原文，但绝不截断。
+      const title = item.titleZh ?? item.title;
+      const abstract = item.abstractZh ?? '';
+      return `<div class="read-row">
+      <div class="read-main"><a class="read-title" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(title)}</a>${
+        abstract === ''
+          ? ''
+          : `<div class="read-abs">${escapeHtml(abstract)}</div>`
+      }</div>
       <a class="read-talk" href="${escapeHtml(item.discussionUrl)}" target="_blank" rel="noopener noreferrer">${item.source === 'hackernews' ? 'HN' : 'Lobsters'} · ${item.score} 分 · ${item.comments} 评论</a>
-    </div>`,
-    )
+    </div>`;
+    })
     .join('');
-  return `<div class="daylabel">本周值得读</div><div class="read-list">${rows}</div>`;
+  return `<div class="reads-block"><div class="daylabel">本周值得读</div><div class="read-list">${rows}</div>${
+    shown.length > 1 ? '<div class="read-hint">左右滑动看更多 →</div>' : ''
+  }</div>`;
 }
 
 /**
@@ -776,7 +858,7 @@ function onboardingBlock(
   </div>`;
 }
 
-async function trendingView(userid: string, ctx: CardCtx): Promise<string> {
+async function trendingView(userid: string, ctx: CardCtx, page = 1): Promise<string> {
   const [{ items, date, fresh }, sent, obs, reads] = await Promise.all([
     mobileTrending(),
     readSentDigests(userid, 7),
@@ -793,38 +875,47 @@ async function trendingView(userid: string, ctx: CardCtx): Promise<string> {
   // 零点到 08:30 之间没有「今天」的榜，往上找最近一期并说清是哪天的
   const label = fresh ? '今日热榜' : `热榜 · ${date.slice(5)}`;
   const note = fresh
-    ? '近 7 天涨星聚合，和官方当日榜不同'
-    : '这是最近一期 · 今天的榜 08:30 更新';
-  const cards = items.map((r) =>
-    repoCard(r, items.map((x) => x.fullName), ctx),
+    ? '近 7 天涨星聚合，和官方当日榜不同；相邻两天可能有重复'
+    : '这是最近一期 · 今天的榜 08:30 更新；相邻两天可能有重复';
+  // 分页而不是「展开全部」：快照可能有几十条，一次全铺开既难读也难翻。
+  const pages = Math.max(1, Math.ceil(items.length / TRENDING_PAGE_SIZE));
+  const current = Math.min(Math.max(1, Math.trunc(page) || 1), pages);
+  const pageItems = items.slice(
+    (current - 1) * TRENDING_PAGE_SIZE,
+    current * TRENDING_PAGE_SIZE,
   );
-  return `${observation}${reading}<div class="daylabel">${escapeHtml(label)}</div>
+  const names = items.map((x) => x.fullName);
+  const cards = pageItems.map((r) => repoCard(r, names, ctx));
+  const pager = panelPager(current, pages, ctx.token, 'trending');
+  return `${observation}${reading}<div class="daylabel">${escapeHtml(label)}${
+    pages > 1 ? ` · 第 ${current}/${pages} 页` : ''
+  }</div>
     <div class="daynote">${escapeHtml(note)}</div>
-    <div class="list">${folded(cards, TRENDING_HEAD, 'trend-fold')}</div>
+    <div class="list">${cards.join('')}</div>
+    ${pager}
     ${past}`;
 }
 
 /**
- * 收藏页分页条。
+ * 通用分页条：只超过一页才出现——一页就能装下的时候给页码只是噪音。
  *
- * 只超过一页才出现——一页就能装下的时候给页码只是噪音。
  * 手机上点小箭头翻页很烦，所以除了「上一页 / 下一页」还给一个输入框：
- * 收藏到第 200 个的人想回第 3 页，敲个 3 比点 7 次快。
+ * 收藏到第 200 个的人想回第 3 页，敲个 3 比点 7 次快。热榜也一样。
  */
-function favoritesPager(page: number, pages: number, token: string): string {
+function panelPager(page: number, pages: number, token: string, tab: string): string {
   if (pages <= 1) return '';
   const link = (target: number, label: string, disabled: boolean): string => {
-    const href = `/api/panel?view=mobile&tab=favorites&page=${target}&t=${encodeURIComponent(token)}`;
+    const href = `/api/panel?view=mobile&tab=${encodeURIComponent(tab)}&page=${target}&t=${encodeURIComponent(token)}`;
     return disabled
       ? `<span class="pg-btn off">${label}</span>`
       : `<a class="pg-btn" href="${href}">${label}</a>`;
   };
   return `<div class="pager">
     ${link(page - 1, '← 上一页', page <= 1)}
-    <form class="pg-form" data-page-form data-pages="${pages}">
+    <form class="pg-form" data-page-form data-tab="${escapeHtml(tab)}" data-pages="${pages}">
       <input name="page" type="number" min="1" max="${pages}" value="${page}" inputmode="numeric" aria-label="页码">
       <span>/ ${pages}</span>
-      <button type="submit">跳</button>
+      <button type="submit">跳转到</button>
     </form>
     ${link(page + 1, '下一页 →', page >= pages)}
   </div>`;
@@ -877,31 +968,46 @@ async function favoritesView(userid: string, ctx: CardCtx, page = 1): Promise<st
     <div class="list">${items
       .map((r) => repoCard(r, items.map((x) => x.fullName), favCtx, { theme: '收藏' }))
       .join('')}</div>
-    ${favoritesPager(current, pages, ctx.token)}`;
+    ${panelPager(current, pages, ctx.token, 'favorites')}`;
 }
 
 function accountView(userid: string, token: string): Promise<string> {
   return mobileAccount(userid).then((a) => {
-    const counts = [3, 5, 8];
-    const chips = counts
+    const countOptions = Array.from({ length: 8 }, (_, i) => i + 1)
       .map(
         (n) =>
-          `<button type="button" class="chip${n === a.digestCount ? ' on' : ''}" data-count="${n}">${n} 条</button>`,
+          `<option value="${n}"${n === a.digestCount ? ' selected' : ''}>${n} 条</option>`,
       )
       .join('');
     const setKeyHref = `/api/panel?view=mobile-setkey&k=${encodeURIComponent(a.setKeyToken)}&t=${encodeURIComponent(token)}`;
     const llmNow = a.llm.custom ? `自定义 · ${escapeHtml(a.llm.model ?? '')}` : '默认（不消耗 Key）';
 
-    // 口味只给一行摘要：三组值拼起来必然超一行，全列出来会把「我的」页撑成表单。
-    // 想看全的点「看看」原地展开，不跳页；想清掉点「重置」。
-    const tasteLine =
+    // 「我的口味」分两层：上面是从收藏 + 红心真正攒出来的，下面是手动设置。
+    // 只显示手动设置会让点了红心的人以为「功能没生效」——这两件事必须分开说。
+    const t = a.taste;
+    const learnedTop = [
+      ...t.topics.map((x) => x.name),
+      ...t.languages.map((x) => x.name),
+    ].slice(0, 4);
+    const learnedParts: string[] = [];
+    if (learnedTop.length > 0) learnedParts.push(`常看 ${learnedTop.join('、')}`);
+    if (t.suppressed.length > 0) learnedParts.push(`少看 ${t.suppressed.slice(0, 2).join('、')}`);
+    const manualLine =
       [a.topics.join('、'), a.languages.join('、'), a.keywords.join('、')]
         .filter((part) => part !== '')
-        .join(' · ') || '还没设置——多点点卡片、收藏几个，它自己会攒';
+        .join(' · ');
+    const tasteLine =
+      learnedParts.join(' · ') ||
+      (manualLine !== '' ? `手动设置：${manualLine}` : '还没攒够——收藏或点红心，它会自己长出来');
     const tasteRows = [
-      ['关注方向', a.topics.length ? a.topics.join('、') : '未设置'],
-      ['语言', a.languages.length ? a.languages.join('、') : '不限'],
-      ['关键词', a.keywords.length ? a.keywords.join('、') : '无'],
+      ['红心记录', `${t.likes} 个感兴趣 / ${t.dislikes} 个不感兴趣`],
+      ['收藏', `${t.favorites} 个`],
+      ['常看话题', t.topics.length ? t.topics.map((x) => x.name).join('、') : '还没攒够'],
+      ['常看语言', t.languages.length ? t.languages.map((x) => x.name).join('、') : '还没攒够'],
+      ['少看', t.suppressed.length ? t.suppressed.join('、') : '无'],
+      ['手动关注方向', a.topics.length ? a.topics.join('、') : '未设置'],
+      ['手动语言', a.languages.length ? a.languages.join('、') : '不限'],
+      ['手动关键词', a.keywords.length ? a.keywords.join('、') : '无'],
     ]
       .map(
         ([label, value]) =>
@@ -918,8 +1024,7 @@ function accountView(userid: string, token: string): Promise<string> {
       <div class="form-title">推送设置</div>
       <label>推送时间 <input name="pushTime" type="time" min="09:00" value="${escapeHtml(a.pushTime)}" required></label>
       <div class="form-note">榜单 08:30 更新，最早 09:00；定时在 09:00 / 10:00 两轮触发，设 09:01 会在 10:00 那轮发出。</div>
-      <label>每次推几条 <input name="digestCount" type="number" min="1" max="8" value="${a.digestCount}" required></label>
-      <div class="chips">${chips}</div>
+      <label>每次推几条 <select name="digestCount" required>${countOptions}</select></label>
       <div class="form-note">企业微信一条消息最多 8 篇，所以这里封顶 8。页面不受这个限制——当天全部的候选都能在「机会」里展开看。</div>
       <label>每 N 天推一次 <input name="intervalDays" type="number" min="1" max="30" value="${a.intervalDays}" required></label>
       <label>关键词（逗号分隔） <input name="keywords" value="${escapeHtml(a.keywords.join('，'))}" placeholder="agent，前端"></label>
@@ -932,12 +1037,19 @@ function accountView(userid: string, token: string): Promise<string> {
       <div class="taste-line">${escapeHtml(tasteLine)}</div>
       <div class="fold" id="taste-detail">
         ${tasteRows}
-        <div class="form-note">这些是从你的点击、收藏和对话里攒的。想改就改上面的推送设置，或者回微信跟我说一句。</div>
+        <div class="form-note">上面「红心记录 / 常看 / 少看」是你点卡片攒出来的；「手动」是你自己填的设置。重置只清口味，不会动收藏，也不改推送时间。</div>
       </div>
       <div class="taste-acts">
         <button type="button" class="taste-btn" data-fold="taste-detail" data-open="看看" data-close="收起">看看</button>
-        <button type="button" class="taste-btn danger" data-confirm-reset="taste">重置</button>
+        <button type="button" class="taste-btn danger" data-confirm-reset="taste">重置口味</button>
       </div>
+    </div>
+
+    <div class="info">
+      <div class="form-title">分享给朋友</div>
+      <div class="form-note">这个页面带着你的登录签名，别直接把地址转出去——对方会看到你的收藏和口味。分享下面这个公开入口：可以扫码加企业微信，也可以留邮箱订阅。</div>
+      <button type="button" class="wide" data-share-join>分享公开入口</button>
+      <a class="wide link" href="/api/join" target="_blank" rel="noopener">先看看分享页 →</a>
     </div>
 
     <div class="info">
@@ -1006,13 +1118,19 @@ function accountView(userid: string, token: string): Promise<string> {
           post('reset-taste',{});
         });
       });
-      // 条数快选：点 3 / 5 / 8 直接填进输入框，再点「保存设置」才生效
-      document.querySelectorAll('.chip[data-count]').forEach(function(c){
-        c.addEventListener('click',function(){
-          var input=document.querySelector('input[name="digestCount"]');
-          if(input){ input.value=c.getAttribute('data-count'); }
-          document.querySelectorAll('.chip[data-count]').forEach(function(x){ x.classList.remove('on'); });
-          c.classList.add('on');
+      // 分享只发公开入口：个人面板 URL 带签名，转出去等于把收藏和口味一起送人。
+      document.querySelectorAll('button[data-share-join]').forEach(function(b){
+        b.addEventListener('click',function(){
+          var url=location.origin+'/api/join';
+          if(navigator.share){
+            navigator.share({title:document.title,text:'GitHub 趋势简报，每天挑几条值得看的。',url:url}).catch(function(){});
+            return;
+          }
+          if(navigator.clipboard&&navigator.clipboard.writeText){
+            navigator.clipboard.writeText(url).then(function(){show('分享链接已复制',true);},function(){show('复制失败，点下面「先看看分享页」再转发。',false);});
+            return;
+          }
+          show('请点下面「先看看分享页」，用浏览器菜单转发。',false);
         });
       });
     })();
@@ -1219,7 +1337,8 @@ export function renderMobilePanel(
           var n=parseInt((input&&input.value)||'1',10);
           if(!isFinite(n)) n=1;
           n=Math.min(Math.max(1,n),pages);
-          location.href='/api/panel?view=mobile&tab=favorites&page='+n+'&t=${encodeURIComponent(token)}';
+          var tab=f.getAttribute('data-tab')||'favorites';
+          location.href='/api/panel?view=mobile&tab='+encodeURIComponent(tab)+'&page='+n+'&t=${encodeURIComponent(token)}';
         });
       });
       // 展开更多：纯前端切换，不重新请求
@@ -1266,7 +1385,7 @@ export async function renderMobilePanelAsync(
   const ctx: CardCtx = { userid, token, baseUrl, favorited, feedback };
   let body: string;
   if (current === 'opportunity') body = await opportunityView(userid, token, ctx);
-  else if (current === 'trending') body = await trendingView(userid, ctx);
+  else if (current === 'trending') body = await trendingView(userid, ctx, page);
   else if (current === 'favorites') body = await favoritesView(userid, ctx, page);
   else body = await accountView(userid, token);
   return renderMobilePanel(userid, token, tab, body);

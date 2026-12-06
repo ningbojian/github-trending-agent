@@ -11,8 +11,9 @@ const optionalString = z.preprocess(
 const envSchema = z.object({
   // Neon Postgres（HTTP driver）
   NEON_DATABASE_URL: z.string().min(1),
-  // LLM 提供商（anthropic | openai | deepseek | ali | mimo | zhipu | moonshot |
+  // LLM 提供商（anthropic | openai | deepseek | ali | mimo | opencode | zhipu | moonshot |
   // doubao | siliconflow | openrouter | gemini | ollama | custom）
+  // 本项目生产用 opencode + deepseek-v4.1-flash；deepseek 直连是按量付费的可选项。
   LLM_PROVIDER: z.string().min(1),
   LLM_API_KEY: z.string().min(1),
   LLM_MODEL: z.string().min(1),

@@ -1621,8 +1621,13 @@ export default async function handler(
           return;
         }
         if (action === 'reset-taste') {
-          // 只清口味三件套，不乱动推送时间/条数：重置口味不等于恢复出厂设置
+          // 只清口味，不乱动推送时间/条数：重置口味不等于恢复出厂设置。
+          // 手动三件套和红心窗口一起清；收藏不动（收藏是内容，不是口味设置）。
           await mergePreferences(userid, { topics: [], keywords: [], languages: [] });
+          const { clearFeedback } = await import('../src/agent/taste.js');
+          const { clearAssociationCache } = await import('../src/agent/association-cache.js');
+          await clearFeedback(userid);
+          await clearAssociationCache(userid);
           await bumpPanelDirty(userid);
           json(200, true, '口味清空了，之后按热门推。想重新养，点点卡片就行。');
           return;
@@ -1737,7 +1742,12 @@ export default async function handler(
             ...archives.flatMap((a) => a.candidates.map((c) => c.fullName)),
             ...claimed,
           ];
-          const picked = await buildAssociations(userid, { limit: 3, exclude }).catch((err) => {
+          const picked = await buildAssociations(userid, {
+            limit: 3,
+            exclude,
+            // 面板按钮最怕「转圈等模型」：换一批只走规则层，语义重排留给微信里的「机会」。
+            skipLlm: true,
+          }).catch((err) => {
             console.error('[mobile shuffle] failed:', err instanceof Error ? err.message : err);
             return [];
           });

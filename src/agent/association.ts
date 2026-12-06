@@ -14,6 +14,8 @@ import { readProfile, renderProfileForPrompt } from './profile.js';
 import { readSubscription } from './subscription-store.js';
 import { normalizePreferences } from './preferences.js';
 import { loadUserSignals, tasteWeightFor, type UserSignals } from './taste.js';
+import { loadRepoSummaries, looksChinese } from './repo-summary.js';
+import { splitAssociationCard } from '../shared/association-card.js';
 
 /**
  * 联想引擎：基于用户 attention 找「相关且未知」的仓库（领域邻接探索）。
@@ -44,6 +46,12 @@ export interface AssociationCandidate {
   /** 语言与主题：随归档落库，供 H5 口味反馈使用。 */
   language: string | null;
   topics: string[];
+  /**
+   * 仓库中文简介（只包含真正译成中文的结果）。
+   *
+   * 面板与企微卡片优先显示它；英文原文只用于匹配与降级。
+   */
+  summaryZh?: string;
 }
 
 /**
@@ -152,9 +160,49 @@ export function tastePromptNote(signals: UserSignals): string {
   return terms.length === 0 ? '' : `用户最近明确表示少看：${terms.join('、')}。不要挑这些方向。`;
 }
 
+/**
+ * 给最终候选补一条中文简介。
+ *
+ * 只翻最终要展示的 2–3 个（不是整个候选池）：一次批量调用、全局 180 天缓存，
+ * 面板与企微卡片都能直接复用。翻译失败不影响联想本身——卡片退回原描述，
+ * 绝不能因为「缺一句中文」把「机会」整条打挂。
+ */
+async function attachSummaryZh(
+  items: AssociationCandidate[],
+): Promise<AssociationCandidate[]> {
+  if (items.length === 0) return items;
+  try {
+    const summaries = await loadRepoSummaries(
+      items.map((item) => ({
+        fullName: item.fullName,
+        // 描述可能带「推荐理由｜」前缀；翻译只针对仓库描述本身。
+        description: splitAssociationCard(item.description).cardDescription ?? item.description,
+        topics: item.topics,
+      })),
+    );
+    return items.map((item) => {
+      const zh = summaries.get(item.fullName)?.trim() ?? '';
+      return zh !== '' && looksChinese(zh) ? { ...item, summaryZh: zh } : item;
+    });
+  } catch (err) {
+    console.warn(
+      '[association] summary zh failed:',
+      err instanceof Error ? err.message : err,
+    );
+    return items;
+  }
+}
+
 export async function buildAssociations(
   userid: string,
-  options: { limit?: number; now?: Date; extraThemes?: string[]; exclude?: string[] } = {},
+  options: {
+    limit?: number;
+    now?: Date;
+    extraThemes?: string[];
+    exclude?: string[];
+    /** 「换一批」用：只走规则层，不调语义重排——面板按钮不能等一次模型往返。 */
+    skipLlm?: boolean;
+  } = {},
 ): Promise<AssociationCandidate[]> {
   const limit = options.limit ?? 3;
   const now = options.now ?? new Date();
@@ -175,6 +223,7 @@ export async function buildAssociations(
         ...c,
         language: c.language ?? null,
         topics: c.topics ?? [],
+        summaryZh: c.summaryZh,
       }));
     }
   }
@@ -283,6 +332,7 @@ export async function buildAssociations(
       score: c.score,
       language: c.language,
       topics: c.topics,
+      summaryZh: c.summaryZh,
     }));
     // 换一批不写短期缓存：把「排除后的这一批」写进当天缓存，
     // 会让微信里再发「机会」时只拿到剩下的碎渣。归档照写——那正是要累积的。
@@ -291,8 +341,11 @@ export async function buildAssociations(
   };
 
   // 省钱第一层：规则层已明显领先（或候选不够挑）→ 直接出，不发 LLM 请求。
-  if (shouldSkipLlm(ranked, limit)) {
-    const result = ranked.slice(0, limit).map(withRuleReason);
+  // skipLlm 是面板「换一批」的快速通道：只排规则，宁可少一点语义润色也不让用户等。
+  if (options.skipLlm === true || shouldSkipLlm(ranked, limit)) {
+    const result = await attachSummaryZh(
+      ranked.slice(0, limit).map(withRuleReason),
+    );
     await persist(result);
     return result;
   }
@@ -307,14 +360,15 @@ export async function buildAssociations(
   // 不参与挑选。读失败当没有——它不该让推荐整条挂掉。
   const facts = renderProfileForPrompt(await readProfile(userid).catch(() => null));
   const semanticPool = ranked.slice(0, LLM_POOL_SIZE);
-  const result =
+  const result = await attachSummaryZh(
     (await rerankBySemantics(
       semanticPool,
       seenRepos,
       limit,
       facts,
       tastePromptNote(signals),
-    )) ?? ranked.slice(0, limit).map(withRuleReason);
+    )) ?? ranked.slice(0, limit).map(withRuleReason),
+  );
   await persist(result);
   return result;
 }

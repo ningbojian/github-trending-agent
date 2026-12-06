@@ -376,8 +376,12 @@ export async function buildDigestFromSnapshot(
  * 只在推送路径调用（每天每人最多 3 条）；失败不拖垮推送，直接回退。
  */
 async function withAssociationSummaries<
-  T extends { fullName: string; description: string | null },
+  T extends { fullName: string; description: string | null; summaryZh?: string },
 >(items: T[]): Promise<Array<T & { summary?: string | null }>> {
+  // 构建联想时已经翻好并随候选带回来了：直接用，不再重复调一次模型。
+  if (items.every((item) => (item.summaryZh ?? '').trim() !== '')) {
+    return items.map((item) => ({ ...item, summary: item.summaryZh ?? null }));
+  }
   const raw = new Map(
     items.map((item) => [
       item.fullName,

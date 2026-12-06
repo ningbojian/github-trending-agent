@@ -43,8 +43,37 @@ const shortSchema = z.object({
   summaries: z.array(z.object({ fullName: z.string(), short: z.string() })),
 });
 
+/** 两句推荐 + 「适合谁」标签，同一批调用一次产出。 */
+const longSchema = z.object({
+  summaries: z.array(
+    z.object({
+      fullName: z.string(),
+      long: z.string(),
+      fit: z.string(),
+    }),
+  ),
+});
+
 /** 短句的显示宽度上限（汉字 2 列；标题里只剩约 20 列）。 */
 const SHORT_MAX_WIDTH = 40;
+
+/**
+ * 公开页/邮件的「两句推荐」与「适合谁」标签。
+ * 独立缓存，绝不改动 repo-zh 的 28 字上限和 repo-short 的键，
+ * 否则 1,148 条短句会因 src=zh|description 全部失效。
+ */
+const LONG_CACHE_PREFIX = 'repo-long:v1:';
+const FIT_CACHE_PREFIX = 'repo-fit:v1:';
+/** 单批仓库数：一次 60 条会让网关超时；8 条与快照池的日内增量匹配。 */
+const LONG_BATCH_SIZE = 8;
+/** 两句简介的接受区间（prompt 目标 50–65 字）。 */
+const LONG_MIN_CHARS = 40;
+/** 面板标题 4 行封顶约 68 字；超过就会切掉第二句，宁可丢弃重生成。 */
+const LONG_MAX_CHARS = 70;
+/** 「适合谁」标签的接受区间；prompt 目标 5–11 字。 */
+const FIT_MIN_CHARS = 3;
+const FIT_MAX_CHARS = 12;
+const FIT_MAX_WIDTH = 24;
 
 interface CacheValue {
   zh: string;
@@ -54,6 +83,21 @@ interface CacheValue {
 interface ShortCacheValue {
   short: string;
   src: string;
+}
+
+interface LongCacheValue {
+  long: string;
+  src: string;
+}
+
+interface FitCacheValue {
+  fit: string;
+  src: string;
+}
+
+export interface RepoLongSummary {
+  long: string;
+  fit: string;
 }
 
 interface CacheWrite {
@@ -72,7 +116,7 @@ function srcOf(description: string | null): string {
 }
 
 /** CJK 字符占非空白字符 ≥ 30% 视为中文，不进 LLM。 */
-function isChinese(text: string): boolean {
+export function looksChinese(text: string): boolean {
   const chars = Array.from(text).filter((c) => !/\s/.test(c));
   if (chars.length === 0) return false;
   // 显式 \u 转义：字面字符易错（曾把起点写成 U+8C48「豈」，误吞韩文/谚文等）。
@@ -213,7 +257,7 @@ export async function loadRepoSummaries(
   // 用户没配 Key：不调模型、不写缓存，未命中直接退回 description 截断。
   if (choice.kind === 'none') {
     for (const item of misses) {
-      const zh = item.description && isChinese(item.description)
+      const zh = item.description && looksChinese(item.description)
         ? truncateChars(item.description, ZH_MAX_CHARS)
         : fallbackZh(item.description);
       if (zh !== null) result.set(item.fullName, zh);
@@ -225,7 +269,7 @@ export async function loadRepoSummaries(
   const writes: CacheWrite[] = [];
   const llmTargets: SummaryInput[] = [];
   for (const item of misses) {
-    if (item.description && isChinese(item.description)) {
+    if (item.description && looksChinese(item.description)) {
       const zh = truncateChars(item.description, ZH_MAX_CHARS);
       result.set(item.fullName, zh);
       writes.push(cacheWrite(item, zh, now + LONG_TTL_MS));
@@ -341,7 +385,7 @@ export interface ShortSummaryInput {
 }
 
 /** 缓存失效依据：简介或原始描述变了都该重新生成。 */
-function shortSrc(item: ShortSummaryInput): string {
+function contentSrc(item: ShortSummaryInput): string {
   return `${item.zh}|${item.description ?? ''}`;
 }
 
@@ -381,7 +425,7 @@ export async function loadRepoShortSummaries(
   const misses: ShortSummaryInput[] = [];
   for (const item of unique) {
     const hit = cached.get(shortCacheKey(item.fullName));
-    if (hit && hit.src === shortSrc(item)) {
+    if (hit && hit.src === contentSrc(item)) {
       const normalized = normalizeShortText(hit.short);
       if (normalized !== '') {
         result.set(item.fullName, normalized);
@@ -429,9 +473,190 @@ export async function loadRepoShortSummaries(
       result.set(entry.fullName, short);
       writes.push({
         key: shortCacheKey(entry.fullName),
-        value: { short, src: shortSrc(source) },
+        value: { short, src: contentSrc(source) },
         expiresAt: new Date(now + LONG_TTL_MS),
       });
+    }
+  }
+
+  await writeCache(writes);
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// 两句推荐 + 「适合谁」标签（公开页 / 邮件 / 面板详情）
+// ---------------------------------------------------------------------------
+
+function longCacheKey(fullName: string): string {
+  return `${LONG_CACHE_PREFIX}${fullName}`;
+}
+
+function fitCacheKey(fullName: string): string {
+  return `${FIT_CACHE_PREFIX}${fullName}`;
+}
+
+/** 折叠空白、只留前两句、补句号；不足两句或长度越界返回空串。 */
+function normalizeLongText(text: string): string {
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  if (cleaned === '') return '';
+  const sentences =
+    cleaned
+      .match(/[^。！？!?]+[。！？!?]?/g)
+      ?.map((part) => part.trim())
+      .filter((part) => part !== '') ?? [];
+  if (sentences.length < 2) return '';
+  const joined = sentences
+    .slice(0, 2)
+    .map((part) => (/[。！？!?]$/.test(part) ? part : `${part}。`))
+    .join('');
+  const length = Array.from(joined).length;
+  if (length < LONG_MIN_CHARS || length > LONG_MAX_CHARS) return '';
+  return joined;
+}
+
+/** 去掉「适合：」前缀、引号和结尾标点；越界返回空串。 */
+function normalizeFitText(text: string): string {
+  const cleaned = cleanShortText(text)
+    .replace(/^适合\s*[:：]\s*/u, '')
+    .trim();
+  if (cleaned === '') return '';
+  const length = Array.from(cleaned).length;
+  if (length < FIT_MIN_CHARS || length > FIT_MAX_CHARS) return '';
+  return displayWidth(cleaned) <= FIT_MAX_WIDTH ? cleaned : '';
+}
+
+function buildLongPrompt(items: ShortSummaryInput[]): string {
+  return [
+    '你在为一个中文 GitHub 热榜产品写公开页面文案。为下列每个仓库输出两句话的推荐简介和一个「适合谁」标签。',
+    '',
+    '字段要求：',
+    '- long：恰好两句话，合计 50–65 个汉字。第一句说清楚它是什么、能帮用户完成什么（动作 + 结果）；第二句说清楚适合谁、为什么值得看。每句以「。」结尾，不用省略号，不分行，不照抄给出的中文简介。',
+    '- fit：5–11 个汉字的「适合谁」人群或场景标签。直接写人群/场景，不加「适合：」前缀，不加标点。',
+    '',
+    '内容要求：',
+    '1. 只依据给出的中文简介、description 和 topics 写，不编造资料里没有的功能、更新内容、性能数字或评价；',
+    '2. 不写「这是一个」「本项目」「旨在」「一站式」等空话，不用「强大」「神器」「颠覆」「必备」等营销词；',
+    '3. 第二句和 fit 必须落到具体人群或场景（如「安全工程师」「想缩短 CI 的团队」），不要写「所有开发者」「所有人」；资料不足时用最保守的职能人群；',
+    '4. 每个仓库恰好输出一条，fullName 原样返回；',
+    '5. 以 JSON 输出：{"summaries":[{"fullName":"owner/repo","long":"第一句。第二句。","fit":"人群标签"}]}。',
+    '',
+    '仓库与资料：',
+    ...items.map((item) => {
+      const description = item.description?.trim();
+      const topics =
+        item.topics && item.topics.length > 0
+          ? `；topics: ${item.topics.join(', ')}`
+          : '';
+      return `- ${item.fullName}：中文简介：${item.zh}${description ? `；description: ${description}` : ''}${topics}`;
+    }),
+  ].join('\n');
+}
+
+/**
+ * 批量加载两句推荐 + 「适合谁」标签；key 与输入 fullName 对齐。
+ *
+ * 设计约束：**只读** repo-zh / repo-short，绝不写这两个键。
+ * 新键 repo-long:v1 / repo-fit:v1 各自缓存，src=`${zh}|description`；
+ * 两个键都命中且 src 一致才算命中，任一缺失就整条重生成。
+ * 缓存、分批、失败降级与短句完全同构；`none` / off 模式只读缓存。
+ */
+export async function loadRepoLongSummaries(
+  items: ShortSummaryInput[],
+  choice: LlmChoice = { kind: 'operator' },
+): Promise<Map<string, RepoLongSummary>> {
+  const result = new Map<string, RepoLongSummary>();
+  if (items.length === 0) return result;
+
+  const unique = [...new Map(items.map((item) => [item.fullName, item])).values()];
+  const now = Date.now();
+
+  const rows = await db()
+    .select()
+    .from(kvCache)
+    .where(
+      inArray(
+        kvCache.key,
+        unique.flatMap((item) => [longCacheKey(item.fullName), fitCacheKey(item.fullName)]),
+      ),
+    );
+
+  const longs = new Map<string, LongCacheValue>();
+  const fits = new Map<string, FitCacheValue>();
+  for (const row of rows) {
+    if (new Date(row.expiresAt).getTime() <= now) continue;
+    const value = row.value as Partial<LongCacheValue & FitCacheValue> | null;
+    if (!value || typeof value.src !== 'string') continue;
+    if (typeof value.long === 'string') {
+      longs.set(row.key, { long: value.long, src: value.src });
+    } else if (typeof value.fit === 'string') {
+      fits.set(row.key, { fit: value.fit, src: value.src });
+    }
+  }
+
+  const misses: ShortSummaryInput[] = [];
+  for (const item of unique) {
+    const longHit = longs.get(longCacheKey(item.fullName));
+    const fitHit = fits.get(fitCacheKey(item.fullName));
+    const src = contentSrc(item);
+    if (longHit && fitHit && longHit.src === src && fitHit.src === src) {
+      const long = normalizeLongText(longHit.long);
+      const fit = normalizeFitText(fitHit.fit);
+      if (long !== '' && fit !== '') {
+        result.set(item.fullName, { long, fit });
+        continue;
+      }
+    }
+    misses.push(item);
+  }
+  if (misses.length === 0) return result;
+
+  // 没配 Key 的互动路径 / 全局关闭：只读缓存，不调模型、不写缓存。
+  if (choice.kind === 'none' || env.REPO_SUMMARY_MODE === 'off') return result;
+
+  const batches: ShortSummaryInput[][] = [];
+  for (let start = 0; start < misses.length; start += LONG_BATCH_SIZE) {
+    batches.push(misses.slice(start, start + LONG_BATCH_SIZE));
+  }
+
+  const writes: CacheWrite[] = [];
+  const finished = await Promise.all(
+    batches.map(async (batch) => {
+      try {
+        const prompt = buildLongPrompt(batch);
+        const out =
+          choice.kind === 'user'
+            ? await generateObjectSafe(longSchema, prompt, choice.config)
+            : await generateObjectSafe(longSchema, prompt);
+        return { batch, out };
+      } catch {
+        return { batch, out: null };
+      }
+    }),
+  );
+
+  for (const { batch, out } of finished) {
+    if (out === null) continue;
+    const wanted = new Map(batch.map((item) => [item.fullName, item]));
+    for (const entry of out.summaries) {
+      const source = wanted.get(entry.fullName);
+      if (source === undefined) continue; // 防御：丢弃未请求的仓库
+      const long = normalizeLongText(entry.long);
+      const fit = normalizeFitText(entry.fit);
+      if (long === '' || fit === '') continue;
+      result.set(entry.fullName, { long, fit });
+      const src = contentSrc(source);
+      writes.push(
+        {
+          key: longCacheKey(entry.fullName),
+          value: { long, src },
+          expiresAt: new Date(now + LONG_TTL_MS),
+        },
+        {
+          key: fitCacheKey(entry.fullName),
+          value: { fit, src },
+          expiresAt: new Date(now + LONG_TTL_MS),
+        },
+      );
     }
   }
 

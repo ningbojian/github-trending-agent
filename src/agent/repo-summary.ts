@@ -436,8 +436,8 @@ export async function loadRepoShortSummaries(
   }
   if (misses.length === 0) return result;
 
-  // 没配 Key 的互动路径：只读缓存，不调模型。
-  if (choice.kind === 'none') return result;
+  // 没配 Key 的互动路径 / 全局关闭：只读缓存，不调模型。
+  if (choice.kind === 'none' || env.REPO_SUMMARY_MODE === 'off') return result;
 
   // 分批**并行**：一次塞 60 条会让 prompt/输出过大直接超时；串行 6 批又会
   // 超过 Cloudflare 的 100 秒源站超时（实测 524）。每批独立，单批失败只影响自己。

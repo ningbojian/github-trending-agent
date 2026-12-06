@@ -31,7 +31,7 @@ Deployment and integration steps: [docs/deploy.md](docs/deploy.md).
 
 ![Data flow: scheduled scrape → storage → daily snapshot (one model round) → WeCom and email channels](docs/assets/flow.svg)
 
-In one sentence: **scraping and translation happen once, and both channels share the same daily snapshot**—each item carries an ≤18-char short summary for WeCom card titles and a 40–70-char long summary plus a 「适合：…」 line for the H5 panel and email; WeCom truncates at 1900 bytes (the text body caps at 2048), email does not; personalization only selects different rows in memory by preference and does not call the model again.
+In one sentence: **scraping and translation happen once, and both channels share the same daily snapshot**—each item carries an ≤18-char short summary for WeCom card titles and a 40–70-char long summary plus a 「适合：…」 line for the H5 panel and email; WeCom truncates at 1900 bytes (the text body caps at 2048), email does not; personalization only selects different rows in memory by preference and does not call the model again. The H5 panel's “worth reading this week” cards also translate each HN/Lobsters story's title and abstract into Chinese once, cached for 180 days.
 
 ## Usage (WeCom)
 
@@ -116,6 +116,8 @@ Email digest layout (light-gray paper skin + matching header, daily overview, it
 
 ![Email digest: brand header, daily overview, item cards, unsubscribe links](docs/assets/email-digest.svg)
 
+Static design samples for the share funnel (not the shipped UI): [public preview](mockups/share-funnel/preview.html) · [join page](mockups/share-funnel/join.html); the shipped “worth reading this week” remains a horizontal swipe row, not the 1+2 grid in the sample.
+
 ## Configuration: GitHub token and LLM
 
 ### Two kinds of GitHub tokens
@@ -159,7 +161,7 @@ LLM_MODEL=deepseek-v4.1-flash
 - Production runs `opencode` + `deepseek-v4.1-flash` (OpenCode Go subscription). Direct `deepseek` is a separate optional provider with higher pay-as-you-go pricing and is not the recommended default.
 - `opencode` uses an [OpenCode Console](https://opencode.ai/console/login) key: leave `LLM_BASE_URL` empty for the Go subscription ($10/month); set it to `https://opencode.ai/inference/openai/v1` for pay-as-you-go. This gateway only offers chat/completions, and the code pins the `.chatModel()` entry.
 - **Interactive replies use the user's own key** (configured with “设置模型”, stored AES-256-GCM encrypted): without one the bot does **rule parsing only** — it does not even read the shared parse cache — and makes zero model calls. Daily digests and the daily snapshot still run on the operator's key, so cost does not grow with chat volume.
-- Only structured output and short text generation are used: a cheaper model is sufficient; `REPO_SUMMARY_MODE=off` disables **short summaries, long summaries and the “fit” line** (all three fall back to truncated English descriptions; already-cached ones still render). The daily snapshot still makes one Abstract call, so this is one call per day rather than zero cost.
+- Only structured output and short text generation are used: a cheaper model is sufficient; `REPO_SUMMARY_MODE=off` disables model generation of **short summaries, long summaries and the “fit” line** (cached values still render). The 28-char summary falls back to a truncated English description; the long summary and fit line are omitted, so the H5 panel and email fall back to that summary, and WeCom card titles fall back to a short clause derived from the summary or just the repo name. The daily snapshot still makes one Abstract call, so this is one call per day rather than zero cost.
 - After switching, check Vercel logs for `[llm] provider=… model=… input_tokens=… output_tokens=…`. Token usage from interactive replies and the tool loop accumulates into `agent_runs.input_tokens / output_tokens` and is summed by `/api/metrics`; **snapshot model calls run outside the trace context** (once per day), so they are not in those columns — the dashboard's token count covers interactive usage. Any LLM failure only degrades gracefully (search falls back to regex parsing, summaries omitted).
 
 **Deployment and integration**: see [docs/deploy.md](docs/deploy.md).

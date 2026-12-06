@@ -91,7 +91,7 @@ npm run db:audit
 | `LLM_API_KEY` | 必填 | LLM：提供商 API Key（`ollama` 本地部署可填任意非空串） |
 | `LLM_MODEL` | 必填 | LLM：模型 ID（如 `claude-sonnet-4-5`、`glm-4.6`、`kimi-k2-0905-preview`、`doubao-seed-1-6`） |
 | `LLM_BASE_URL` | **可选** | LLM：覆盖或自定义 OpenAI 兼容 endpoint（如 `https://your-proxy.example.com/v1`）。`LLM_PROVIDER=custom` 时**必填**；其他提供商填了就覆盖内置 endpoint |
-| `REPO_SUMMARY_MODE` | **可选** | 仓库中文简介：缺省/`llm` = 批量调 LLM 生成并全局缓存（`kv_cache` key `repo-zh:<fullName>`，180 天）；设 `off` = 不生成简介，一律用英文 description 截断 40 字符。注意每日快照里的 Abstract 仍会调用一次模型，所以是「每天一次」而不是零 token |
+| `REPO_SUMMARY_MODE` | **可选** | 仓库中文简介：缺省/`llm` = 批量调 LLM 生成短简介、长简介与「适合谁」，全局缓存（`repo-zh:<fullName>` / `repo-long:v1:<fullName>` / `repo-fit:v1:<fullName>`，180 天）；设 `off` = 停止新生成（已缓存的仍可读）：28 字简介退化为英文 description 截断，长简介/适合谁不生成，企微标题退回短句或只留仓库名。注意每日快照里的 Abstract 仍会调用一次模型，所以是「每天一次」而不是零 token |
 | `WECOM_CORP_ID` | 必填 | 企业微信：企业 ID（第 3 步记录） |
 | `WECOM_AGENT_ID` | 必填 | 企业微信：自建应用 AgentId，**纯数字字符串** |
 | `WECOM_SECRET` | 必填 | 企业微信：自建应用 Secret |

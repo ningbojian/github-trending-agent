@@ -524,6 +524,24 @@ describe('loadRepoShortSummaries — 卡片标题专用短句', () => {
     expect(llmMock.generateObjectSafe).not.toHaveBeenCalled();
   });
 
+  it('REPO_SUMMARY_MODE=off：未命中也只读缓存，不调模型、不写缓存', async () => {
+    configMock.env.REPO_SUMMARY_MODE = 'off';
+    dbMock.selectRows.push(shortCacheRow('a/one', '缓存短句', '中文简介'));
+    llmMock.generateObjectSafe.mockResolvedValue({
+      summaries: [{ fullName: 'b/two', short: '不该被调用' }],
+    });
+
+    const result = await loadRepoShortSummaries([
+      { fullName: 'a/one', zh: '中文简介' },
+      { fullName: 'b/two', zh: '中文简介二' },
+    ]);
+
+    expect(result.get('a/one')).toBe('缓存短句');
+    expect(result.has('b/two')).toBe(false);
+    expect(llmMock.generateObjectSafe).not.toHaveBeenCalled();
+    expect(dbMock.insertValues).toHaveLength(0);
+  });
+
   it('空输入：不查库、不调模型', async () => {
     const result = await loadRepoShortSummaries([]);
     expect(result.size).toBe(0);

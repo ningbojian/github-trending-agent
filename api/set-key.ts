@@ -16,11 +16,6 @@ import {
   sendHtml,
   type HtmlResponse,
 } from '../src/http/html.js';
-import {
-  renderAppPage,
-  renderMessagePage,
-  type MessageTone,
-} from '../src/ui/page.js';
 
 /**
  * 网页表单：填自己的 AI Key（GET 渲染 / POST 保存，凭证是 15 分钟一次性 token）。
@@ -31,7 +26,7 @@ import {
  * - 保存前用用户的 Key 试连一次，连不通就不落库；
  * - 同一 token 只能提交一次（jti 记进 kv_cache，TTL 与 token 同期）。
  *
- * 视觉：表单与回执统一走 src/ui/page.ts 与 .p-* 类；不加载第三方资源。
+ * 视觉：表单与回执统一走 H5 像素外壳，不再维护第二套页面。
  */
 
 export interface SetKeyRequest {
@@ -89,93 +84,6 @@ async function markUsed(jti: string): Promise<void> {
   }
 }
 
-function messagePage(
-  title: string,
-  message: string,
-  extra = '',
-  tone: MessageTone = 'info',
-): string {
-  return renderMessagePage({ title, message, extraHtml: extra, tone });
-}
-
-function input(options: {
-  name: string;
-  value: string;
-  type?: string;
-  placeholder: string;
-  inputmode?: string;
-}): string {
-  const attrs = [
-    `class="p-input"`,
-    `name="${escapeHtml(options.name)}"`,
-    `type="${escapeHtml(options.type ?? 'text')}"`,
-    `value="${escapeHtml(options.value)}"`,
-    `placeholder="${escapeHtml(options.placeholder)}"`,
-    options.inputmode ? `inputmode="${escapeHtml(options.inputmode)}"` : '',
-    options.name === 'apiKey'
-      ? 'autocomplete="new-password"'
-      : 'autocomplete="off" autocorrect="off" autocapitalize="off"',
-    'spellcheck="false"',
-  ]
-    .filter(Boolean)
-    .join(' ');
-  return `<input ${attrs}>`;
-}
-
-/**
- * 表单页。`values` 只回填接口地址与模型名 —— API Key 永远不回显（连掩码也不，
- * 因为重渲染时我们根本不再持有明文）。
- */
-function formPage(options: {
-  token: string;
-  baseUrl: string;
-  model: string;
-  error?: string;
-}): string {
-  const action = `/api/set-key?t=${encodeURIComponent(options.token)}`;
-  const presets = PRESETS.map(
-    (preset: LlmPreset) =>
-      `<a class="p-chip" href="${escapeHtml(`${action}&p=${preset.key}`)}">${escapeHtml(preset.label)}</a>`,
-  ).join('');
-  const error = options.error
-    ? `<div class="p-banner err" role="alert">${escapeHtml(options.error)}</div>`
-    : '';
-
-  return renderAppPage({
-    title: '设置模型',
-    body: `${error}
-    <p class="p-lead">填写任意 OpenAI 兼容接口。Key 只用于你自己的互动请求，不会出现在聊天记录里。</p>
-    <div class="p-note">
-      <div><b>你的 Key 会怎么处理</b></div>
-      <div class="p-row-sub">· 只通过 HTTPS 提交一次，服务端用 AES-256-GCM 加密后存库</div>
-      <div class="p-row-sub">· 每次互动时才在内存里解密，请求直连你填写的接口</div>
-      <div class="p-row-sub">· 明文不会进入微信聊天、日志或缓存；日志里的 Key 会自动打码</div>
-      <div class="p-row-sub">· 运营方持有部署密钥，技术上可以解密。介意的话请用可随时吊销的专用 Key，并可在面板「AI Key」卡片里删除</div>
-    </div>
-    <div class="p-chips">${presets}</div>
-    <form method="post" action="${escapeHtml(action)}" class="p-mt">
-      <label class="p-field">
-        <span class="p-label">接口地址（Base URL）</span>
-        ${input({
-          name: 'baseUrl',
-          value: options.baseUrl,
-          placeholder: 'https://api.deepseek.com/v1',
-          inputmode: 'url',
-        })}
-      </label>
-      <label class="p-field">
-        <span class="p-label">模型名</span>
-        ${input({ name: 'model', value: options.model, placeholder: 'deepseek-chat' })}
-      </label>
-      <label class="p-field">
-        <span class="p-label">API Key</span>
-        ${input({ name: 'apiKey', value: '', type: 'password', placeholder: 'sk-…' })}
-      </label>
-      <button class="p-btn block" type="submit">保存</button>
-    </form>`,
-  });
-}
-
 /** 按 ?p= 预设预填接口地址与模型名（也用于回显用户刚提交的两个值）。 */
 function prefill(
   query: SetKeyRequest['query'],
@@ -203,7 +111,9 @@ function mobileFormPage(options: {
 }): string {
   const action = `/api/set-key?t=${encodeURIComponent(options.token)}&m=1&b=${encodeURIComponent(options.backToken)}`;
   const panelPreset = (key: string): string =>
-    `/api/panel?view=mobile-setkey&k=${encodeURIComponent(options.token)}&t=${encodeURIComponent(options.backToken)}&p=${encodeURIComponent(key)}`;
+    options.backToken === ''
+      ? `/api/set-key?t=${encodeURIComponent(options.token)}&p=${encodeURIComponent(key)}`
+      : `/api/panel?view=mobile-setkey&k=${encodeURIComponent(options.token)}&t=${encodeURIComponent(options.backToken)}&p=${encodeURIComponent(key)}`;
   const chips = PRESETS.map(
     (preset: LlmPreset) =>
       `<a class="chip" href="${escapeHtml(panelPreset(preset.key))}">${escapeHtml(preset.label)}</a>`,
@@ -213,14 +123,14 @@ function mobileFormPage(options: {
     : '';
   return mobileDocument({
     title: '配置 AI Key',
-    back: {
+    back: options.backToken === '' ? undefined : {
       href: `/api/panel?view=mobile&tab=account&t=${encodeURIComponent(options.backToken)}`,
       label: '← 返回我的',
     },
     body: `<div class="info">
       ${error}
       <div class="form-title">配置我的 AI Key</div>
-      <div class="form-note">任意 OpenAI 兼容接口。Key 只通过 HTTPS 提交一次，服务端加密后存库。</div>
+      <div class="form-note">任意 OpenAI 兼容接口。Key 加密存储，不写入聊天和日志；保存前会试连一次。</div>
       <div class="chips">${chips}</div>
       <form method="post" action="${escapeHtml(action)}">
         <label>接口地址（Base URL）<input name="baseUrl" value="${escapeHtml(options.baseUrl)}" placeholder="https://api.deepseek.com/v1" inputmode="url" autocomplete="off"></label>
@@ -238,50 +148,43 @@ export default async function handler(
 ): Promise<void> {
   const method = req.method ?? 'GET';
 
-  // 从 H5 面板进来的（m=1）：结果页也用面板那套外壳，并给返回按钮。
   // b 是面板 token，只用来拼返回链接，不参与任何鉴权。
-  const mobile = firstParam(req.query, 'm') === '1';
   const backToken = firstParam(req.query, 'b') ?? '';
   const backUrl = `/api/panel?view=mobile&tab=account&t=${encodeURIComponent(backToken)}`;
   const reply = (
     status: number,
     title: string,
     message: string,
-    tone: MessageTone = 'info',
     extra = '',
   ): void => {
-    if (mobile) {
-      sendHtml(
-        res,
-        status,
-        mobileDocument({
-          title,
-          back: backToken === '' ? undefined : { href: backUrl, label: '← 返回我的' },
-          body: `<div class="notice"><h1>${escapeHtml(title)}</h1><div>${escapeHtml(message)}</div>${extra}</div>`,
-        }),
-      );
-      return;
-    }
-    sendHtml(res, status, messagePage(title, message, extra, tone));
+    sendHtml(
+      res,
+      status,
+      mobileDocument({
+        title,
+        back: backToken === '' ? undefined : { href: backUrl, label: '← 返回我的' },
+        body: `<div class="notice"><h1>${escapeHtml(title)}</h1><div>${escapeHtml(message)}</div>${extra}</div>`,
+      }),
+    );
   };
 
   if (method !== 'GET' && method !== 'POST') {
-    reply(405, '请求方式不支持', '本端点支持 GET / POST。', 'err');
+    reply(405, '请求方式不支持', '本端点支持 GET / POST。');
     return;
   }
 
   const token = firstParam(req.query, 't');
   if (!token) {
-    reply(400, '链接无效', '缺少设置参数，请回微信重新发「设置模型」。', 'err');
+    reply(400, '链接无效', '缺少设置参数，请回微信重新发「设置模型」。');
     return;
   }
   const claim = verifySetKeyToken(token);
   if (!claim) {
-    reply(400, '链接无效或已过期', '请回微信重新发「设置模型」获取新链接。', 'err');
+    reply(400, '链接无效或已过期', '请回微信重新发「设置模型」获取新链接。');
     return;
   }
   if (await isUsed(claim.jti)) {
-    reply(400, '链接已使用', '这个链接已经用过了，请回微信重新发「设置模型」。', 'err');
+    reply(400, '链接已使用', '这个链接已经用过了，请回微信重新发「设置模型」。');
     return;
   }
 
@@ -291,16 +194,13 @@ export default async function handler(
     error?: string;
   }): string => {
     const values = prefill(req.query, options.baseUrl === undefined ? undefined : options);
-    if (mobile) {
-      return mobileFormPage({
-        token,
-        backToken,
-        baseUrl: values.baseUrl,
-        model: values.model,
-        error: options.error,
-      });
-    }
-    return formPage({ token, ...values, error: options.error });
+    return mobileFormPage({
+      token,
+      backToken,
+      baseUrl: values.baseUrl,
+      model: values.model,
+      error: options.error,
+    });
   };
 
   if (method === 'GET') {
@@ -345,7 +245,7 @@ export default async function handler(
       'set-key save failed:',
       err instanceof Error ? err.message : 'unknown error',
     );
-    reply(400, '保存失败', '保存时出了点问题，请稍后重试或回微信重新发「设置模型」。', 'err');
+    reply(400, '保存失败', '保存时出了点问题，请稍后重试或回微信重新发「设置模型」。');
     return;
   }
   await markUsed(claim.jti);
@@ -354,7 +254,5 @@ export default async function handler(
     200,
     '已保存',
     '回到微信继续提问即可 —— 之后的互动使用你自己的 Key。',
-    'ok',
-    '<p class="p-hint">想换掉或删除：回面板「我的 → AI 模型」点「删除我的 Key」，或发「清除模型」。</p>',
   );
 }

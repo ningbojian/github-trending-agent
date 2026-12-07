@@ -36,6 +36,7 @@ export type HandlerKey =
   | 'myTracking'
   | 'panel'
   | 'opportunity'
+  | 'approval'
   | 'search';
 
 /** 疑似命令的用法提示键（文案由 router 映射）。 */
@@ -194,11 +195,41 @@ export function suspectedCommandUsage(content: string): UsageKey | null {
 }
 
 /**
+ * 面板新设备确认：「允许 1234」/「拒绝 1234」，编号可省略。
+ *
+ * 必须整条消息就是命令——「允许我看看这个项目」仍是正常提问，不能吞掉。
+ * 全角数字顺手转成半角：微信中文输入法下很容易打出「１２３４」。
+ */
+const APPROVAL_COMMAND_RE = /^(允许|同意|批准|拒绝|不同意)(?:\s*([0-9]{4}))?$/;
+
+export interface ApprovalCommand {
+  decision: 'approve' | 'deny';
+  code?: string;
+}
+
+export function parseApprovalCommand(content: string): ApprovalCommand | null {
+  const text = normalizeCommandText(content)
+    .replace(/[０-９]/g, (char) => String.fromCharCode(char.charCodeAt(0) - 0xfee0));
+  const match = APPROVAL_COMMAND_RE.exec(text);
+  if (match === null) return null;
+  const word = match[1] ?? '';
+  const code = match[2];
+  return {
+    decision: word === '拒绝' || word === '不同意' ? 'deny' : 'approve',
+    ...(code === undefined ? {} : { code }),
+  };
+}
+
+/**
  * 决定一条**已归一化**文本消息的去向。
  * 传原始文本也行——内部会再归一化一次（幂等）。
  */
 export function decideTextRoute(content: string): RouteDecision {
   const text = normalizeCommandText(content);
+  // 面板设备确认：放在最前，避免「拒绝 1234」被当成搜索词。
+  if (parseApprovalCommand(text) !== null) {
+    return { kind: 'handler', handler: 'approval' };
+  }
   if (text === '帮助' || text === '帮助 全部' || text === '帮助全部') {
     return { kind: 'handler', handler: 'help' };
   }

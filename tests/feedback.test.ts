@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   writeError: false,
   kv: new Map<string, { value: unknown; expiresAt: Date }>(),
   insertedTables: [] as string[],
+  deletes: 0,
   recent: { found: true, items: [] as Array<{ fullName: string }> },
   recentError: false,
 }));
@@ -48,6 +49,12 @@ vi.mock('../src/db/client', async () => {
             state.kv.set(row.key, { value: row.value, expiresAt: row.expiresAt as Date });
           }
           return { onConflictDoUpdate: async () => undefined };
+        },
+      }),
+      // 口味反馈不得删除当天联想缓存（次日生效）：留个计数器让回归测试能钉住。
+      delete: () => ({
+        where: async () => {
+          state.deletes += 1;
         },
       }),
     }),
@@ -109,6 +116,7 @@ beforeEach(() => {
   state.writeError = false;
   state.kv.clear();
   state.insertedTables = [];
+  state.deletes = 0;
   state.recent = { found: true, items: recentItems() };
   state.recentError = false;
   vi.mocked(sendWeComText).mockClear();
@@ -119,7 +127,7 @@ describe('handleInterested', () => {
   it('回执点名方向（原始大小写），并写入一条 like 事件', async () => {
     await handleInterested(message('感兴趣'));
 
-    expect(sent()).toBe('✅ 记下了：以后多推 Go、Rust 方向的项目。');
+    expect(sent()).toBe('✅ 记下了：以后多推 Go、Rust 方向的项目（热榜即时调整，机会明天生效）。');
     const events = await readFeedback('u1');
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ kind: 'like', languages: ['go', 'rust'] });
@@ -130,6 +138,8 @@ describe('handleInterested', () => {
   it('只写 kv_cache，绝不动 search_caches（「收藏 N」不能被口味打乱）', async () => {
     await handleInterested(message('感兴趣'));
     expect(state.insertedTables).toEqual(['kv_cache']);
+    // 也不删当天联想缓存：口味次日生效，删缓存会让下一次推送重新现算。
+    expect(state.deletes).toBe(0);
   });
 
   it('语言全空 → 退化成通用文案，仍然记下反馈', async () => {
@@ -138,14 +148,14 @@ describe('handleInterested', () => {
 
     await handleInterested(message('感兴趣'));
 
-    expect(sent()).toBe('✅ 记下了，会按这份简报的偏好多推同类项目。');
+    expect(sent()).toBe('✅ 记下了，会按这份简报的偏好多推同类项目（热榜即时调整，机会明天生效）。');
     expect(state.kv.size).toBe(1);
   });
 
   it('repos 查询失败 → 退化成通用文案，仍记下（只是没有方向）', async () => {
     state.repoError = true;
     await handleInterested(message('感兴趣'));
-    expect(sent()).toBe('✅ 记下了，会按这份简报的偏好多推同类项目。');
+    expect(sent()).toBe('✅ 记下了，会按这份简报的偏好多推同类项目（热榜即时调整，机会明天生效）。');
     expect(state.kv.size).toBe(1);
   });
 
@@ -172,7 +182,7 @@ describe('handleNotInterested', () => {
 
   it('回执写明「连提两次才会真正屏蔽」，不让规则变成隐藏行为', async () => {
     await handleNotInterested(message('不感兴趣'));
-    expect(sent()).toBe('✅ 记下了：以后少推 Go、Rust 方向（连提两次才会真正屏蔽）。');
+    expect(sent()).toBe('✅ 记下了：以后少推 Go、Rust 方向（连提两次才会真正屏蔽；热榜即时调整，机会明天生效）。');
     // 回执之后再检查一次订阅冲突（提示是独立第二条消息，失败不影响回执）。
     expect(maybePromptConflict).toHaveBeenCalledTimes(1);
   });
@@ -182,7 +192,7 @@ describe('精确到某几条（序号 / 仓库名）', () => {
   it('序号只影响那一条：回执点名，信号只含它的语言', async () => {
     await handleNotInterested(message('不感兴趣 3'));
 
-    expect(sent()).toBe('✅ 记下了：a/rust1（Rust）以后少推。');
+    expect(sent()).toBe('✅ 记下了：a/rust1（Rust）以后少推（热榜即时调整，机会明天生效）。');
     const events = await readFeedback('u1');
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ kind: 'dislike', languages: ['rust'] });
@@ -191,7 +201,7 @@ describe('精确到某几条（序号 / 仓库名）', () => {
   it('多个序号一起点名', async () => {
     await handleInterested(message('感兴趣 1,2'));
 
-    expect(sent()).toBe('✅ 记下了：a/go1（Go）、a/go2（Go）以后多推。');
+    expect(sent()).toBe('✅ 记下了：a/go1（Go）、a/go2（Go）以后多推（热榜即时调整，机会明天生效）。');
     const events = await readFeedback('u1');
     expect(events[0]).toMatchObject({ kind: 'like', languages: ['go'] });
   });
@@ -199,7 +209,7 @@ describe('精确到某几条（序号 / 仓库名）', () => {
   it('仓库名大小写不敏感（用户手打的大小写与列表不一致也算同一个）', async () => {
     await handleNotInterested(message('不感兴趣 A/GO1'));
 
-    expect(sent()).toBe('✅ 记下了：A/GO1（Go）以后少推。');
+    expect(sent()).toBe('✅ 记下了：A/GO1（Go）以后少推（热榜即时调整，机会明天生效）。');
     const events = await readFeedback('u1');
     expect(events[0]).toMatchObject({ kind: 'dislike', languages: ['go'] });
   });
@@ -209,7 +219,7 @@ describe('精确到某几条（序号 / 仓库名）', () => {
     state.repoRows = [];
 
     await handleNotInterested(message('不感兴趣 x/1'));
-    expect(sent()).toBe('✅ 记下了：x/1 以后少推。');
+    expect(sent()).toBe('✅ 记下了：x/1 以后少推（热榜即时调整，机会明天生效）。');
   });
 
   it('序号越界 → 整条不写，也不谎称记下了', async () => {

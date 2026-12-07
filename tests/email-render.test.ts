@@ -18,6 +18,40 @@ function item(overrides: Partial<DigestSnapshotItem> = {}): DigestSnapshotItem {
   };
 }
 
+function opportunity(overrides: Partial<OpportunityItem> = {}): OpportunityItem {
+  return {
+    id: 'contribute:acme/agent#12',
+    kind: 'contribute',
+    repo: 'acme/agent',
+    issueNumber: 12,
+    title: 'Windows 下 CUDA 检测失败',
+    body: '...',
+    url: 'https://github.com/acme/agent/issues/12',
+    language: 'typescript',
+    topics: ['agent'],
+    stars: 500,
+    license: 'MIT',
+    archived: false,
+    pushedAt: '2026-11-10T00:00:00Z',
+    labels: ['good first issue'],
+    comments: 3,
+    reactions: 2,
+    createdAt: '2026-11-01T00:00:00Z',
+    updatedAt: '2026-11-16T00:00:00Z',
+    maintainerEngaged: true,
+    assigned: false,
+    linkedPr: false,
+    repoSummary: '智能体工具库',
+    score: 80,
+    why: '值得修。',
+    firstStep: '复现并认领。',
+    effort: '小',
+    confidence: '高',
+    evidence: [],
+    ...overrides,
+  };
+}
+
 const BASE = {
   date: '2026-10-25',
   pushTime: '09:00',
@@ -48,25 +82,26 @@ describe('renderDigestEmail — HTML', () => {
     expect(html).toContain(BRAND.name);
     expect(html).toContain('2026-10-25');
     expect(html).toContain('北京时间 09:00');
-    expect(html).toContain('background:#E4E7EC');
+    expect(html).toContain('background:#F1E8D4');
   });
 
-  it('uses the light skin with an explicit color-scheme declaration', () => {
+  it('uses the pixel-paper skin with an explicit color-scheme declaration', () => {
     const { html } = renderDigestEmail(BASE);
-    // 浅灰纸面 + 浅灰卡片；声明 light only 防止系统深色模式把浅底翻黑。
+    // 暖米纸面 + 深蓝墨线；声明 light only 防止系统深色模式把浅底翻黑。
     expect(html).toContain('name="color-scheme" content="light only"');
-    expect(html).toContain('bgcolor="#E4E7EC"');
-    expect(html).toContain('background:#F5F6F8');
-    expect(html).toContain(`color:${BRAND.colors.accent}`);
+    expect(html).toContain('bgcolor="#F1E8D4"');
+    expect(html).toContain('background:#FBF4E4');
+    expect(html).toContain('background:#1E2A44');
+    expect(html).toContain('background:#BFE3EC');
   });
 
-  it('keeps the brand header on the same light sheet instead of a black band', () => {
+  it('wraps the digest in a pixel window with title bar and wordmark', () => {
     const { html } = renderDigestEmail(BASE);
-    // 页眉和正文同一张浅灰纸：浅灰带 + 深色字，不再用黑条把页眉切开。
-    expect(html).toContain('bgcolor="#E9ECF1"');
-    expect(html).toContain('border-radius:11px 11px 0 0');
-    expect(html).toContain('color:#18181B');
-    expect(html).toContain('color:#5F6673');
+    expect(html).toContain('PULSE MAIL');
+    expect(html).toContain('PULSE DAILY');
+    expect(html).toContain('DAILY GITHUB DIGEST');
+    expect(html).toContain('Courier New');
+    expect(html).toContain('border-bottom:2px solid #1E2A44');
   });
 
   it('is mobile-first: viewport meta and table layout', () => {
@@ -82,19 +117,18 @@ describe('renderDigestEmail — HTML', () => {
     expect(html).toContain('今天 1 个项目：owner/repo');
   });
 
-  it('explains how many candidates were filtered down', () => {
-    const { html, text } = renderDigestEmail({ ...BASE, poolSize: 120 });
-    expect(html).toContain('今天 1 个项目（从 120 个候选里筛出）');
-    expect(text).toContain('今天 1 个项目（从 120 个候选里筛出）');
+  it('不再解释候选池大小（小字只留必要信息）', () => {
+    const { html, text } = renderDigestEmail(BASE);
+    expect(html).not.toContain('个候选里筛出');
+    expect(text).not.toContain('个候选里筛出');
   });
 
   it('uses a compact list without stats strip or growth bars', () => {
     const { html, text } = renderDigestEmail({
       ...BASE,
-      poolSize: 100,
       items: [item({ starsDelta: 500 }), item({ fullName: 'b/c', starsDelta: 100 })],
     });
-    expect(html).toContain('今天 2 个项目（从 100 个候选里筛出）');
+    expect(html).toContain('今天 2 个项目');
     expect(html).not.toContain('今日候选');
     expect(html).not.toContain('总涨幅');
     expect(html).not.toContain('bgcolor="#22D3EE"');
@@ -131,12 +165,12 @@ describe('renderDigestEmail — HTML', () => {
         }),
       ],
     });
-    expect(html).toContain('1.');
-    expect(html).toContain('2.');
+    expect(html).toContain('>1</td>');
+    expect(html).toContain('>2</td>');
     expect(html).toContain('href="https://github.com/owner/repo"');
     expect(html).toContain('★ 12,345');
     expect(html).toContain('+567');
-    expect(html).toContain(' · 新');
+    expect(html).toContain('>NEW<');
     expect(html).toContain('一个命令行工具。');
     expect(html).not.toContain('+0');
   });
@@ -221,7 +255,7 @@ describe('renderDigestEmail — HTML', () => {
       }),
     );
     const { html, text } = renderDigestEmail({ ...BASE, items });
-    expect(html).toContain('20.');
+    expect(html).toContain('>20</td>');
     expect(html).toContain('owner/repo-20');
     expect(html).toContain('第 20 个项目的中文简介。');
     expect(html).not.toContain('已截断');
@@ -232,6 +266,77 @@ describe('renderDigestEmail — HTML', () => {
     const { html } = renderDigestEmail(BASE);
     expect(html).not.toContain('<img');
     expect(html).not.toMatch(/<img[^>]*width="1"[^>]*height="1"/i); // SVG 猫的 rect 也是 1x1，只拦真正的 img 追踪像素
+  });
+
+  it('完全自包含：不外链字体 / 样式表 / CSS url()', () => {
+    const { html } = renderDigestEmail(BASE);
+    expect(html).not.toMatch(/<link\b/i);
+    expect(html).not.toMatch(/@font-face/i);
+    expect(html).not.toMatch(/<script\b/i);
+    // href 里的 https 是正常链接；只拦 CSS 资源引用。
+    expect(html).not.toMatch(/url\(\s*['"]?https?:/i);
+  });
+
+  it('语言用像素印章：常见语言走短码，未知语言取前 4 位', () => {
+    const { html } = renderDigestEmail({
+      ...BASE,
+      items: [
+        item({ language: 'typescript' }),
+        item({ fullName: 'b/go', language: 'go' }),
+        item({ fullName: 'c/zig', language: 'zig' }),
+      ],
+    });
+    // 印章文本在 td 内，形如 >TS<；语言缺省时不盖章（列宽收成 4px）。
+    expect(html).toContain('>TS<');
+    expect(html).toContain('>GO<');
+    expect(html).toContain('>ZIG<');
+  });
+
+  it('转义机会里的所有动态字段（仓库名 / 标题 / 链接）', () => {
+    const { html } = renderDigestEmail({
+      ...BASE,
+      opportunities: [
+        opportunity({
+          repo: 'evil/<b>x</b>',
+          repoSummary: '<img src=x onerror=alert(2)>',
+          title: '<script>alert(1)</script>',
+          url: 'https://github.com/evil/x?a=1&b="2"',
+          issueNumber: 7,
+        }),
+      ],
+    });
+    expect(html).not.toContain('<script>alert(1)</script>');
+    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+    expect(html).not.toContain('<img src=x');
+    expect(html).toContain('evil/&lt;b&gt;x&lt;/b&gt;');
+    expect(html).toContain('href="https://github.com/evil/x?a=1&amp;b=&quot;2&quot;"');
+    expect(html).toContain('#7');
+  });
+
+  it('满配也不该触发 Gmail 102KB 截断（20 条热榜 + 3 个机会）', () => {
+    const items = Array.from({ length: 20 }, (_, index) =>
+      item({
+        fullName: `owner/repository-with-a-long-name-${index + 1}`,
+        htmlUrl: `https://github.com/owner/repository-with-a-long-name-${index + 1}`,
+        stars: 123456 + index,
+        starsDelta: 1234 + index,
+        isNew: index % 3 === 0,
+        summary:
+          '第一句说明它是做什么的，覆盖主要使用场景。第二句说明适合谁，方便读者判断要不要打开。',
+        fit: '需要一句话描述的开发者',
+      }),
+    );
+    const opportunities = Array.from({ length: 3 }, (_, index) =>
+      opportunity({
+        id: `contribute:acme/agent#${index + 1}`,
+        issueNumber: index + 1,
+        repoSummary: '一个用于构建智能体的工具库，支持多种模型与工具调用。',
+        title: '在 Windows 下缓存目录的路径大小写处理不一致，导致重复下载与缓存失效',
+      }),
+    );
+    const { html } = renderDigestEmail({ ...BASE, items, opportunities });
+    // Gmail 在 102KB 处截断；留 ~20KB 给 quoted-printable 膨胀。
+    expect(Buffer.byteLength(html, 'utf8')).toBeLessThan(80 * 1024);
   });
 });
 
@@ -364,40 +469,14 @@ describe('邮件里的仓库链接', () => {
   });
 
   it('每天附带的「今日机会」同时出现在 HTML 和纯文本，且在热榜之后', () => {
-    const opportunity: OpportunityItem = {
-      id: 'contribute:acme/agent#12',
-      kind: 'contribute',
-      repo: 'acme/agent',
-      issueNumber: 12,
-      title: 'Windows 下 CUDA 检测失败',
-      body: '...',
-      url: 'https://github.com/acme/agent/issues/12',
-      language: 'typescript',
-      topics: ['agent'],
-      stars: 500,
-      license: 'MIT',
-      archived: false,
-      pushedAt: '2026-11-10T00:00:00Z',
-      labels: ['good first issue'],
-      comments: 3,
-      reactions: 2,
-      createdAt: '2026-11-01T00:00:00Z',
-      updatedAt: '2026-11-16T00:00:00Z',
-      maintainerEngaged: true,
-      assigned: false,
-      linkedPr: false,
-      repoSummary: '智能体工具库',
-      score: 80,
-      why: '值得修。',
-      firstStep: '复现并认领。',
-      effort: '小',
-      confidence: '高',
-      evidence: [],
-    };
-    const rendered = renderDigestEmail({ ...BASE, opportunities: [opportunity] });
+    const rendered = renderDigestEmail({ ...BASE, opportunities: [opportunity()] });
+    expect(rendered.subject).toBe('Pulse · 为你精选 · 10-25');
     expect(rendered.html).toContain('今日机会');
+    expect(rendered.html).toContain('GOOD FIRST');
     expect(rendered.html).not.toContain('本周机会');
-    expect(rendered.html).toContain('acme/agent，issue 12');
+    expect(rendered.html).toContain('acme/agent');
+    // issue 号从正文移到右侧独立列（像素网格），不能丢。
+    expect(rendered.html).toContain('#12');
     expect(rendered.html).not.toContain('填坑：');
     expect(rendered.text).not.toContain('填坑：');
     // 第一行仓库描述，第二行 issue 问题；不再显示第一步。

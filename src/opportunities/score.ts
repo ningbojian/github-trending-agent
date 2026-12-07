@@ -162,7 +162,8 @@ export interface SelectOpportunityOptions {
 
 /**
  * 共享池的选择层：硬门槛 → 按 kind 配额取高分 → 某类不足时用另一类补齐。
- * 池是保守的（12+6），命令/周报再按用户排序取 2+1。
+ * 池是保守的（12+6）。旧机会池作为「联想失败」时的兜底，按用户排序取 2+1；
+ * 「机会」命令的主路径已改为注意力联想（association.ts）。
  */
 export function selectOpportunityItems(
   facts: RawOpportunityFact[],

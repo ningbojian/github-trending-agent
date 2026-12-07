@@ -1,14 +1,21 @@
 import { z } from 'zod';
+import { ilike, or } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { repos } from '../db/schema.js';
-import { generateObjectSafe } from './llm.js';
+import { generateObjectSafe, type LlmChoice } from './llm.js';
 import { loadAttention, type AttentionEntry } from './attention.js';
 import {
   readAssociationCache,
   writeAssociationCache,
   type CachedCandidate,
 } from './association-cache.js';
-import { writeAssociationArchive } from './association-archive.js';
+import {
+  readAssociationArchives,
+  writeAssociationArchive,
+  ASSOCIATION_ARCHIVE_DAYS,
+  type AssociationArchive,
+} from './association-archive.js';
+import { shanghaiToday } from './time.js';
 import { loadCooccurringRepos } from './cooccurrence.js';
 import { readProfile, renderProfileForPrompt } from './profile.js';
 import { readSubscription } from './subscription-store.js';
@@ -106,6 +113,23 @@ function matchesTheme(
 }
 
 /**
+ * 把主题匹配下推到 SQL：只回传可能命中的行。
+ *
+ * 语义与 matchesTheme 等价（fullName / description 的大小写不敏感子串），
+ * 但不再把整张 repos 表经 Neon HTTP 拉回函数——「换一批」慢在传输，
+ * 不在数据库扫描。LIKE 的通配符必须转义，否则主题里的 % / _ 会变成通配。
+ */
+function themeFilter(themes: Array<{ token: string }>) {
+  const pattern = (token: string): string =>
+    `%${token.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+  const conditions = themes.flatMap(({ token }) => [
+    ilike(repos.fullName, pattern(token)),
+    ilike(repos.description, pattern(token)),
+  ]);
+  return conditions.length > 0 ? or(...conditions) : undefined;
+}
+
+/**
  * 生成联想候选：从 repos 表取近期高星仓库，按 attention 主题匹配、排除已看过。
  * 不调模型、不联网——纯 SQL + 内存匹配。
  */
@@ -166,9 +190,13 @@ export function tastePromptNote(signals: UserSignals): string {
  * 只翻最终要展示的 2–3 个（不是整个候选池）：一次批量调用、全局 180 天缓存，
  * 面板与企微卡片都能直接复用。翻译失败不影响联想本身——卡片退回原描述，
  * 绝不能因为「缺一句中文」把「机会」整条打挂。
+ *
+ * `choice` 决定能不能调模型：面板「换一批」传 `{kind:'none'}`，只读缓存，
+ * 否则新仓库几乎必然未命中，一次摘要模型往返就是 1.5–4 秒。
  */
 async function attachSummaryZh(
   items: AssociationCandidate[],
+  choice: LlmChoice = { kind: 'operator' },
 ): Promise<AssociationCandidate[]> {
   if (items.length === 0) return items;
   try {
@@ -179,6 +207,7 @@ async function attachSummaryZh(
         description: splitAssociationCard(item.description).cardDescription ?? item.description,
         topics: item.topics,
       })),
+      choice,
     );
     return items.map((item) => {
       const zh = summaries.get(item.fullName)?.trim() ?? '';
@@ -202,6 +231,10 @@ export async function buildAssociations(
     exclude?: string[];
     /** 「换一批」用：只走规则层，不调语义重排——面板按钮不能等一次模型往返。 */
     skipLlm?: boolean;
+    /** 调用方已经读过归档（H5 换一批）：传进来省一次归档 LIKE 查询。 */
+    priorArchives?: AssociationArchive[];
+    /** 调用方已经读过今天的归档候选：传进来省 writeAssociationArchive 的一次 readDay。 */
+    todayArchive?: CachedCandidate[];
   } = {},
 ): Promise<AssociationCandidate[]> {
   const limit = options.limit ?? 3;
@@ -228,16 +261,16 @@ export async function buildAssociations(
     }
   }
 
-  const attention = await loadAttention(userid, now);
+  // attention 与订阅偏好互不依赖，并起来省一个 RTT；读失败都当没有。
+  const [attention, subscription] = await Promise.all([
+    loadAttention(userid, now),
+    extraThemes.length === 0 ? readSubscription(userid).catch(() => null) : Promise.resolve(null),
+  ]);
   // 用户主动保存的方向（首屏「选 1–3 个」/ 设置页）：新用户还没有任何点击收藏时，
   // 这是唯一的主题来源——否则「明天的机会按这个找」就是一句空话。
-  // 读失败当没有：偏好不是联想链路的硬依赖。
   // 显式追问（extraThemes，微信里现答的方向）是当次探索，优先且互不混用。
   const savedTopics =
-    extraThemes.length > 0
-      ? []
-      : normalizePreferences((await readSubscription(userid).catch(() => null))?.preferences ?? {})
-          .topics;
+    extraThemes.length > 0 ? [] : normalizePreferences(subscription?.preferences ?? {}).topics;
   const cleanThemes = (tokens: string[]): Array<{ token: string; weight: number }> =>
     tokens
       .filter((t) => t.length >= 3 && !STOP_TOKENS.has(t.toLowerCase()))
@@ -249,11 +282,12 @@ export async function buildAssociations(
   ];
   if (themes.length === 0) return [];
 
-  // 候选池：全表扫描后按主题匹配筛，而不是先按 star 取前 400——
-  // 后者会让 79k★ 的 codegraph 这种"正好合适"的中长尾永远进不了池。
-  // 实测教训：按 star 截断推出的全是 300k+ 大路货（用户明确说不会点）。
+  // 候选池：主题匹配下推到 SQL（fullName/description 的 ILIKE），只回传可能命中的行。
+  // 不按 star 预截断——79k★ 的 codegraph 这种「正好合适」的中长尾必须进池。
   // 口味画像与池子并行读；画像读不到只影响排序，不影响功能。
-  const [pool, signals] = await Promise.all([
+  // 同时读最近 14 天归档：已经展示过的仓库不能明天再当「新机会」推一遍；
+  // 调用方已经读过时直接复用（H5 换一批），省一次 LIKE 查询。
+  const [pool, signals, priorArchives] = await Promise.all([
     db()
       .select({
         fullName: repos.fullName,
@@ -263,14 +297,29 @@ export async function buildAssociations(
         language: repos.language,
         topics: repos.topics,
       })
-      .from(repos),
+      .from(repos)
+      .where(themeFilter(themes)),
     loadUserSignals(userid, now),
+    options.priorArchives !== undefined
+      ? Promise.resolve(options.priorArchives)
+      : extraThemes.length === 0
+        ? readAssociationArchives(userid, ASSOCIATION_ARCHIVE_DAYS, now)
+        : Promise.resolve([]),
   ]);
+  const today = shanghaiToday(now);
+  const shownBefore = new Set<string>();
+  for (const archive of priorArchives) {
+    // 今天的归档就是当前这一批/今天已展示的批次，交给当天缓存与 exclude 处理。
+    if (archive.date === today) continue;
+    for (const candidate of archive.candidates) {
+      shownBefore.add(candidate.fullName.toLowerCase());
+    }
+  }
 
   const candidates: AssociationCandidate[] = [];
   for (const row of pool) {
     const key = row.fullName.toLowerCase();
-    if (attention.has(key) || exclude.has(key)) continue; // 曝光去重 + 换一批的排除
+    if (attention.has(key) || exclude.has(key) || shownBefore.has(key)) continue; // 曝光去重 + 换一批 / 跨天排除
     const theme = matchesTheme(row.description, row.fullName, themes);
     if (theme === null) continue;
     // 「不感兴趣」压到屏蔽线的语言直接丢：这不是降权，是用户说过不想看。
@@ -302,7 +351,7 @@ export async function buildAssociations(
   const cooccurring = await loadCooccurringRepos(seeds, now);
   for (const co of cooccurring) {
     const key = co.fullName.toLowerCase();
-    if (attention.has(key) || seenNames.has(key) || exclude.has(key)) continue; // 曝光去重 + 不与字面候选重复
+    if (attention.has(key) || seenNames.has(key) || exclude.has(key) || shownBefore.has(key)) continue; // 曝光去重 + 不与字面候选重复 / 跨天排除
     candidates.push({
       fullName: co.fullName,
       description: co.description,
@@ -319,6 +368,11 @@ export async function buildAssociations(
 
   const ranked = candidates.sort((a, b) => b.score - a.score);
   if (ranked.length === 0) return [];
+
+  // 换一批是「马上要看到结果」的交互：摘要只读 180 天缓存，未命中走规则兜底，
+  // 绝不在这里等一次模型往返（1.5–4 秒）；每日推送仍走运营方模型。
+  const summaryChoice: LlmChoice =
+    options.skipLlm === true ? { kind: 'none' } : { kind: 'operator' };
 
   // 同一份结果写两处：短期缓存（省钱）+ 长期归档（H5 时间流回看）。
   // 显式主题（主动引导的回答）是当次探索，不入档——否则会污染历史。
@@ -337,7 +391,9 @@ export async function buildAssociations(
     // 换一批不写短期缓存：把「排除后的这一批」写进当天缓存，
     // 会让微信里再发「机会」时只拿到剩下的碎渣。归档照写——那正是要累积的。
     if (extraThemes.length === 0 && exclude.size === 0) await writeAssociationCache(userid, cached, now);
-    if (extraThemes.length === 0) await writeAssociationArchive(userid, cached, now);
+    if (extraThemes.length === 0) {
+      await writeAssociationArchive(userid, cached, now, options.todayArchive);
+    }
   };
 
   // 省钱第一层：规则层已明显领先（或候选不够挑）→ 直接出，不发 LLM 请求。
@@ -345,6 +401,7 @@ export async function buildAssociations(
   if (options.skipLlm === true || shouldSkipLlm(ranked, limit)) {
     const result = await attachSummaryZh(
       ranked.slice(0, limit).map(withRuleReason),
+      summaryChoice,
     );
     await persist(result);
     return result;
@@ -360,15 +417,29 @@ export async function buildAssociations(
   // 不参与挑选。读失败当没有——它不该让推荐整条挂掉。
   const facts = renderProfileForPrompt(await readProfile(userid).catch(() => null));
   const semanticPool = ranked.slice(0, LLM_POOL_SIZE);
-  const result = await attachSummaryZh(
-    (await rerankBySemantics(
-      semanticPool,
-      seenRepos,
-      limit,
-      facts,
-      tastePromptNote(signals),
-    )) ?? ranked.slice(0, limit).map(withRuleReason),
+  const llmPicks = await rerankBySemantics(
+    semanticPool,
+    seenRepos,
+    limit,
+    facts,
+    tastePromptNote(signals),
   );
+  // 模型常「宁缺毋滥」只挑 1–2 个。名额空着会让「今天 N 个机会」和卡片数对不上，
+  // 金币奖品也失去固定的第三张。规则层按分数补齐，理由走模板；模型失败（null）
+  // 时整批退规则层，保持原降级行为。
+  let picked: AssociationCandidate[];
+  if (llmPicks === null) {
+    picked = ranked.slice(0, limit).map(withRuleReason);
+  } else {
+    const chosen = llmPicks.slice(0, limit);
+    const pickedKeys = new Set(chosen.map((c) => c.fullName.toLowerCase()));
+    const fillers = ranked
+      .filter((c) => !pickedKeys.has(c.fullName.toLowerCase()))
+      .slice(0, Math.max(0, limit - chosen.length))
+      .map(withRuleReason);
+    picked = [...chosen, ...fillers];
+  }
+  const result = await attachSummaryZh(picked, summaryChoice);
   await persist(result);
   return result;
 }

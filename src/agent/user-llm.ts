@@ -165,8 +165,8 @@ const PING_TIMEOUT_MS = 10_000;
 export type PingResult = { ok: true } | { ok: false; error: string };
 
 /** 把厂商响应/异常压成一行短原因，并抹掉疑似 Key。 */
-function shortReason(text: string): string {
-  const clean = redactKey(text).replace(/\s+/g, ' ').trim();
+function shortReason(text: string, secret?: string): string {
+  const clean = redactKey(text, secret).replace(/\s+/g, ' ').trim();
   return clean.length > PING_REASON_MAX_CHARS
     ? `${clean.slice(0, PING_REASON_MAX_CHARS)}…`
     : clean;
@@ -212,14 +212,14 @@ export async function pingLlm(
       return {
         ok: false,
         error: detail
-          ? `接口返回 ${res.status}：${shortReason(detail)}`
+          ? `接口返回 ${res.status}：${shortReason(detail, config.apiKey)}`
           : `接口返回 ${res.status}`,
       };
     }
     return { ok: true };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    return { ok: false, error: `连接失败：${shortReason(message)}` };
+    return { ok: false, error: `连接失败：${shortReason(message, config.apiKey)}` };
   }
 }
 

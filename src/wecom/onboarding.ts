@@ -48,15 +48,15 @@ export const SUBSCRIBE_FAILURE_REPLY = '订阅失败，请稍后再试';
 /** 「退订」更新失败的兜底文案。 */
 export const UNSUBSCRIBE_FAILURE_REPLY = '退订失败，请稍后再试';
 
-/** 「条数 N」设置成功的确认文案前缀。 */
-export const DIGEST_COUNT_REPLY_PREFIX = '✅ 每日简报条数已设为 ';
+/** 「条数 N」设置成功的确认文案前缀（只设热榜条数，机会条数在面板）。 */
+export const DIGEST_COUNT_REPLY_PREFIX = '✅ 热榜条数已设为 ';
 
-/** 「条数 N」确认文案尾句（同时声明合法范围）。 */
-export const DIGEST_COUNT_REPLY_SUFFIX = '（1–8）';
+/** 「条数 N」确认文案尾句（同时声明合法范围与另一份条数的入口）。 */
+export const DIGEST_COUNT_REPLY_SUFFIX = '（1–8；机会条数在面板设 0–3，一条消息最多 8 条）';
 
 /** 「条数 N」用法/非法输入提示（不写库）。 */
 export const DIGEST_COUNT_USAGE_REPLY =
-  '用法：「条数 N」，N 为 1–8 的整数，例如：条数 5';
+  '用法：「条数 N」，N 为 1–8 的整数，设置热榜条数（机会条数在面板调），例如：条数 5';
 
 /** 「条数 N」更新失败的兜底文案。 */
 export const DIGEST_COUNT_FAILURE_REPLY = '条数设置失败，请稍后再试';
@@ -71,7 +71,7 @@ export const PUSH_TIME_TOO_EARLY_REPLY =
 
 /** 「每天 …」/「推送时间 …」用法/非法输入提示（不写库）。 */
 export const PUSH_TIME_USAGE_REPLY =
-  '用法：「每天 H 点」或「推送时间 HH:MM」（北京时间，24 小时制），例如：每天 9 点、推送时间 21:30';
+  '用法：「每天 H 点」或「推送时间 HH:30」（北京时间，整点或半点），例如：每天 9 点、推送时间 21:30';
 
 /** 「每天 …」/「推送时间 …」更新失败的兜底文案。 */
 export const PUSH_TIME_FAILURE_REPLY = '推送时间设置失败，请稍后再试';
@@ -120,14 +120,14 @@ export const HELP_MESSAGE = [
   '· 我的订阅：查看当前设置',
   '· 订阅 <偏好>：按方向/关键词，如「订阅 agent,前端」',
   '· 取消订阅 <关键词>：只去掉一个词，不退订',
-  '· 条数：回「条数 N」设置条数（1–8，只影响简报）',
-  '· 推送时间：每天 09:00（北京时间）或 HH:MM',
+  '· 热榜条数：回「条数 N」设置热榜条数（1–8；机会条数在面板调）',
+  '· 推送时间：整点或半点（北京时间，09:00–23:30）',
   '· 每 N 天：间隔 1–30 天，1 为每天',
   '',
   '【找项目】',
   '· 自然语言搜索：直接说需求，如「本周 python 的 ai 项目」；条数用「前 5 个」控制',
-  '· 机会 / 下一步：2 个可填的坑 + 1 个值得研究的问题',
-  '· 口味：感兴趣 / 不感兴趣（加序号精确到一条，如「不感兴趣 3」；连提两次才屏蔽）',
+  '· 机会 / 联想：2–3 个「相关且你还不知道」的仓库，从你点过、收藏过的方向找',
+  '· 口味：感兴趣 / 不感兴趣（如「不感兴趣 3」；连提两次才屏蔽；热榜即时，机会明天生效）',
   '· 收藏 N / 取消收藏 N / 我的收藏',
   '· 绑定：授权 GitHub 后才能收藏',
   '',
@@ -148,10 +148,10 @@ export const HELP_SHORT_MESSAGE = [
   '每天 09:00 推热榜简报；观察和往期简报都在面板里。',
   '',
   '🔍 找项目：直接说需求，如「本周 python 的 ai 项目」',
-  '🧭 机会：回「机会」看今天值得动手的坑/研究',
+  '🧭 机会：回「机会」看 2–3 个和你点过/收藏过方向相关的仓库',
   '⭐ 收藏：回「收藏 3」；「我的收藏」看全部',
   '📌 跟踪：回「追踪 owner/repo」；「我的追踪」管理',
-  '⚙️ 设置：回「我的订阅」；「我的面板」改时间/条数',
+  '⚙️ 设置：回「我的订阅」；「我的面板」改时间 / 热榜条数 / 机会条数',
   '',
   '回复「帮助 全部」看完整指令。',
 ].join('\n');
@@ -226,12 +226,15 @@ function parseKeywords(rest: string): string[] {
 }
 
 function subscribedReply(topics: string[], keywords: string[]): string {
+  // 热榜筛选用的是保存后的偏好，下一次发送就生效；机会（联想）按当天缓存，
+  // 明天的下一次生成才用新方向。别把「明天生效」说成整份简报都延迟。
+  const tail = '热榜即时按新偏好调整；明天的机会按关注方向与收藏生成。';
   if (topics.length === 0) {
-    return `${SUBSCRIBE_REPLY_PREFIX}${keywords.join('、')}${SUBSCRIBE_REPLY_SUFFIX}`;
+    return `${SUBSCRIBE_REPLY_PREFIX}${keywords.join('、')}${SUBSCRIBE_REPLY_SUFFIX}${tail}`;
   }
   const parts = [`方向：${topics.map(directionLabel).join('、')}`];
   if (keywords.length > 0) parts.push(`关键词：${keywords.join('、')}`);
-  return `✅ 已订阅每日简报，${parts.join('；')}。之后按这些偏好推送。`;
+  return `✅ 已订阅每日简报，${parts.join('；')}。${tail}`;
 }
 
 /**
@@ -444,6 +447,11 @@ export async function handlePushTime(msg: InboundMessage): Promise<void> {
         return;
       }
       minute = parsedMinute;
+    }
+    // 定时器每 30 分钟才 tick 一次：只接受整点/半点，避免「10:15」实际 10:30 才发。
+    if (minute !== 0 && minute !== 30) {
+      await sendWeComText(msg.fromUserName, PUSH_TIME_USAGE_REPLY);
+      return;
     }
     const pushTime = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
     // 早于 09:00 时当天数据还没抓（08:30 才开始），推出来的是昨天的池子。

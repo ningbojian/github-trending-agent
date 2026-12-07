@@ -81,8 +81,15 @@ export async function mergePreferences(
     .update(subscribers)
     .set(values)
     .where(eq(subscribers.wecomUserid, wecomUserid));
-  // 推送时间/间隔/退订状态可能变了：让下一次 cron tick 重建 due 窗口。
-  await invalidateDueState();
+  // 口味改动**次日生效**：联想缓存按「用户 × 北京日」存储，今天已预热的结果
+  // 故意保留，明天的 key 天然是空的，会按新口味重新生成。
+  // 不在当天删缓存，是为了避免「预热之后改口味」让下一次推送重新现算、又慢几分钟；
+  // 代价是今天还没发出的那一份仍按旧口味推荐（界面会明确提示明天生效）。
+  // 只有推送时间/间隔/退订状态会改变「谁在哪个整点该发」，才需要重建 due 窗口；
+  // 条数、口味都不影响 due，别为一次保存把全局窗口缓存打掉。
+  const affectsDueState =
+    'pushTime' in patch || 'intervalDays' in patch || options?.active !== undefined;
+  if (affectsDueState) await invalidateDueState();
 }
 
 /**

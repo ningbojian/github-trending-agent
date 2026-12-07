@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { DEFAULT_TIMEOUT_MS, generateObjectSafe, llm, llmFor, extraLlmHeaders } from '../src/agent/llm';
+import { DEFAULT_TIMEOUT_MS, generateObjectSafe, llm, llmFor, extraLlmHeaders, redactKey } from '../src/agent/llm';
 
 /**
  * env 惰性单例策略（同 callback.test.ts）：用 vi.mock 固定 src/config，
@@ -334,7 +334,8 @@ describe('generateObjectSafe — 用户自备 Key（override）', () => {
 
     const logged = JSON.stringify(error.mock.calls);
     expect(logged).not.toContain(OVERRIDE.apiKey);
-    expect(logged).toContain('sk-***');
+    // 按当前 Key 原值精确替换，不再依赖它是否以 sk- 开头
+    expect(logged).toContain('401 invalid key: ***');
     const recorded = JSON.stringify(mocks.recordLlmFailure.mock.calls);
     expect(recorded).not.toContain(OVERRIDE.apiKey);
     expect(recorded).toContain('provider');
@@ -380,6 +381,22 @@ describe('llmFor', () => {
     expect(
       llmFor({ baseUrl: 'https://x.example.com/v1', model: 'm', apiKey: 'k' }),
     ).toEqual({ provider: 'opencode-chat', modelId: 'm' });
+  });
+});
+
+describe('redactKey — 日志脱敏', () => {
+  it('抹掉当前 Key 原值（不依赖 sk- 前缀）', () => {
+    expect(redactKey('401 for key zhipu-id.secret-value-xyz', 'zhipu-id.secret-value-xyz')).toBe(
+      '401 for key ***',
+    );
+  });
+
+  it('仍然兜住 sk- 长串', () => {
+    expect(redactKey('bad sk-abcdefgh12345678')).toBe('bad sk-***');
+  });
+
+  it('太短的 secret 不替换，避免误伤普通词', () => {
+    expect(redactKey('test failed', 'test')).toBe('test failed');
   });
 });
 

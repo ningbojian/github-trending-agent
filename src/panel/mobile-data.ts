@@ -507,6 +507,7 @@ export interface MobileTaste {
 export interface MobileAccount {
   active: boolean;
   digestCount: number;
+  opportunityCount: number;
   pushTime: string;
   intervalDays: number;
   tracked: number;
@@ -546,6 +547,7 @@ export async function mobileAccount(userid: string): Promise<MobileAccount> {
   return {
     active: sub?.active ?? false,
     digestCount: prefs.digestCount,
+    opportunityCount: prefs.opportunityCount,
     pushTime: prefs.pushTime,
     intervalDays: prefs.intervalDays,
     tracked: tracked.filter((t) => t.active).length,

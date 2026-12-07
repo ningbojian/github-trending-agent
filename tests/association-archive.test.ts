@@ -4,6 +4,7 @@ const hoisted = vi.hoisted(() => ({
   rows: [] as Array<{ key: string; value: unknown; expiresAt: Date }>,
   inserted: [] as Array<{ key: string; value: unknown; expiresAt: Date }>,
   doNothing: false,
+  selectCalls: 0,
 }));
 
 vi.mock('../src/db/client', () => ({
@@ -11,6 +12,7 @@ vi.mock('../src/db/client', () => ({
     select: () => ({
       from: () => ({
         where: () => {
+          hoisted.selectCalls += 1;
           // 两条读路径：readAssociationArchives 直接 await where()，
           // readDay 走 .limit(1) 取当天那一行
           const chain = {
@@ -82,6 +84,58 @@ describe('association archive — 联想历史归档', () => {
     // 新的一批在最前，重复的 CAND 不重复记，旧候选仍然留着
     expect(written.map((c) => c.fullName)).toEqual(['new/repo', 'o/r', 'old/repo']);
     hoisted.rows = [];
+  });
+
+  it('金币奖品固定第三张：首写给第三名打 pinned', async () => {
+    hoisted.inserted = [];
+    hoisted.rows = [];
+    const now = new Date('2026-12-03T04:00:00.000Z');
+    const list = ['a', 'b', 'c', 'd'].map((n) => ({ ...CAND, fullName: `o/${n}` }));
+    await writeAssociationArchive('u1', list, now);
+    const written = hoisted.inserted[0]!.value as CachedCandidate[];
+    expect(written.map((c) => c.fullName)).toEqual(['o/a', 'o/b', 'o/c', 'o/d']);
+    expect(written[2]!.pinned).toBe(true);
+    expect(written.filter((c) => c.pinned)).toHaveLength(1);
+  });
+
+  it('换一批追加后奖品不漂移：仍固定在第三张', async () => {
+    hoisted.inserted = [];
+    const now = new Date('2026-12-03T04:00:00.000Z');
+    const existing = ['a', 'b', 'c', 'd'].map((n) => ({ ...CAND, fullName: `o/${n}` }));
+    existing[2] = { ...existing[2]!, pinned: true };
+    hoisted.rows = [
+      {
+        key: archiveKey('u1', '2026-12-03'),
+        value: existing,
+        expiresAt: new Date(now.getTime() + 86400000),
+      },
+    ];
+    await writeAssociationArchive(
+      'u1',
+      [{ ...CAND, fullName: 'o/x' }, { ...CAND, fullName: 'o/y' }],
+      now,
+    );
+    const written = hoisted.inserted[0]!.value as CachedCandidate[];
+    expect(written.map((c) => c.fullName)).toEqual(['o/x', 'o/y', 'o/c', 'o/a', 'o/b', 'o/d']);
+    expect(written[2]!.pinned).toBe(true);
+    expect(written.filter((c) => c.pinned)).toHaveLength(1);
+    hoisted.rows = [];
+  });
+
+  it('调用方已读今天归档时不再 readDay（换一批省一次查询）', async () => {
+    hoisted.inserted = [];
+    hoisted.selectCalls = 0;
+    const now = new Date('2026-12-03T04:00:00.000Z');
+    await writeAssociationArchive(
+      'u1',
+      [{ ...CAND, fullName: 'o/new' }],
+      now,
+      [CAND],
+    );
+    expect(hoisted.selectCalls).toBe(0);
+    const written = hoisted.inserted[0]!.value as CachedCandidate[];
+    expect(written.map((c) => c.fullName)).toEqual(['o/new', 'o/r']);
+    expect(written[1]!.pinned).toBe(true);
   });
 
   it('读归档：按日期倒序（今天在前）、跳过过期', async () => {

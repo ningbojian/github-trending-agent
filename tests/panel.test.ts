@@ -61,6 +61,20 @@ const weatherMock = vi.hoisted(() => ({
     city: '北京',
   })),
 }));
+const tasteMock = vi.hoisted(() => ({
+  setRepoFeedback: vi.fn(async () => undefined),
+  clearFeedback: vi.fn(async () => undefined),
+}));
+const archiveMock = vi.hoisted(() => ({
+  readAssociationArchives: vi.fn(
+    async (): Promise<
+      Array<{
+        date: string;
+        candidates: Array<{ fullName: string; language?: string | null; topics?: string[] }>;
+      }>
+    > => [],
+  ),
+}));
 
 vi.mock('../src/config', () => ({
   env: { TOKEN_ENCRYPT_KEY: 'panel-test-key' },
@@ -119,7 +133,28 @@ vi.mock('../src/agent/tracking-service', () => ({
 
 vi.mock('../src/agent/subscription-store', () => ({
   mergePreferences: prefsMock.mergePreferences,
+  // 首屏空态会读订阅偏好；这个测试文件只关心鉴权/动作，固定返回 null。
+  readSubscription: async () => null,
 }));
+
+// 口味反馈走动态 import：只覆盖写库入口，其余导出用真实现（面板渲染仍要它们）。
+vi.mock('../src/agent/taste', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/agent/taste')>();
+  return {
+    ...actual,
+    setRepoFeedback: tasteMock.setRepoFeedback,
+    clearFeedback: tasteMock.clearFeedback,
+  };
+});
+
+vi.mock('../src/agent/association-archive', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('../src/agent/association-archive')>();
+  return {
+    ...actual,
+    readAssociationArchives: archiveMock.readAssociationArchives,
+  };
+});
 
 vi.mock('../src/github/stars', () => ({
   loadBindingAuth: starsMock.loadBindingAuth,
@@ -181,6 +216,26 @@ vi.mock('../src/panel/cache', () => ({
   bumpPanelDirty: async () => {},
   readPanelHtml: async () => null,
   writePanelHtml: async () => {},
+  panelCacheScope: () => 'scope',
+}));
+
+// 设备准入逻辑单独测（tests/panel-access.test.ts）；面板行为测试默认放行。
+const accessMock = vi.hoisted(() => ({
+  result: { kind: 'allow', setCookie: 'pulse_panel=sid; HttpOnly' } as
+    | { kind: 'allow'; setCookie: string }
+    | { kind: 'waiting'; setCookie: string; code: string; platform: string }
+    | { kind: 'promo' }
+    | { kind: 'throttled' }
+    | { kind: 'full' }
+    | { kind: 'unavailable' },
+}));
+vi.mock('../src/panel/access.js', () => ({
+  checkPanelAccess: async () => accessMock.result,
+}));
+
+// 等待页轮询端点单独测；面板行为测试里固定没有 pending。
+vi.mock('../src/panel/approval.js', () => ({
+  readApprovalState: async () => 'pending',
 }));
 
 import handler from '../api/panel';
@@ -220,22 +275,112 @@ beforeEach(() => {
   dbMock.updateCalls.length = 0;
   dbMock.deleteCalls.length = 0;
   versionMock.version = 1;
+  accessMock.result = { kind: 'allow', setCookie: 'pulse_panel=sid; HttpOnly' };
 });
 
 describe('api/panel 鉴权', () => {
-  it('没有 token → 401', async () => {
+  it('没有 token → 回推广页，不显示错误页', async () => {
     const { state, res } = response();
     await handler({ method: 'GET', query: {} }, res);
-    expect(state.status).toBe(401);
+    expect(state.status).toBe(302);
+    expect(state.headers.Location).toBe('/api/join?from=panel');
   });
 
-  it('版本不匹配 → 401（链接已被重置）', async () => {
+  it('版本不匹配 → 回推广页（旧链接彻底作废）', async () => {
     versionMock.version = 2;
     const stale = signPanelToken('alice', 1);
     const { state, res } = response();
     await handler({ method: 'GET', query: { t: stale, view: 'overview' } }, res);
-    expect(state.status).toBe(401);
+    expect(state.status).toBe(302);
+    expect(state.headers.Location).toBe('/api/join?from=panel');
     versionMock.version = 1;
+  });
+
+  it('转发链接/抓取器 → 推广页，零个人数据', async () => {
+    accessMock.result = { kind: 'promo' };
+    const { state, res } = response();
+    await handler(
+      { method: 'GET', query: { t: token(), view: 'mobile', tab: 'favorites' } },
+      res,
+    );
+    expect(state.status).toBe(302);
+    expect(state.headers.Location).toBe('/api/join?from=panel');
+    expect(state.headers['set-cookie']).toBeUndefined();
+  });
+
+  it('新设备 → 等待确认页，带编号、设备描述和 Cookie', async () => {
+    accessMock.result = {
+      kind: 'waiting',
+      setCookie: 'pulse_panel=sid; HttpOnly',
+      code: '4821',
+      platform: 'Windows 电脑 · 微信',
+    };
+    const { state, res } = response();
+    await handler({ method: 'GET', query: { t: token(), view: 'mobile' } }, res);
+    expect(state.status).toBe(200);
+    expect(state.body).toContain('等待面板主人确认');
+    expect(state.body).toContain('4821');
+    expect(state.body).toContain('Windows 电脑 · 微信');
+    expect(state.body).toContain('等待确认…');
+    expect(state.headers['set-cookie']).toContain('pulse_panel=');
+  });
+
+  it('确认消息发得太勤 → 429，不重复打扰本人', async () => {
+    accessMock.result = { kind: 'throttled' };
+    const { state, res } = response();
+    await handler({ method: 'GET', query: { t: token(), view: 'mobile' } }, res);
+    expect(state.status).toBe(429);
+    expect(state.body).toContain('请求太频繁');
+  });
+
+  it('设备数已满 → 409', async () => {
+    accessMock.result = { kind: 'full' };
+    const { state, res } = response();
+    await handler({ method: 'GET', query: { t: token(), view: 'mobile' } }, res);
+    expect(state.status).toBe(409);
+  });
+
+  it('准入库读不了 → 503，不误判成「没权限」', async () => {
+    accessMock.result = { kind: 'unavailable' };
+    const { state, res } = response();
+    await handler({ method: 'GET', query: { t: token(), view: 'mobile' } }, res);
+    expect(state.status).toBe(503);
+    expect(state.body).toContain('暂时验证不了');
+  });
+});
+
+describe('api/panel 确认状态轮询', () => {
+  it('没有设备 Cookie → none', async () => {
+    const { state, res } = response();
+    await handler(
+      { method: 'GET', query: { t: token(), view: 'approval-status' } },
+      res,
+    );
+    expect(state.status).toBe(200);
+    expect(JSON.parse(state.body)).toEqual({ status: 'none' });
+  });
+
+  it('带设备 Cookie → 返回该设备自己的 pending 状态', async () => {
+    const { state, res } = response();
+    await handler(
+      {
+        method: 'GET',
+        query: { t: token(), view: 'approval-status' },
+        headers: { cookie: 'pulse_panel=Abcdefghijklmnop1234' },
+      },
+      res,
+    );
+    expect(JSON.parse(state.body)).toEqual({ status: 'pending' });
+  });
+
+  it('token 已过期 → 返回 expired JSON，而不是 302（轮询要能收尾）', async () => {
+    const { state, res } = response();
+    await handler(
+      { method: 'GET', query: { t: 'abc', view: 'approval-status' } },
+      res,
+    );
+    expect(state.status).toBe(200);
+    expect(JSON.parse(state.body)).toEqual({ status: 'expired' });
   });
 });
 
@@ -245,6 +390,24 @@ describe('api/panel 安全边界', () => {
     await handler({ method: 'GET', query: {} }, res); // 401 也一样带
     expect(state.headers['x-frame-options']).toBe('DENY');
     expect(state.headers['content-security-policy']).toContain("frame-ancestors 'none'");
+  });
+
+  it('个人页面不许缓存，也不把带 token 的 URL 通过 Referer 漏出去', async () => {
+    const { state, res } = response();
+    await handler({ method: 'GET', query: { t: token(), view: 'mobile' } }, res);
+    expect(state.headers['cache-control']).toBe('private, no-store');
+    expect(state.headers['referrer-policy']).toBe('no-referrer');
+  });
+
+  it('放行时把设备 Cookie 带在响应上（续期 90 天）', async () => {
+    accessMock.result = {
+      kind: 'allow',
+      setCookie: 'pulse_panel=sid; HttpOnly; Max-Age=7776000',
+    };
+    const { state, res } = response();
+    await handler({ method: 'GET', query: { t: token(), view: 'mobile' } }, res);
+    expect(state.headers['set-cookie']).toContain('pulse_panel=');
+    expect(state.headers['set-cookie']).toContain('Max-Age=7776000');
   });
 
   it('配图端点没签名 → 403，不当公开图片代理', async () => {
@@ -324,6 +487,8 @@ describe('api/panel 视图', () => {
     expect(state.status).toBe(400);
     expect(state.body).toContain('推送时间');
     expect(state.body).toContain('name="weatherCity"');
+    expect(state.body).toContain('机会（联想仓库）明天按新口味生成');
+    expect(state.body).toContain('热榜的方向 / 语言 / 关键词筛选即时生效');
     expect(prefsMock.mergePreferences).not.toHaveBeenCalled();
   });
 
@@ -475,6 +640,119 @@ describe('api/panel 视图', () => {
     const payload = JSON.parse(state.body) as { ok: boolean; message: string };
     expect(payload.ok).toBe(true);
     expect(payload.message).toContain('方向记下了');
+  });
+
+  it('H5 保存推送设置 → 回执区分「热榜即时」与「机会明天」', async () => {
+    const { state, res } = response();
+    await handler(
+      {
+        method: 'POST',
+        query: { t: token(), view: 'mobile', action: 'save-prefs' },
+        body: {
+          pushTime: '10:30',
+          digestCount: '5',
+          opportunityCount: '2',
+          intervalDays: '1',
+          keywords: 'agent',
+          languages: 'go',
+        },
+      },
+      res,
+    );
+    expect(state.status).toBe(200);
+    expect(prefsMock.mergePreferences).toHaveBeenCalledWith(
+      'alice',
+      expect.objectContaining({
+        pushTime: '10:30',
+        digestCount: 5,
+        opportunityCount: 2,
+      }),
+    );
+    const payload = JSON.parse(state.body) as { ok: boolean; message: string };
+    expect(payload.ok).toBe(true);
+    expect(payload.message).toContain('热榜筛选即时生效，机会明天按新口味生成');
+  });
+
+  it('H5 重置口味 → 文案说明热榜恢复不限、机会明天，且不删联想缓存', async () => {
+    const { state, res } = response();
+    await handler(
+      {
+        method: 'POST',
+        query: { t: token(), view: 'mobile', action: 'reset-taste' },
+        body: {},
+      },
+      res,
+    );
+    expect(state.status).toBe(200);
+    expect(prefsMock.mergePreferences).toHaveBeenCalledWith('alice', {
+      topics: [],
+      keywords: [],
+      languages: [],
+    });
+    expect(tasteMock.clearFeedback).toHaveBeenCalledWith('alice');
+    const payload = JSON.parse(state.body) as { message: string };
+    expect(payload.message).toContain('热榜已恢复不限；明天的机会按热门来');
+    expect(dbMock.deleteCalls).toHaveLength(0);
+  });
+
+  it('H5 红心反馈 → 回执说明热榜即时、机会明天，且不删当天联想缓存', async () => {
+    archiveMock.readAssociationArchives.mockResolvedValueOnce([
+      {
+        date: '2026-12-07',
+        candidates: [{ fullName: 'o/r', language: 'Go', topics: ['agent'] }],
+      },
+    ]);
+    const { state, res } = response();
+    await handler(
+      {
+        method: 'POST',
+        query: { t: token(), view: 'mobile', action: 'like' },
+        body: { repo: 'o/r' },
+      },
+      res,
+    );
+    expect(state.status).toBe(200);
+    expect(tasteMock.setRepoFeedback).toHaveBeenCalledWith('alice', 'o/r', 'like', {
+      fullName: 'o/r',
+      language: 'Go',
+      topics: ['agent'],
+    });
+    const payload = JSON.parse(state.body) as { message: string };
+    expect(payload.message).toContain('热榜即时调整，机会明天生效');
+    expect(dbMock.deleteCalls).toHaveLength(0);
+  });
+
+  it('H5 不感兴趣 / 撤销反馈 → 文案区分即时与明天', async () => {
+    archiveMock.readAssociationArchives.mockResolvedValue([
+      {
+        date: '2026-12-07',
+        candidates: [{ fullName: 'o/r', language: 'Go', topics: ['agent'] }],
+      },
+    ]);
+    for (const [action, expected] of [
+      ['dislike', '这类少推'],
+      ['clear', '撤销了'],
+    ] as const) {
+      const { state, res } = response();
+      await handler(
+        {
+          method: 'POST',
+          query: { t: token(), view: 'mobile', action },
+          body: { repo: 'o/r' },
+        },
+        res,
+      );
+      expect(state.status).toBe(200);
+      const payload = JSON.parse(state.body) as { message: string };
+      expect(payload.message).toContain(expected);
+      expect(payload.message).toContain('热榜即时调整，机会明天生效');
+    }
+    expect(tasteMock.setRepoFeedback).toHaveBeenCalledWith('alice', 'o/r', null, {
+      fullName: 'o/r',
+      language: 'Go',
+      topics: ['agent'],
+    });
+    expect(dbMock.deleteCalls).toHaveLength(0);
   });
 
   it('收藏动作 → 校验 owner/repo 后调用 favoriteRepo', async () => {

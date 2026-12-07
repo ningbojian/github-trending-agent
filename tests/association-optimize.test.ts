@@ -14,6 +14,7 @@ const hoisted = vi.hoisted(() => ({
   loadRepoSummaries: vi.fn(async () => new Map<string, string>()),
   readSubscription: vi.fn(async () => null as unknown),
   loadCooccurringRepos: vi.fn(async () => [] as unknown[]),
+  readArchives: vi.fn(async () => [] as unknown[]),
   selectCalls: 0,
   reposRows: [] as Array<{
     fullName: string;
@@ -62,20 +63,27 @@ vi.mock('../src/agent/cooccurrence', () => ({
 // 归档是展示增强，测试里 stub 掉避免 db mock 没有 insert 产生噪音
 vi.mock('../src/agent/association-archive', () => ({
   writeAssociationArchive: vi.fn(async () => {}),
+  readAssociationArchives: hoisted.readArchives,
+  ASSOCIATION_ARCHIVE_DAYS: 14,
 }));
 vi.mock('../src/db/client', () => ({
   db: () => ({
     select: () => ({
-      from: (_table: unknown) => ({
-        where: async () => {
-          hoisted.selectCalls += 1;
-          return hoisted.favRows;
-        },
-        then: (resolve: (value: unknown) => unknown, reject?: (e: unknown) => unknown) => {
-          hoisted.selectCalls += 1;
-          return Promise.resolve(hoisted.reposRows).then(resolve, reject);
-        },
-      }),
+      from: (table: unknown) => {
+        // repos 表带 htmlUrl 列；其余（favorites/clicks）继续走 favRows 替身。
+        const isRepos =
+          typeof table === 'object' && table !== null && 'htmlUrl' in table;
+        return {
+          where: async () => {
+            hoisted.selectCalls += 1;
+            return isRepos ? hoisted.reposRows : hoisted.favRows;
+          },
+          then: (resolve: (value: unknown) => unknown, reject?: (e: unknown) => unknown) => {
+            hoisted.selectCalls += 1;
+            return Promise.resolve(hoisted.reposRows).then(resolve, reject);
+          },
+        };
+      },
     }),
   }),
 }));
@@ -120,6 +128,8 @@ beforeEach(() => {
   hoisted.favRows = [];
   hoisted.loadCooccurringRepos.mockReset();
   hoisted.loadCooccurringRepos.mockResolvedValue([]);
+  hoisted.readArchives.mockReset();
+  hoisted.readArchives.mockResolvedValue([]);
   hoisted.selectCalls = 0;
 });
 
@@ -196,6 +206,120 @@ describe('buildAssociations — 省钱链路', () => {
     expect(listed).toHaveLength(21);
     expect(prompt).not.toContain('x'.repeat(61));
     expect(prompt).toContain('与他关注领域相关、且他还不知道');
+  });
+
+  it('昨天归档里出现过的仓库不再当新机会推', async () => {
+    hoisted.favRows = [{ fullName: 'o/agent-anchor', createdAt: now }];
+    const row = (name: string, description: string) => ({
+      fullName: name,
+      description,
+      stars: 5000,
+      htmlUrl: `https://github.com/${name}`,
+    });
+    hoisted.reposRows = [
+      row('o/agent-seen', 'agent skills for developers'),
+      row('o/agent-fresh', 'agent tools for developers'),
+    ];
+    hoisted.readArchives.mockResolvedValue([
+      {
+        date: '2026-12-01',
+        candidates: [{ ...candidate('o/agent-seen', 1), description: 'agent skills for developers' }],
+      },
+    ]);
+    const result = await buildAssociations('u1', { now, limit: 3 });
+    expect(result.map((c) => c.fullName)).toEqual(['o/agent-fresh']);
+  });
+
+  it('今天的归档不参与跨天排除：当天重算仍能拿到同一批', async () => {
+    hoisted.favRows = [{ fullName: 'o/agent-anchor', createdAt: now }];
+    hoisted.reposRows = [
+      {
+        fullName: 'o/agent-seen',
+        description: 'agent skills for developers',
+        stars: 5000,
+        htmlUrl: 'https://github.com/o/agent-seen',
+      },
+    ];
+    hoisted.readArchives.mockResolvedValue([
+      {
+        date: '2026-12-02',
+        candidates: [{ ...candidate('o/agent-seen', 1), description: 'agent skills for developers' }],
+      },
+    ]);
+    const result = await buildAssociations('u1', { now, limit: 3 });
+    expect(result.map((c) => c.fullName)).toEqual(['o/agent-seen']);
+  });
+
+  it('调用方已读归档时不再重复读（H5 换一批的快速通道）', async () => {
+    hoisted.favRows = [{ fullName: 'o/agent-anchor', createdAt: now }];
+    hoisted.reposRows = [
+      {
+        fullName: 'o/agent-seen',
+        description: 'agent skills for developers',
+        stars: 5000,
+        htmlUrl: 'https://github.com/o/agent-seen',
+      },
+      {
+        fullName: 'o/agent-fresh',
+        description: 'agent tools for developers',
+        stars: 5000,
+        htmlUrl: 'https://github.com/o/agent-fresh',
+      },
+    ];
+    const result = await buildAssociations('u1', {
+      now,
+      limit: 3,
+      priorArchives: [
+        {
+          date: '2026-12-01',
+          candidates: [
+            { ...candidate('o/agent-seen', 1), description: 'agent skills for developers' },
+          ],
+        },
+      ],
+    });
+    expect(hoisted.readArchives).not.toHaveBeenCalled();
+    expect(result.map((c) => c.fullName)).toEqual(['o/agent-fresh']);
+  });
+
+  it('换一批只读简介缓存，不请求摘要模型', async () => {
+    hoisted.favRows = [{ fullName: 'o/agent-anchor', createdAt: now }];
+    hoisted.reposRows = [
+      {
+        fullName: 'o/agent-new',
+        description: 'agent tools for developers',
+        stars: 5000,
+        htmlUrl: 'https://github.com/o/agent-new',
+      },
+    ];
+    await buildAssociations('u1', {
+      now,
+      limit: 3,
+      skipLlm: true,
+      exclude: ['o/already-shown'],
+    });
+    expect(hoisted.loadRepoSummaries).toHaveBeenCalledWith(expect.any(Array), {
+      kind: 'none',
+    });
+    expect(hoisted.generateObjectSafe).not.toHaveBeenCalled();
+  });
+
+  it('LLM 只挑 1 个时用规则层补到 limit，理由走模板', async () => {
+    hoisted.favRows = [{ fullName: 'o/agent-anchor', createdAt: now }];
+    hoisted.reposRows = Array.from({ length: 5 }, (_, i) => ({
+      fullName: `o/agent-${i}`,
+      description: `agent project ${i}`,
+      stars: 5000,
+      htmlUrl: `https://github.com/o/agent-${i}`,
+    }));
+    hoisted.generateObjectSafe.mockResolvedValue({
+      picks: [{ repo: 'o/agent-0', reason: '和你关注的 agent 方向相关' }],
+    });
+    const result = await buildAssociations('u1', { now, limit: 3 });
+    expect(result.map((c) => c.fullName)).toHaveLength(3);
+    expect(result[0]!.fullName).toBe('o/agent-0');
+    expect(result[0]!.description).toContain('和你关注的 agent 方向相关');
+    expect(result[1]!.description).toContain('与你的关注');
   });
 
   it('历史共现补充候选：无字面命中时也能出结果', async () => {

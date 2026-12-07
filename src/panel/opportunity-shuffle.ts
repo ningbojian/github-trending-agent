@@ -9,20 +9,20 @@ import { shanghaiToday } from '../agent/time.js';
  * 换一批是真花钱的动作（重跑一次联想，可能带一次 LLM 调用），
  * 而按钮就摆在首屏——不设闸，一个人连点十下就是十次调用。
  *
- * 两道：10 分钟冷却 + 每天 3 次。
- * 为什么不是「每天 1 次」：第一批常常没合适的（用户刚玩完、口味还没攒够），
- * 一次机会太苛刻；3 次足够「翻一翻」，也不至于被当刷新键按。
+ * 两道：2 秒冷却 + 每天 3 次。
+ * 冷却只防「手抖连点」——用户点两下发现没反应再点，10 分钟太像惩罚；
+ * 真正的成本闸是每日 3 次，2 秒足够挡住重复提交，也足够让人再点一次。
  */
 
 const PREFIX = 'opp-shuffle:v1:';
-const COOLDOWN_MS = 10 * 60 * 1000;
+const COOLDOWN_MS = 2 * 1000;
 const DAILY_MAX = 3;
 const TTL_MS = 24 * 60 * 60 * 1000;
 
 export interface ShuffleGate {
   ok: boolean;
-  /** 不通过时：还要等几分钟（冷却）。 */
-  waitMin: number;
+  /** 不通过时：还要等几秒（冷却）。 */
+  waitSec: number;
   /** 今天还剩几次。 */
   left: number;
   reason: 'ok' | 'cooldown' | 'limit';
@@ -66,16 +66,16 @@ export async function readShuffleGate(
         ? parse(row.value)
         : { at: 0, count: 0 };
     const left = Math.max(0, DAILY_MAX - state.count);
-    if (left === 0) return { ok: false, waitMin: 0, left, reason: 'limit' };
+    if (left === 0) return { ok: false, waitSec: 0, left, reason: 'limit' };
     const since = now.getTime() - state.at;
     if (state.at > 0 && since < COOLDOWN_MS) {
-      return { ok: false, waitMin: Math.ceil((COOLDOWN_MS - since) / 60000), left, reason: 'cooldown' };
+      return { ok: false, waitSec: Math.ceil((COOLDOWN_MS - since) / 1000), left, reason: 'cooldown' };
     }
-    return { ok: true, waitMin: 0, left, reason: 'ok' };
+    return { ok: true, waitSec: 0, left, reason: 'ok' };
   } catch (err) {
     // 读不到就放行：宁可能被多按一次，也别让功能直接不可用
     console.warn('[opp-shuffle] read failed:', err instanceof Error ? err.message : err);
-    return { ok: true, waitMin: 0, left: DAILY_MAX, reason: 'ok' };
+    return { ok: true, waitSec: 0, left: DAILY_MAX, reason: 'ok' };
   }
 }
 
@@ -99,9 +99,9 @@ export async function takeShuffle(
       .insert(kvCache)
       .values({ key: key(userid, shanghaiToday(now)), value: next, expiresAt })
       .onConflictDoUpdate({ target: kvCache.key, set: { value: next, expiresAt } });
-    return { ok: true, waitMin: 0, left: Math.max(0, DAILY_MAX - next.count), reason: 'ok' };
+    return { ok: true, waitSec: 0, left: Math.max(0, DAILY_MAX - next.count), reason: 'ok' };
   } catch (err) {
     console.warn('[opp-shuffle] write failed:', err instanceof Error ? err.message : err);
-    return { ok: true, waitMin: 0, left: gate.left, reason: 'ok' };
+    return { ok: true, waitSec: 0, left: gate.left, reason: 'ok' };
   }
 }

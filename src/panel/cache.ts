@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { kvCache } from '../db/schema.js';
@@ -11,11 +12,19 @@ import { kvCache } from '../db/schema.js';
  * 失效策略：
  * - 任何写操作（POST）bump 一次 `panel-dirty`，缓存键随之改变 → 下一次 GET 必回源；
  * - 键里还带面板 token 版本号：重置链接后旧缓存自然失效，不会把旧 token 的链接发出去；
+ * - 键里还带 token 的作用域：HTML 内部链接嵌着请求 token，而 token 与设备绑定，
+ *   同一用户的两台设备各用各的 token——共用一个键会让设备 B 拿到设备 A 的链接，
+ *   点一下就被绑定校验拒掉。作用域用 token 哈希前缀，库里不出现 token 原文；
  * - TTL 30 秒兜底，即使漏了 bump 也不会长期陈旧。
  *
  * 存储失败一律 fail-open：读不到就回源，写不进去就算了，页面功能不受影响。
  */
 export const PANEL_CACHE_TTL_MS = 30_000;
+
+/** 缓存作用域：同一 token 稳定，不同 token 分开；不暴露 token 原文。 */
+export function panelCacheScope(token: string): string {
+  return createHash('sha256').update(token, 'utf8').digest('hex').slice(0, 16);
+}
 
 function dirtyKey(userid: string): string {
   return `panel-dirty:v1:${userid}`;
@@ -24,10 +33,11 @@ function dirtyKey(userid: string): string {
 function htmlKey(
   userid: string,
   version: number,
+  scope: string,
   view: string,
   dirty: string,
 ): string {
-  return `panel-html:v1:${userid}:${version}:${dirty}:${view}`;
+  return `panel-html:v1:${userid}:${version}:${scope}:${dirty}:${view}`;
 }
 
 /** 读当前「脏标记」；没有记录返回空串（等同于初始状态）。 */
@@ -71,6 +81,7 @@ export async function bumpPanelDirty(
 export async function readPanelHtml(
   userid: string,
   version: number,
+  scope: string,
   view: string,
   dirty: string,
   now: Date = new Date(),
@@ -79,7 +90,7 @@ export async function readPanelHtml(
     const rows = await db()
       .select({ value: kvCache.value, expiresAt: kvCache.expiresAt })
       .from(kvCache)
-      .where(eq(kvCache.key, htmlKey(userid, version, view, dirty)));
+      .where(eq(kvCache.key, htmlKey(userid, version, scope, view, dirty)));
     const row = rows[0];
     if (!row) return null;
     if (row.expiresAt === null) return null;
@@ -95,13 +106,14 @@ export async function readPanelHtml(
 export async function writePanelHtml(
   userid: string,
   version: number,
+  scope: string,
   view: string,
   dirty: string,
   html: string,
   now: Date = new Date(),
 ): Promise<void> {
   try {
-    const key = htmlKey(userid, version, view, dirty);
+    const key = htmlKey(userid, version, scope, view, dirty);
     const value = { html };
     const expiresAt = new Date(now.getTime() + PANEL_CACHE_TTL_MS);
     await db()

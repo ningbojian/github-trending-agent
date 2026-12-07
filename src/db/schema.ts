@@ -72,12 +72,12 @@ export const subscribers = pgTable(
         /** 订阅方向（directions.ts 的 key：agent / frontend / …）。 */
         topics?: string[];
         digestCount?: number;
-        /** 每日推送时间「HH:MM」（北京时间；缺省按 09:00）。 */
+        /** 每日推送时间「HH:MM」（北京时间，整点 / 半点；缺省按 09:00）。 */
         pushTime?: string;
         /** 推送间隔天数 1–30（缺省 1 = 每天）。 */
         intervalDays?: number;
-        /** 周一机会推送开关；缺省 true。 */
-        weeklyOpportunities?: boolean;
+        /** 机会条数 0–3（缺省 3；0 = 不推机会）。 */
+        opportunityCount?: number;
       }>()
       .notNull()
       .default(sql`'{"languages":[],"keywords":[]}'`),

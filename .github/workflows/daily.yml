@@ -118,6 +118,24 @@ jobs:
           fi
           [ "${CODE}" = "200" ]
 
+      - name: 预热当天简报（快照 + 机会）
+        # 即使上一步「兜底触发简报」失败也要跑：两者互不依赖，预热是当天准点发送的前提。
+        if: ${{ always() && env.VERCEL_URL != '' && env.CRON_SECRET != '' }}
+        continue-on-error: true
+        run: |
+          # 把当天快照和每人的机会提前算好：10:00 的推送才能在整点后几秒发出，
+          # 而不是等到 tick 才开始现算联想（实测会拖到 10:04）。
+          # 失败只 warning：发送侧仍会实时构建，只是慢一点，不会漏发。
+          CODE=$(curl -sS --max-time 280 -o prewarm-resp.json -w "%{http_code}" -X POST "https://${VERCEL_URL}/api/cron-push-digest?task=prewarm&scope=all" \
+            -H "Authorization: Bearer ${CRON_SECRET}")
+          echo "HTTP ${CODE}"
+          cat prewarm-resp.json 2>/dev/null || true; echo
+          if [ "${CODE}" = "524" ]; then
+            echo "::warning::预热请求 524（Cloudflare 源站超时），函数可能仍在后台执行"
+            exit 0
+          fi
+          [ "${CODE}" = "200" ]
+
       - name: 失败告警到企业微信管理员
         if: failure() && env.WECOM_ADMIN_USERID != ''
         env:

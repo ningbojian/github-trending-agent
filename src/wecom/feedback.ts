@@ -1,5 +1,4 @@
 import { inArray, sql } from 'drizzle-orm';
-import { clearAssociationCache } from '../agent/association-cache.js';
 import { maybePromptConflict } from '../agent/conflict.js';
 import { loadRecentResults, type RecentResultItem } from '../agent/recent-results.js';
 import { normalizeRepoName } from '../agent/repo-name.js';
@@ -33,20 +32,23 @@ import type { InboundMessage } from './router.js';
  */
 
 export const FEEDBACK_FAILED_REPLY = '⚠️ 没记住（存储出错），稍后再试一次。';
-export const INTERESTED_GENERIC_REPLY = '✅ 记下了，会按这份简报的偏好多推同类项目。';
+// 反馈对热榜是即时排序信号，对「机会」（联想）走当天缓存、次日重新生成。
+// 回执两件事都说：只写「明天生效」会让用户以为今天的热榜也没变。
+const FEEDBACK_EFFECT_NOTE = '热榜即时调整，机会明天生效';
+export const INTERESTED_GENERIC_REPLY = `✅ 记下了，会按这份简报的偏好多推同类项目（${FEEDBACK_EFFECT_NOTE}）。`;
 export const NOT_INTERESTED_GENERIC_REPLY =
-  '✅ 记下了，以后少推这类项目（连提两次才会真正屏蔽）。';
+  `✅ 记下了，以后少推这类项目（连提两次才会真正屏蔽；${FEEDBACK_EFFECT_NOTE}）。`;
 
 function interestedReply(languages: string[]): string {
   return languages.length === 0
     ? INTERESTED_GENERIC_REPLY
-    : `✅ 记下了：以后多推 ${languages.join('、')} 方向的项目。`;
+    : `✅ 记下了：以后多推 ${languages.join('、')} 方向的项目（${FEEDBACK_EFFECT_NOTE}）。`;
 }
 
 function notInterestedReply(languages: string[]): string {
   return languages.length === 0
     ? NOT_INTERESTED_GENERIC_REPLY
-    : `✅ 记下了：以后少推 ${languages.join('、')} 方向（连提两次才会真正屏蔽）。`;
+    : `✅ 记下了：以后少推 ${languages.join('、')} 方向（连提两次才会真正屏蔽；${FEEDBACK_EFFECT_NOTE}）。`;
 }
 
 /** 精确反馈的回执：点名，让用户确认「点的就是你那条」。 */
@@ -57,7 +59,7 @@ function namedReply(kind: FeedbackKind, candidates: DigestCandidate[]): string {
   });
   // 名单以 ASCII 仓库名结尾时补一个空格，否则「x/1以后少推」连读成一坨。
   const sep = candidates[candidates.length - 1]?.language?.trim() ? '' : ' ';
-  return `✅ 记下了：${names.join('、')}${sep}${kind === 'like' ? '以后多推' : '以后少推'}。`;
+  return `✅ 记下了：${names.join('、')}${sep}${kind === 'like' ? '以后多推' : '以后少推'}（${FEEDBACK_EFFECT_NOTE}）。`;
 }
 
 /** 回执用仓库里的原始写法（Go / Rust），而不是内部归一化的小写。 */
@@ -180,9 +182,9 @@ async function applyFeedback(msg: InboundMessage, kind: FeedbackKind): Promise<v
     await sendWeComText(userid, FEEDBACK_FAILED_REPLY);
     return;
   }
-  // 口味画像已经参与联想排序：当天联想缓存必须失效，否则「不感兴趣」
-  // 要到明天才进推荐。删缓存内部 fail-open，不影响回执。
-  await clearAssociationCache(userid);
+  // 口味反馈次日生效：今天已预热/已生成的联想保持不动，明天的缓存 key
+  // 天然是新的，会带上这次反馈重新生成。当天不删缓存，避免下一次推送现算变慢。
+  // （用户回执里会明确说「明天生效」。）
 
   if (parsed.target.kind === 'batch') {
     const languages = displayLanguages(affected.languages, candidates);

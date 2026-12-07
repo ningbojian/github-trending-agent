@@ -12,6 +12,10 @@ import { shanghaiToday } from './time.js';
  *
  * 缓存值只存候选的结构化字段（不含渲染后的卡片），命中后由调用方重新渲染。
  * 任何读写异常都降级为「未命中」——缓存是省钱手段，绝不能让它把功能打挂。
+ *
+ * 口味变化（手动设置 / 红心反馈）**不删当天缓存**：缓存 key 自带北京日期，
+ * 今天已预热的结果保持不变，明天的 key 天然是新的、会按新口味重新生成。
+ * 这样「预热之后改口味」不会让下一次推送重新现算、又慢几分钟。
  */
 
 const CACHE_PREFIX = 'association:v1:';
@@ -48,6 +52,14 @@ export interface CachedCandidate {
    * 面板和企微卡片优先显示它；旧归档没有这个字段也能正常读。
    */
   summaryZh?: string;
+  /**
+   * 当天金币奖品的固定标记。
+   *
+   * 只在「当天第一批」归档里挑一个候选打上（第三名，不够就最后一名）；
+   * 之后「换一批」追加新批次时原样保留。这样奖品不会随着新批次插入而漂移，
+   * 领完后也能在当天列表里常驻，不用再依赖「第一个未领」动态推算。
+   */
+  pinned?: boolean;
 }
 
 function isCandidate(value: unknown): value is CachedCandidate {
@@ -65,6 +77,7 @@ function isCandidate(value: unknown): value is CachedCandidate {
   if (c.language !== undefined && c.language !== null && typeof c.language !== 'string') return false;
   if (c.topics !== undefined && (!Array.isArray(c.topics) || !c.topics.every((t) => typeof t === 'string'))) return false;
   if (c.summaryZh !== undefined && typeof c.summaryZh !== 'string') return false;
+  if (c.pinned !== undefined && typeof c.pinned !== 'boolean') return false;
   return true;
 }
 
@@ -111,23 +124,5 @@ export async function writeAssociationCache(
       });
   } catch (err) {
     console.warn('[association] cache write failed:', err instanceof Error ? err.message : err);
-  }
-}
-
-/**
- * 口味反馈变了就把当天缓存删掉。
- *
- * 缓存本身按「用户 × 北京日」设计，原本一天内不随 attention 变化；
- * 但「不感兴趣」是用户当面说的，下一次打开面板必须看得见效果，
- * 不能等到明天。删失败只打日志——缓存失效最多多算一次，不能让反馈报错。
- */
-export async function clearAssociationCache(
-  userid: string,
-  now: Date = new Date(),
-): Promise<void> {
-  try {
-    await db().delete(kvCache).where(eq(kvCache.key, associationCacheKey(userid, now)));
-  } catch (err) {
-    console.warn('[association] cache clear failed:', err instanceof Error ? err.message : err);
   }
 }

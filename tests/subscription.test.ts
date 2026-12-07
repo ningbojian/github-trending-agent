@@ -14,6 +14,7 @@ const dbMock = vi.hoisted(() => ({
   readError: false,
   updateError: false,
   updates: [] as Array<Record<string, unknown>>,
+  deletes: 0,
 }));
 
 vi.mock('../src/db/client', () => ({
@@ -33,6 +34,11 @@ vi.mock('../src/db/client', () => ({
           dbMock.updates.push(payload);
         },
       }),
+    }),
+    delete: () => ({
+      where: async () => {
+        dbMock.deletes += 1;
+      },
     }),
   }),
 }));
@@ -85,6 +91,7 @@ beforeEach(() => {
   dbMock.readError = false;
   dbMock.updateError = false;
   dbMock.updates = [];
+  dbMock.deletes = 0;
   vi.mocked(sendWeComText).mockClear();
   dueStateMock.invalidateDueState.mockClear();
 });
@@ -125,7 +132,8 @@ describe('mergePreferences', () => {
     await mergePreferences('u1', { digestCount: 3 });
 
     expect(dbMock.updates).toHaveLength(1);
-    expect(dueStateMock.invalidateDueState).toHaveBeenCalledTimes(1);
+    // 条数不影响「谁在哪个整点该发」，不必重建 due 窗口。
+    expect(dueStateMock.invalidateDueState).not.toHaveBeenCalled();
     expect(dbMock.updates[0]).toEqual({
       preferences: {
         languages: ['go'],
@@ -148,6 +156,16 @@ describe('mergePreferences', () => {
       preferences: { languages: [], keywords: ['rust'] },
       active: true,
     });
+  });
+
+  it('口味改动不删当天联想缓存（次日生效）', async () => {
+    dbMock.rows = [subRow({ languages: ['go'], keywords: ['ai'] })];
+
+    await mergePreferences('u1', { topics: ['agent'], keywords: ['rust'] });
+
+    expect(dbMock.deletes).toBe(0);
+    // 口味不改变「谁在哪个整点该发」，due 窗口也不用重建。
+    expect(dueStateMock.invalidateDueState).not.toHaveBeenCalled();
   });
 
   it('没有订阅者行 → 以空偏好为底写入 patch', async () => {
@@ -179,7 +197,7 @@ describe('removeSubscriptionTerm', () => {
       preferences: { languages: ['go'], keywords: ['python'], digestCount: 6 },
     });
     expect(dbMock.updates[0]).not.toHaveProperty('active');
-    expect(dueStateMock.invalidateDueState).toHaveBeenCalledTimes(1);
+    expect(dueStateMock.invalidateDueState).not.toHaveBeenCalled();
   });
 
   it('没命中 → 不写库', async () => {
@@ -211,7 +229,7 @@ describe('formatSubscriptionSummary', () => {
     expect(text).toContain('你的订阅');
     expect(text).toContain('已开通每日简报');
     expect(text).toContain('每天 09:00（北京时间）');
-    expect(text).toContain('每次最多 8 条');
+    expect(text).toContain('热榜 8 条 · 机会 3 条');
     expect(text).toContain('未设置');
     expect(text).toContain('「订阅 <偏好>」');
   });
@@ -234,7 +252,7 @@ describe('formatSubscriptionSummary', () => {
 
     expect(text).toContain('已退订');
     expect(text).toContain('21:30（北京时间），每 3 天推一次');
-    expect(text).toContain('每次最多 5 条');
+    expect(text).toContain('热榜 5 条 · 机会 3 条');
   });
 
   it('脏数据走同一套默认值（不显示 NaN/undefined）', () => {
@@ -244,7 +262,7 @@ describe('formatSubscriptionSummary', () => {
     );
 
     expect(text).toContain('每天 09:00（北京时间）');
-    expect(text).toContain('每次最多 8 条');
+    expect(text).toContain('热榜 8 条 · 机会 3 条');
     expect(text).not.toContain('undefined');
     expect(text).not.toContain('NaN');
   });
@@ -262,7 +280,7 @@ describe('handleMySubscription', () => {
     await handleMySubscription(message('我的订阅'));
 
     expect(sent()).toContain('偏好关键词：ai');
-    expect(sent()).toContain('每次最多 5 条');
+    expect(sent()).toContain('热榜 5 条 · 机会 3 条');
     expect(dbMock.updates).toEqual([]);
   });
 

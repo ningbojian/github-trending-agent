@@ -65,12 +65,21 @@ export function signPanelToken(
   return `${encoded}.${sign(encoded)}`;
 }
 
-/** 校验签名与过期时间；返回 userid/version，非法一律 null。 */
+/**
+ * 校验签名与过期时间；返回 userid/version/expiresAt，非法一律 null。
+ *
+ * expiresAt 暴露出来是给「设备绑定」用的：绑定记录的 TTL 和 Cookie 的
+ * Max-Age 都不该超过 token 自己的寿命，否则 token 过期了还留着一行没用的绑定。
+ */
 export function verifyPanelToken(
   token: string,
   now: Date = new Date(),
-): { userid: string; version: number } | null {
-  const [encoded, signature] = token.split('.');
+): { userid: string; version: number; expiresAt: number } | null {
+  // base64url 不含 `.`，合法 token 恰好两段；多余段一律拒绝，
+  // 避免 `payload.signature.junk` 这种带尾巴的串也被当成有效链接。
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, signature] = parts;
   if (!encoded || !signature) return null;
 
   const expected = sign(encoded);
@@ -100,5 +109,5 @@ export function verifyPanelToken(
     return null;
   }
   if (record.e <= now.getTime()) return null;
-  return { userid: record.u, version: record.v };
+  return { userid: record.u, version: record.v, expiresAt: record.e };
 }

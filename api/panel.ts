@@ -1,6 +1,11 @@
 import { waitUntil } from '@vercel/functions';
 import { and, desc, eq, ilike, inArray, or, sql } from 'drizzle-orm';
-import { normalizePreferences, PUSH_TIME_RE } from '../src/agent/preferences.js';
+import {
+  MAX_OPPORTUNITY_COUNT,
+  normalizePreferences,
+  normalizePushTime,
+  PUSH_TIME_RE,
+} from '../src/agent/preferences.js';
 import {
   forgetAll,
   forgetFacts,
@@ -63,6 +68,7 @@ import { APP_FOOTER, APP_TEXT } from '../src/ui/tokens.js';
 import { renderRobotMascot, ROBOT_ATTRIBUTION, ROBOT_SCRIPT, type RobotMood, type RobotProp } from '../src/panel/robot.js';
 import {
   bumpPanelDirty,
+  panelCacheScope,
   readPanelDirty,
   readPanelHtml,
   writePanelHtml,
@@ -72,6 +78,16 @@ import { AUTO_CITY, cityBySlug, WEATHER_CITIES } from '../src/weather/cities.js'
 import type { Weather } from '../src/weather/service.js';
 import { bumpPanelVersion, getPanelVersion } from '../src/panel/version.js';
 import { signPanelToken, verifyPanelToken } from '../src/panel/token.js';
+import {
+  generateSid,
+  hashPanelSecret,
+  PANEL_SESSION_COOKIE,
+  panelTokenHash,
+  readCookie,
+  validSid,
+} from '../src/panel/session.js';
+import { readApprovalState } from '../src/panel/approval.js';
+import { checkPanelAccess } from '../src/panel/access.js';
 import {
   normalizeRepo,
   recordClick,
@@ -103,6 +119,17 @@ export type PanelResponse = HtmlResponse;
 function queryParam(req: PanelRequest, name: string): string {
   const value = req.query?.[name];
   return Array.isArray(value) ? (value[0] ?? '') : (value ?? '');
+}
+
+/** 取 Cookie 头：Vercel/Node 可能给数组，大小写也不保证。 */
+function cookieHeader(req: PanelRequest): string | undefined {
+  if (!req.headers) return undefined;
+  for (const key of Object.keys(req.headers)) {
+    if (key.toLowerCase() !== 'cookie') continue;
+    const raw = req.headers[key];
+    return Array.isArray(raw) ? raw[0] : raw;
+  }
+  return undefined;
 }
 
 /** 站内链接：统一走 URLSearchParams，token 与 view 不会把 `&` 拼错。 */
@@ -398,7 +425,7 @@ async function renderOverview(
       <div class="p-hero-time">${escapeHtml(cadence)}</div>
       ${statusBadge(sub !== undefined, active)}
     </div>
-    <div class="p-hero-sub">北京时间 · 每次 ${prefs.digestCount} 条</div>
+    <div class="p-hero-sub">北京时间 · 热榜 ${prefs.digestCount} 条 · 机会 ${prefs.opportunityCount} 条</div>
     ${chips ? `<div class="p-chips">${chips}</div>` : ''}
     ${insight ? `<div class="p-taste">💡 ${escapeHtml(insight)}</div>` : ''}
     <div class="p-actions">
@@ -949,6 +976,20 @@ function modelEntryLink(userid: string): string {
   return `/api/set-key?t=${encodeURIComponent(signSetKeyToken(userid))}`;
 }
 
+/** 推送时间下拉：只给整点 / 半点（09:00–23:30），和定时器的 30 分钟粒度对齐。 */
+function pushTimeOptions(current: string): string {
+  const options: string[] = [];
+  for (let minutes = 9 * 60; minutes <= 23 * 60 + 30; minutes += 30) {
+    const value = `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(
+      minutes % 60,
+    ).padStart(2, '0')}`;
+    options.push(
+      `<option value="${value}"${value === current ? ' selected' : ''}>${value}</option>`,
+    );
+  }
+  return options.join('');
+}
+
 async function renderSettings(
   userid: string,
   token: string,
@@ -996,7 +1037,7 @@ async function renderSettings(
         <div class="p-hero-time sm">${escapeHtml(prefs.pushTime)} · ${
           prefs.intervalDays > 1 ? `每 ${prefs.intervalDays} 天` : '每天'
         }</div>
-        <div class="p-hero-sub">北京时间 · 每次 ${prefs.digestCount} 条</div>
+        <div class="p-hero-sub">北京时间 · 热榜 ${prefs.digestCount} 条 · 机会 ${prefs.opportunityCount} 条</div>
       </div>
       ${statusBadge(sub !== undefined, active)}
     </div>
@@ -1009,7 +1050,7 @@ async function renderSettings(
     `${banner(notice, error)}
      ${viewHead(
        '订阅设置',
-       `${prefs.pushTime} · ${prefs.intervalDays > 1 ? `每 ${prefs.intervalDays} 天` : '每天'} · ${prefs.digestCount} 条`,
+       `${prefs.pushTime} · ${prefs.intervalDays > 1 ? `每 ${prefs.intervalDays} 天` : '每天'} · 热榜 ${prefs.digestCount} 条 · 机会 ${prefs.opportunityCount} 条`,
        weather,
        error ? 'alert' : notice ? 'happy' : 'idle',
        'gear',
@@ -1021,12 +1062,17 @@ async function renderSettings(
       ${card(
         '推送',
         `<label class="p-field">
-           <span class="p-label">推送时间（北京时间 HH:MM）</span>
-           <input class="p-input" name="pushTime" value="${escapeHtml(prefs.pushTime)}" placeholder="09:00">
+           <span class="p-label">推送时间（北京时间，整点 / 半点）</span>
+           <select class="p-select" name="pushTime">${pushTimeOptions(prefs.pushTime)}</select>
          </label>
          <label class="p-field">
-           <span class="p-label">每次条数（1–8）</span>
+           <span class="p-label">热榜条数（1–8）</span>
            <input class="p-input" name="digestCount" value="${String(prefs.digestCount)}" inputmode="numeric">
+         </label>
+         <label class="p-field">
+           <span class="p-label">机会条数（0–3，0 = 不推）</span>
+           <input class="p-input" name="opportunityCount" value="${String(prefs.opportunityCount)}" inputmode="numeric">
+           <span class="p-hint">企微一条消息最多 8 条：机会 + 热榜 + 1 个面板入口；热榜实际条数 = min(你选的, 7 − 机会)。</span>
          </label>
          <label class="p-field">
            <span class="p-label">推送间隔（1–30 天）</span>
@@ -1035,7 +1081,8 @@ async function renderSettings(
       )}
       ${card(
         '偏好',
-        `<div class="p-field">
+        `<div class="p-hint p-mb">机会（联想仓库）明天按新口味生成；今天已生成的不重算，避免临推送前现算变慢。热榜的方向 / 语言 / 关键词筛选即时生效，推送时间与条数也即时生效。</div>
+         <div class="p-field">
            <span class="p-label">关注方向（可多选，不选 = 全部）</span>
            <div class="p-checks">${topicChecks}</div>
          </div>
@@ -1051,14 +1098,7 @@ async function renderSettings(
            <span class="p-label">天气城市</span>
            <select class="p-select" name="weatherCity">${cityOptions}</select>
            <span class="p-hint">自动只到城市级；不准时手动选一个。</span>
-         </label>
-         <div class="p-field">
-           <span class="p-label">每周机会</span>
-           <label class="p-check"><input type="checkbox" name="weeklyOpportunities" value="on"${
-             prefs.weeklyOpportunities ? ' checked' : ''
-           }> 周一推送 3 条机会</label>
-           <span class="p-hint">和每日简报分开，只在周一发一条。</span>
-         </div>`,
+         </label>`,
       )}
       ${card('保存', '<button class="p-btn block" type="submit">保存设置</button>')}
      </form>
@@ -1317,6 +1357,70 @@ function sendMobileNotice(
   );
 }
 
+/**
+ * 拿不到可用身份就回公开推广页。
+ *
+ * 转发出去的链接、过期链接、本人拒绝的请求，全都走这里——访客看不到任何
+ * 个人数据，只会看到产品介绍；比一张「链接已失效」的错误页更像产品。
+ */
+function redirectToPromo(res: PanelResponse): void {
+  res.status(302);
+  res.setHeader('Location', '/api/join?from=panel');
+  res.send('');
+}
+
+function sendJson(res: PanelResponse, status: number, value: unknown): void {
+  res.status(status);
+  res.setHeader('content-type', 'application/json; charset=utf-8');
+  res.send(JSON.stringify(value));
+}
+
+/**
+ * 新设备等待本人确认的页面。
+ *
+ * 不渲染任何个人数据；只显示一个服务端生成的编号和设备描述。页面每 5 秒
+ * 轮询一次状态，确认后整页重载进入面板，被拒绝/过期则回推广页。
+ * 轮询 10 分钟自动停（和 pending 的 TTL 一致），避免永远挂着。
+ */
+function waitingPage(token: string, code: string, platform: string): string {
+  const endpoint = `/api/panel?view=approval-status&t=${encodeURIComponent(token)}`;
+  const script = `<script>
+(function(){
+  var timer=setInterval(function(){
+    fetch('${endpoint}',{cache:'no-store'})
+      .then(function(r){return r.json();})
+      .then(function(d){
+        var st=document.getElementById('wait-status');
+        if(d.status==='approved'){
+          clearInterval(timer);
+          if(st) st.textContent='已通过，正在进入…';
+          setTimeout(function(){location.reload();},300);
+        }else if(d.status==='denied'||d.status==='expired'){
+          clearInterval(timer);
+          if(st) st.textContent='确认已过期';
+          setTimeout(function(){location.replace('/api/join?from=panel');},500);
+        }
+      })
+      .catch(function(){});
+  },5000);
+  setTimeout(function(){clearInterval(timer);},600000);
+})();
+</script>`;
+  return mobileDocument({
+    title: '等待面板主人确认',
+    body: [
+      '<div class="notice">',
+      '<h1>等待面板主人确认</h1>',
+      `<div>已向面板主人的微信发送确认消息（编号 <b>${escapeHtml(code)}</b>）。</div>`,
+      `<div class="form-note">设备：${escapeHtml(platform)}。面板主人回复「允许 ${escapeHtml(code)}」后，这台设备会直接进入。</div>`,
+      '<div class="form-note" id="wait-status">等待确认…</div>',
+      '<a class="wide link" href="/api/join?from=panel">这不是我的面板？了解 Pulse →</a>',
+      '</div>',
+    ].join(''),
+    script,
+  });
+}
+
 /** 同一用户对同一仓库两次写操作的间隔下限：挡住连点，以及「收藏↔取消」交替刷。 */
 const FAVORITE_COOLDOWN_MS = 10_000;
 
@@ -1374,6 +1478,10 @@ export default async function handler(
   // 我们自己也没有用 iframe 嵌它。
   res.setHeader('x-frame-options', 'DENY');
   res.setHeader('content-security-policy', "frame-ancestors 'none'");
+  // 面板每一页都带个人数据：不许 CDN/浏览器缓存，也不许把 URL 通过 Referer
+  // 带去第三方（token 在 query 里，Referer 一漏就等于把链接给了对方）。
+  res.setHeader('cache-control', 'private, no-store');
+  res.setHeader('referrer-policy', 'no-referrer');
 
   // 卡片配图像素化：/api/panel?view=og-pixel&repo=owner/repo&s=<签名>
   // 合并在 panel.ts 里而非独立端点——Hobby 套餐 12 个函数已满，不能新增。
@@ -1475,18 +1583,86 @@ export default async function handler(
 
   const token = queryParam(req, 't');
   const parsed = verifyPanelToken(token);
+  const view = queryParam(req, 'view') || 'overview';
+
+  // 等待确认页的轮询端点：只按 token + 本机 Cookie 查自己的请求状态。
+  // 放在版本校验之前——token 过期时也要回 JSON，别让轮询吃到 302/HTML。
+  if (view === 'approval-status') {
+    if (parsed === null) {
+      sendJson(res, 200, { status: 'expired' });
+      return;
+    }
+    const presented = readCookie(cookieHeader(req), PANEL_SESSION_COOKIE);
+    if (!validSid(presented)) {
+      sendJson(res, 200, { status: 'none' });
+      return;
+    }
+    try {
+      const status = await readApprovalState(
+        panelTokenHash(token),
+        hashPanelSecret(presented),
+      );
+      sendJson(res, 200, { status });
+    } catch (err) {
+      console.warn(
+        '[panel] approval-status failed:',
+        err instanceof Error ? err.message : err,
+      );
+      sendJson(res, 503, { status: 'error' });
+    }
+    return;
+  }
+
+  // 拿不到签名 token 就没有任何可用身份：回公开推广页，不显示错误页。
   if (parsed === null) {
-    sendMobileNotice(res, 401, '链接无效', '回微信发一句「我的面板」，会给你一条新链接。');
+    redirectToPromo(res);
     return;
   }
   const currentVersion = await getPanelVersion(parsed.userid);
   if (currentVersion !== parsed.version) {
-    sendMobileNotice(res, 401, '链接已失效', '链接被重置了。回微信发「我的面板」获取新链接。');
+    redirectToPromo(res);
     return;
   }
 
   const userid = parsed.userid;
-  const view = queryParam(req, 'view') || 'overview';
+  const presentedSid = readCookie(cookieHeader(req), PANEL_SESSION_COOKIE);
+  const hasSidCookie = validSid(presentedSid);
+  const sid = hasSidCookie ? presentedSid : generateSid();
+
+  // 设备准入：已绑定 / 已确认的设备直接放行；新设备发起本人确认；
+  // 转发链接的访客、抓取器、被拒绝的请求一律回推广页——零个人数据。
+  const access = await checkPanelAccess({
+    token,
+    userid,
+    expiresAt: parsed.expiresAt,
+    sid,
+    headers: req.headers,
+  });
+  if (access.kind === 'promo') {
+    redirectToPromo(res);
+    return;
+  }
+  if (access.kind === 'throttled') {
+    sendMobileNotice(res, 429, '请求太频繁', '刚发过一条确认消息，等一分钟再刷新。');
+    return;
+  }
+  if (access.kind === 'full') {
+    sendMobileNotice(res, 409, '设备数量已满', '一个面板链接最多绑定 8 台设备。');
+    return;
+  }
+  if (access.kind === 'unavailable') {
+    sendMobileNotice(res, 503, '暂时验证不了这条链接', '服务出了点问题，过几秒再试一次。');
+    return;
+  }
+  if (access.kind === 'waiting') {
+    // 只有新铸的 sid 才写预会话 Cookie。已有 Cookie 的访客（比如自己也用面板的人
+    // 打开别人的转发链接）不能被 10 分钟的 Max-Age 缩短原本 90 天的设备凭证。
+    if (!hasSidCookie) res.setHeader('set-cookie', access.setCookie);
+    sendHtml(res, 200, waitingPage(token, access.code, access.platform));
+    return;
+  }
+  // 放行：总是续期 90 天设备 Cookie。
+  res.setHeader('set-cookie', access.setCookie);
 
   // 旧面板已下线：GET 一律 301 到 H5 对应 Tab。
   // 企微里发出去的链接、用户收藏的书签都还指着这些 view，落进那套桌面布局
@@ -1557,14 +1733,22 @@ export default async function handler(
         res.send(JSON.stringify({ ok: false }));
         return;
       }
-      const fresh = await claimOpportunity(userid, fullName);
+      const result = await claimOpportunity(userid, fullName);
+      if (result === 'failed') {
+        // 写库失败不能回 ok：前端会据此重试；回了 ok 却没落库，
+        // 下一次渲染奖品又会被藏起来——用户看到的就是「领了个寂寞」。
+        res.status(503);
+        res.setHeader('content-type', 'application/json; charset=utf-8');
+        res.send(JSON.stringify({ ok: false }));
+        return;
+      }
       // 领完立刻回成长状态：前端拿它把金币收起、成长条展开（同一次请求内完成切换，
       // 不用刷新——刷新会黑一下，那一下正好把升级动画吃掉）。
       const { readGrowth } = await import('../src/panel/growth.js');
       const growth = await readGrowth(userid);
       res.status(200);
       res.setHeader('content-type', 'application/json; charset=utf-8');
-      res.send(JSON.stringify({ ok: true, fresh, growth }));
+      res.send(JSON.stringify({ ok: true, fresh: result === 'fresh', growth }));
       return;
     }
 
@@ -1588,13 +1772,16 @@ export default async function handler(
         if (action === 'save-prefs') {
           const pushTime = (fields.pushTime ?? '').trim();
           const digestCount = Number(fields.digestCount);
+          const opportunityCount = Number(fields.opportunityCount ?? 3);
           const validation =
-            !PUSH_TIME_RE.test(pushTime)
-              ? '推送时间需为 HH:MM（北京时间），例如 09:00'
-              : pushTime < '09:00'
-                ? '榜单每天 08:30 才更新，推送时间最早 09:00'
-                : !Number.isInteger(digestCount) || digestCount < 1 || digestCount > 8
-                  ? '条数需为 1–8 的整数'
+            !PUSH_TIME_RE.test(pushTime) || normalizePushTime(pushTime) !== pushTime
+              ? '推送时间只能选整点或半点（09:00–23:30）'
+              : !Number.isInteger(digestCount) || digestCount < 1 || digestCount > 8
+                ? '热榜条数需为 1–8 的整数'
+                : !Number.isInteger(opportunityCount) ||
+                    opportunityCount < 0 ||
+                    opportunityCount > MAX_OPPORTUNITY_COUNT
+                  ? `机会条数需为 0–${MAX_OPPORTUNITY_COUNT} 的整数`
                   : null;
           if (validation !== null) { json(400, false, validation); return; }
           const intervalDays = Number(fields.intervalDays ?? 1);
@@ -1609,6 +1796,7 @@ export default async function handler(
           await mergePreferences(userid, {
             pushTime,
             digestCount,
+            opportunityCount,
             intervalDays,
             ...(topicsSubmitted === undefined
               ? {}
@@ -1617,7 +1805,7 @@ export default async function handler(
             keywords: splitList(fields.keywords ?? ''),
           });
           await bumpPanelDirty(userid);
-          json(200, true, '改好了，明天按新设置推送。');
+          json(200, true, '改好了：推送时间与条数已生效；热榜筛选即时生效，机会明天按新口味生成。');
           return;
         }
         if (action === 'reset-taste') {
@@ -1625,11 +1813,9 @@ export default async function handler(
           // 手动三件套和红心窗口一起清；收藏不动（收藏是内容，不是口味设置）。
           await mergePreferences(userid, { topics: [], keywords: [], languages: [] });
           const { clearFeedback } = await import('../src/agent/taste.js');
-          const { clearAssociationCache } = await import('../src/agent/association-cache.js');
           await clearFeedback(userid);
-          await clearAssociationCache(userid);
           await bumpPanelDirty(userid);
-          json(200, true, '口味清空了，之后按热门推。想重新养，点点卡片就行。');
+          json(200, true, '口味清空了，收藏和推送设置都还在。热榜已恢复不限；明天的机会按热门来。');
           return;
         }
         if (action === 'save-topics') {
@@ -1680,7 +1866,6 @@ export default async function handler(
           if (repo === '') { json(400, false, '没指定仓库。'); return; }
           const { readAssociationArchives } = await import('../src/agent/association-archive.js');
           const { setRepoFeedback } = await import('../src/agent/taste.js');
-          const { clearAssociationCache } = await import('../src/agent/association-cache.js');
           const archives = await readAssociationArchives(userid, 7).catch(() => []);
           const hit = archives.flatMap((a) => a.candidates).find((c) => c.fullName.toLowerCase() === repo);
           let language = hit?.language ?? null;
@@ -1698,17 +1883,16 @@ export default async function handler(
           try {
             const kind = action === 'clear' ? null : action;
             await setRepoFeedback(userid, repo, kind, { fullName: repo, language, topics });
-            // 口味画像现在已经参与联想排序：缓存必须当场失效，
-            // 不然「不感兴趣」要到明天才生效。删失败只打日志，不影响反馈本身。
-            await clearAssociationCache(userid);
+            // 反馈对热榜是即时排序信号（零成本，发送时重排）；机会（联想）走当天
+            // 缓存、次日重新生成。回执把这个差别说清楚，别让用户以为热榜也没变。
             json(
               200,
               true,
               action === 'clear'
-                ? '撤销了，这类恢复推荐。'
+                ? '撤销了，这类恢复推荐（热榜即时调整，机会明天生效）。'
                 : action === 'like'
-                  ? '记住了，这类多推。'
-                  : '记住了，这类少推。',
+                  ? '记住了，这类多推（热榜即时调整，机会明天生效）。'
+                  : '记住了，这类少推（热榜即时调整，机会明天生效）。',
             );
           } catch (err) {
             console.error('[mobile feedback] failed:', err instanceof Error ? err.message : err);
@@ -1718,16 +1902,17 @@ export default async function handler(
         }
         if (action === 'shuffle') {
           // 换一批：重跑一次联想，排掉「已经展示过 / 已经领过」的。
-          // 真花钱的动作，所以先过闸（10 分钟冷却 + 每天 3 次）。
-          const { takeShuffle } = await import('../src/panel/opportunity-shuffle.js');
-          const gate = await takeShuffle(userid);
+          // 记账放在「真的换到东西」之后：空结果不消耗每日次数；
+          // 2 秒冷却只挡手抖连点，真正的成本上限是每天 3 次。
+          const { readShuffleGate, takeShuffle } = await import('../src/panel/opportunity-shuffle.js');
+          const gate = await readShuffleGate(userid);
           if (!gate.ok) {
             json(
               429,
               false,
               gate.reason === 'limit'
                 ? '今天换够了（每天 3 次）。回微信发一句「机会」还能再找一批。'
-                : `刚换过，${gate.waitMin} 分钟后再试。`,
+                : `刚换过，${gate.waitSec} 秒后再试。`,
             );
             return;
           }
@@ -1742,22 +1927,27 @@ export default async function handler(
             ...archives.flatMap((a) => a.candidates.map((c) => c.fullName)),
             ...claimed,
           ];
+          const todayArchive = archives.find((a) => a.date === shanghaiToday())?.candidates;
           const picked = await buildAssociations(userid, {
             limit: 3,
             exclude,
-            // 面板按钮最怕「转圈等模型」：换一批只走规则层，语义重排留给微信里的「机会」。
+            // 面板按钮最怕「转圈等模型」：换一批只走规则层 + 只读简介缓存，
+            // 语义重排和摘要生成都留给微信里的「机会」/每日推送。
             skipLlm: true,
+            // 归档已经在上面的 Promise.all 里读过，别再读一遍；
+            // 今天的候选也一并传下去，省 writeAssociationArchive 的 readDay。
+            priorArchives: archives,
+            todayArchive,
           }).catch((err) => {
             console.error('[mobile shuffle] failed:', err instanceof Error ? err.message : err);
             return [];
           });
-          json(
-            200,
-            picked.length > 0,
-            picked.length > 0
-              ? `换了 ${picked.length} 个新的，今天还能换 ${gate.left} 次。`
-              : '没找到新的了——回微信发一句「机会」，我按你最近的口味再挖一批。',
-          );
+          if (picked.length === 0) {
+            json(200, false, '没找到新的了——回微信发一句「机会」，我按你最近的口味再挖一批。');
+            return;
+          }
+          const after = await takeShuffle(userid);
+          json(200, true, `换了 ${picked.length} 个新的，今天还能换 ${after.left} 次。`);
           return;
         }
         if (action === 'favorite' || action === 'unfavorite') {
@@ -1867,9 +2057,12 @@ export default async function handler(
     queryParam(req, 'date') === '' &&
     queryParam(req, 'i') === '';
   const cacheable = method === 'GET' && noQuery;
+  // 缓存里嵌着本轮 token 的站内链接，token 又是按设备绑定的——
+  // 同一用户的两台设备必须各用各的缓存，否则会拿到对方 token 的链接。
+  const cacheScope = panelCacheScope(token);
   const dirty = cacheable ? await readPanelDirty(userid) : '';
   if (cacheable) {
-    const hit = await readPanelHtml(userid, parsed.version, view, dirty);
+    const hit = await readPanelHtml(userid, parsed.version, cacheScope, view, dirty);
     if (hit !== null) {
       res.setHeader('x-panel-cache', 'hit');
       sendHtml(res, 200, hit);
@@ -1886,7 +2079,7 @@ export default async function handler(
 
   const sendView = async (html: string): Promise<void> => {
     if (cacheable) {
-      await writePanelHtml(userid, parsed.version, view, dirty, html);
+      await writePanelHtml(userid, parsed.version, cacheScope, view, dirty, html);
     }
     res.setHeader('x-panel-cache', cacheable ? 'miss' : 'off');
     sendHtml(res, 200, html);
@@ -1915,14 +2108,17 @@ export default async function handler(
   if (method === 'POST' && view === 'settings' && fields.action === undefined) {
     const pushTime = (fields.pushTime ?? '').trim();
     const digestCount = Number(fields.digestCount);
+    const opportunityCount = Number(fields.opportunityCount);
     const intervalDays = Number(fields.intervalDays);
     const validation =
-      !PUSH_TIME_RE.test(pushTime)
-        ? '推送时间需为 HH:MM（北京时间），例如 09:00'
-        : pushTime < '09:00'
-          ? '榜单每天 08:30 才更新，推送时间最早 09:00'
-          : !Number.isInteger(digestCount) || digestCount < 1 || digestCount > 8
-            ? '条数需为 1–8 的整数'
+      !PUSH_TIME_RE.test(pushTime) || normalizePushTime(pushTime) !== pushTime
+        ? '推送时间只能选整点或半点（09:00–23:30）'
+        : !Number.isInteger(digestCount) || digestCount < 1 || digestCount > 8
+          ? '热榜条数需为 1–8 的整数'
+          : !Number.isInteger(opportunityCount) ||
+              opportunityCount < 0 ||
+              opportunityCount > MAX_OPPORTUNITY_COUNT
+            ? `机会条数需为 0–${MAX_OPPORTUNITY_COUNT} 的整数`
             : !Number.isInteger(intervalDays) || intervalDays < 1 || intervalDays > 30
               ? '间隔需为 1–30 的整数'
               : null;
@@ -1936,14 +2132,14 @@ export default async function handler(
     await mergePreferences(userid, {
       pushTime,
       digestCount,
+      opportunityCount,
       intervalDays,
       topics: (fieldsAll.topics ?? []).map(String),
       languages: splitList(fields.languages ?? ''),
       keywords: splitList(fields.keywords ?? ''),
       weatherCity,
-      weeklyOpportunities: fields.weeklyOpportunities === 'on',
     });
-    notice = '改好了。';
+    notice = '改好了：推送时间与条数已生效；热榜筛选即时生效，机会明天按新口味生成。';
   } else if (method === 'POST') {
     const outcome = await applyAction(userid, view, fields);    notice = outcome.notice;
     error = outcome.error;

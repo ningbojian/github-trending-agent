@@ -1,5 +1,6 @@
 import { eq, like } from 'drizzle-orm';
 import { db } from '../db/client.js';
+import { escapeLike } from '../db/like.js';
 import { kvCache } from '../db/schema.js';
 import { shanghaiToday } from './time.js';
 import type { CachedCandidate } from './association-cache.js';
@@ -36,6 +37,27 @@ export interface AssociationArchive {
   candidates: CachedCandidate[];
 }
 
+/**
+ * 固定当天金币奖品：只认第一个 pinned，旧数据没有就在第三名补一个。
+ *
+ * 奖品身份必须稳定——「换一批」会把新批次插到最前，如果每次渲染都取
+ * 「第一个未领」，奖品就会跳到新批次第一张，用户会看到上一批被藏起来的卡
+ * 又冒出来。固定在索引 2（第三张，不够就最后一张）后，新批次只往后挤。
+ * 放在封顶之前执行，保证 24 条上限永远不会把奖品挤掉。
+ */
+function ensurePinned(merged: CachedCandidate[]): CachedCandidate[] {
+  if (merged.length === 0) return merged;
+  const pin = merged.find((c) => c.pinned) ?? merged[Math.min(2, merged.length - 1)]!;
+  const pinKey = pin.fullName.toLowerCase();
+  const rest = merged.filter((c) => c.fullName.toLowerCase() !== pinKey);
+  const at = Math.min(2, rest.length);
+  return [
+    ...rest.slice(0, at),
+    { ...pin, pinned: true },
+    ...rest.slice(at),
+  ].slice(0, MAX_CANDIDATES_PER_DAY);
+}
+
 function isCandidate(value: unknown): value is CachedCandidate {
   if (typeof value !== 'object' || value === null) return false;
   const c = value as Record<string, unknown>;
@@ -46,7 +68,8 @@ function isCandidate(value: unknown): value is CachedCandidate {
     typeof c.matchedTheme === 'string' &&
     typeof c.score === 'number' &&
     (c.description === null || typeof c.description === 'string') &&
-    (c.summaryZh === undefined || typeof c.summaryZh === 'string')
+    (c.summaryZh === undefined || typeof c.summaryZh === 'string') &&
+    (c.pinned === undefined || typeof c.pinned === 'boolean')
   );
 }
 
@@ -81,12 +104,17 @@ export async function writeAssociationArchive(
   userid: string,
   candidates: CachedCandidate[],
   now: Date = new Date(),
+  /**
+   * 调用方已经读过今天的归档时传进来，省一次 readDay。
+   * 传 `undefined` 仍会自己读；传空数组表示「今天还没有归档」。
+   */
+  existingToday?: CachedCandidate[],
 ): Promise<void> {
   if (candidates.length === 0) return; // 空结果不入档，没必要占空间
   try {
     const date = shanghaiToday(now);
     const key = archiveKey(userid, date);
-    const existing = await readDay(userid, date);
+    const existing = existingToday ?? (await readDay(userid, date));
     const seen = new Set<string>();
     const merged: CachedCandidate[] = [];
     for (const candidate of [...candidates, ...existing]) {
@@ -94,13 +122,13 @@ export async function writeAssociationArchive(
       if (seen.has(id)) continue;
       seen.add(id);
       merged.push(candidate);
-      if (merged.length >= MAX_CANDIDATES_PER_DAY) break;
     }
+    const pinned = ensurePinned(merged);
     const expiresAt = new Date(now.getTime() + ARCHIVE_TTL_MS);
     await db()
       .insert(kvCache)
-      .values({ key, value: merged, expiresAt })
-      .onConflictDoUpdate({ target: kvCache.key, set: { value: merged, expiresAt } });
+      .values({ key, value: pinned, expiresAt })
+      .onConflictDoUpdate({ target: kvCache.key, set: { value: pinned, expiresAt } });
   } catch (err) {
     console.warn('[assoc-archive] write failed:', err instanceof Error ? err.message : err);
   }
@@ -119,7 +147,7 @@ export async function readAssociationArchives(
     const rows = await db()
       .select({ key: kvCache.key, value: kvCache.value, expiresAt: kvCache.expiresAt })
       .from(kvCache)
-      .where(like(kvCache.key, `${ARCHIVE_PREFIX}${userid}:%`));
+      .where(like(kvCache.key, `${ARCHIVE_PREFIX}${escapeLike(userid)}:%`));
     const result: AssociationArchive[] = [];
     for (const row of rows) {
       const expiresAt =

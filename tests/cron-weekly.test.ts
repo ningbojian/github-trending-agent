@@ -11,11 +11,11 @@ const weeklyMock = vi.hoisted(() => ({
   pushWeeklyReviews: vi.fn(async () => ({ sent: 2, skipped: 1, failed: 0 })),
 }));
 
-const weeklyOpportunitiesMock = vi.hoisted(() => ({
-  pushWeeklyOpportunities: vi.fn(async () => ({
-    sent: 0,
+const prewarmMock = vi.hoisted(() => ({
+  prewarmDigests: vi.fn(async () => ({
+    users: 0,
+    opportunities: 0,
     skipped: 0,
-    failed: 0,
   })),
 }));
 
@@ -108,8 +108,8 @@ vi.mock('../src/agent/cron-gates', () => ({
 vi.mock('../src/agent/weekly-review', () => ({
   pushWeeklyReviews: weeklyMock.pushWeeklyReviews,
 }));
-vi.mock('../src/agent/weekly-opportunities', () => ({
-  pushWeeklyOpportunities: weeklyOpportunitiesMock.pushWeeklyOpportunities,
+vi.mock('../src/agent/prewarm', () => ({
+  prewarmDigests: prewarmMock.prewarmDigests,
 }));
 vi.mock('../src/config', () => ({
   env: { CRON_SECRET: 'cron-secret' },
@@ -136,7 +136,7 @@ beforeEach(() => {
   emailMock.pushEmailDigests.mockClear();
   snapshotMock.getDailySnapshot.mockClear();
   weeklyMock.pushWeeklyReviews.mockClear();
-  weeklyOpportunitiesMock.pushWeeklyOpportunities.mockClear();
+  prewarmMock.prewarmDigests.mockClear();
   trackingMock.pushTrackedChanges.mockClear();
   opportunityMock.buildOpportunityPool.mockClear();
 });
@@ -172,8 +172,43 @@ describe('cron-push-digest', () => {
     expect(body.sent).toBe(3);
     expect(body.weekly).toEqual({ sent: 2, skipped: 1, failed: 0 });
     expect(weeklyMock.pushWeeklyReviews).toHaveBeenCalledTimes(1);
-    expect(weeklyOpportunitiesMock.pushWeeklyOpportunities).toHaveBeenCalledTimes(1);
+    // 每个 tick 都要把「下一个半点」预热掉：发送只做发送。
+    expect(prewarmMock.prewarmDigests).toHaveBeenCalledWith({
+      scope: 'upcoming',
+      budgetMs: expect.any(Number),
+    });
     expect(dueMock.refreshDueState).toHaveBeenCalledTimes(1);
+  });
+
+  it('task=prewarm → 只预热，不触发任何发送', async () => {
+    prewarmMock.prewarmDigests.mockResolvedValueOnce({
+      users: 2,
+      opportunities: 3,
+      skipped: 0,
+    });
+    const { state, res } = response();
+    await handler(
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer cron-secret' },
+        query: { task: 'prewarm', scope: 'all' },
+      },
+      res,
+    );
+
+    expect(state.status).toBe(200);
+    expect(prewarmMock.prewarmDigests).toHaveBeenCalledWith({
+      scope: 'all',
+      budgetMs: 240_000,
+    });
+    expect(JSON.parse(state.body)).toMatchObject({
+      ok: true,
+      scope: 'all',
+      users: 2,
+      opportunities: 3,
+    });
+    expect(digestMock.pushDigests).not.toHaveBeenCalled();
+    expect(emailMock.pushEmailDigests).not.toHaveBeenCalled();
   });
 
   it('鉴权失败 → 401，且不触发任何推送', async () => {
@@ -215,6 +250,12 @@ describe('cron-push-digest', () => {
     expect(snapshotMock.getDailySnapshot).not.toHaveBeenCalled();
     expect(dueMock.refreshDueState).not.toHaveBeenCalled();
     expect(trackingMock.pushTrackedChanges).not.toHaveBeenCalled();
+    // 安静的 tick 也要预热下一个半点——兜底新订阅 / 改推送时间 / 上一轮超预算，
+    // 让到点只做发送（口味改动次日生效，不触发当天重算）。
+    expect(prewarmMock.prewarmDigests).toHaveBeenCalledWith({
+      scope: 'upcoming',
+      budgetMs: expect.any(Number),
+    });
   });
 
   it('无 due 但 tracking 围栏打开 → 仍然跑跟踪检查，不推送简报', async () => {

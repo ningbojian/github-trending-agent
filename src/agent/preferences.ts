@@ -16,8 +16,18 @@ export const DEFAULT_DIGEST_COUNT = 8;
 export const MIN_DIGEST_COUNT = 1;
 /** 简报条数上限：企微 news 一条最多 8 篇，多一条整条消息会被 45008 拒绝。 */
 export const MAX_DIGEST_COUNT = 8;
+/** 每日简报里机会条数的默认值 / 上下限（0 = 不推机会，只推热榜）。 */
+export const DEFAULT_OPPORTUNITY_COUNT = 3;
+export const MIN_OPPORTUNITY_COUNT = 0;
+export const MAX_OPPORTUNITY_COUNT = 3;
 /** 简报默认推送时间（北京时间 HH:MM）。 */
 export const DEFAULT_PUSH_TIME = '09:00';
+/**
+ * 推送时间只开放整点 / 半点：定时器每 30 分钟一 tick，更细的分钟数
+ * 既无法兑现，也会让「10:15」实际 10:30 才发——假精度比粗粒度更伤人。
+ */
+export const MIN_PUSH_TIME = '09:00';
+export const MAX_PUSH_TIME = '23:30';
 /** 推送间隔下限（天）。 */
 export const MIN_INTERVAL_DAYS = 1;
 /** 推送间隔上限（天，成本护栏）。 */
@@ -35,10 +45,10 @@ export interface PreferencesInput {
   keywords?: unknown;
   topics?: unknown;
   digestCount?: unknown;
+  /** 每日简报里最多放几条机会（0–3；缺省 3）。 */
+  opportunityCount?: unknown;
   pushTime?: unknown;
   intervalDays?: unknown;
-  /** 是否接收周一机会推送；缺省 true。 */
-  weeklyOpportunities?: unknown;
 }
 
 /** 规范化后的偏好：所有字段都有确定值。 */
@@ -48,9 +58,27 @@ export interface NormalizedPreferences {
   /** 订阅方向（directions.ts 的 key，如 agent / frontend）。 */
   topics: string[];
   digestCount: number;
+  opportunityCount: number;
   pushTime: string;
   intervalDays: number;
-  weeklyOpportunities: boolean;
+}
+
+/**
+ * 推送时间归一：只保留 09:00–23:30 的整点 / 半点。
+ * 非半点分钟向上取整（10:15 → 10:30）——定时器每 30 分钟才 tick 一次，
+ * 保留分钟精度只会让用户看到一个兑现不了的时间。
+ */
+export function normalizePushTime(value: unknown): string {
+  if (typeof value !== 'string' || !PUSH_TIME_RE.test(value)) return DEFAULT_PUSH_TIME;
+  const [hourText = '0', minuteText = '0'] = value.split(':');
+  const hour = Number(hourText);
+  const minute = Number(minuteText);
+  let total = hour * 60 + minute;
+  if (minute !== 0 && minute !== 30) total = Math.ceil(total / 30) * 30;
+  const min = 9 * 60;
+  const max = 23 * 60 + 30;
+  total = Math.min(max, Math.max(min, total));
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 }
 
 /**
@@ -58,7 +86,8 @@ export interface NormalizedPreferences {
  * keywords 去中英文标点后 trim/lowercase（读取侧清洗存量脏数据，逻辑与 parse-query 一致）；
  * languages 只 trim/lowercase（语言过滤逻辑不变）；
  * digestCount 非有限数字（含字符串/NaN/缺失）→ 默认 8，有限数字 → clamp 1–8；
- * pushTime 不匹配 `^([01]\d|2[0-3]):[0-5]\d$` → 默认 09:00；
+ * opportunityCount 缺省 3，有限数字 → clamp 0–3；
+ * pushTime 归一到 09:00–23:30 的整点/半点（见 normalizePushTime）；
  * intervalDays 非 1–30 整数 → 默认 1（Handler写入侧已拦截越界，此处兜底脏数据）。
  */
 export function normalizePreferences(preferences: PreferencesInput): NormalizedPreferences {
@@ -77,11 +106,15 @@ export function normalizePreferences(preferences: PreferencesInput): NormalizedP
     typeof rawCount === 'number' && Number.isFinite(rawCount)
       ? Math.min(MAX_DIGEST_COUNT, Math.max(MIN_DIGEST_COUNT, Math.floor(rawCount)))
       : DEFAULT_DIGEST_COUNT;
-  const rawPushTime = preferences.pushTime;
-  const pushTime =
-    typeof rawPushTime === 'string' && PUSH_TIME_RE.test(rawPushTime)
-      ? rawPushTime
-      : DEFAULT_PUSH_TIME;
+  const rawOpportunityCount = preferences.opportunityCount;
+  const opportunityCount =
+    typeof rawOpportunityCount === 'number' && Number.isFinite(rawOpportunityCount)
+      ? Math.min(
+          MAX_OPPORTUNITY_COUNT,
+          Math.max(MIN_OPPORTUNITY_COUNT, Math.floor(rawOpportunityCount)),
+        )
+      : DEFAULT_OPPORTUNITY_COUNT;
+  const pushTime = normalizePushTime(preferences.pushTime);
   const rawInterval = preferences.intervalDays;
   const intervalDays =
     typeof rawInterval === 'number' &&
@@ -103,8 +136,8 @@ export function normalizePreferences(preferences: PreferencesInput): NormalizedP
     keywords: keywordList(preferences.keywords),
     topics,
     digestCount,
+    opportunityCount,
     pushTime,
     intervalDays,
-    weeklyOpportunities: preferences.weeklyOpportunities !== false,
   };
 }

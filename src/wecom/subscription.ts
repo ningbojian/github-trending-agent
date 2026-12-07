@@ -90,7 +90,10 @@ export async function handleCancelSubscriptionTerm(msg: InboundMessage): Promise
       parts.length > 0
         ? `${parts.join('；')}。`
         : '当前没有偏好，之后按全站热榜推荐。';
-    await sendWeComText(msg.fromUserName, `✅ 已移除「${term}」。${tail}`);
+    await sendWeComText(
+      msg.fromUserName,
+      `✅ 已移除「${term}」。${tail}热榜即时按新偏好调整；明天的机会按关注方向与收藏生成。`,
+    );
   } catch (err) {
     console.error('handleCancelSubscriptionTerm failed:', err);
     try {

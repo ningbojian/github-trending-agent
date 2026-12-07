@@ -154,7 +154,7 @@ curl -i https://<domain>/api/wecom-callback
 curl -i https://<domain>/api/oauth-github
 ```
 
-> **推送有两个触发源**：`vercel.json` 的 Vercel Cron `0 1 * * *`（UTC，= 北京 09:00）负责默认时段的准点触发，Vercel 会带上 `Authorization: Bearer $CRON_SECRET`（前提是该项目已配置同名环境变量）；**Cloudflare Worker 的 Cron Trigger 每 30 分钟（:03 / :33）**作为其余时段的兜底（主触发器）。GitHub Actions 的 `digest-hourly.yml` 已手动停用，只保留 `workflow_dispatch` 手动触发——GitHub 的 schedule 实测会整段丢触发（2026-10-28 出现过 09:17–13:17 连续五个 tick 不跑）。
+> **推送有两个触发源**：`vercel.json` 的 Vercel Cron `0 1 * * *`（UTC，= 北京 09:00）负责默认时段的准点触发，Vercel 会带上 `Authorization: Bearer $CRON_SECRET`（前提是该项目已配置同名环境变量）；**Cloudflare Worker 的 Cron Trigger 每 30 分钟（:00 / :30）**作为其余时段的兜底（主触发器）。GitHub Actions 的 `digest-hourly.yml` 已手动停用，只保留 `workflow_dispatch` 手动触发——GitHub 的 schedule 实测会整段丢触发（2026-10-28 出现过 09:17–13:17 连续五个 tick 不跑）。
 >
 > `VERCEL_URL` 作为 Actions secret 时**只填域名**（`myapp.vercel.app`），不带 `https://` 前缀、不带尾斜杠——`digest-hourly.yml` 会拼成 `https://${VERCEL_URL}/api/cron-push-digest`（`daily.yml` 抓取/补全之后还会**兜底触发一次**简报推送；`pushDigests` 的三重门控保证与小时触发不重复）。
 
@@ -279,7 +279,7 @@ curl -i https://<domain>/api/oauth-github
 - **预期观察**：
   1. 「每日热榜管线」抓取 / 补全两步全绿；「简报小时触发」的触发步骤 curl 返回 `{"sent":N,"skipped":M,"failed":0}`（`failed` 必须为 0；`skipped` 是未到推送时间 / 当日已发 / 未满间隔的正常跳过）。
   2. Neon：`select count(*) from trending_entries where date = current_date;` 大于 0（20 个榜单：总榜 + `SCRAPER_LANGUAGES` 的 19 个语言榜）；`repos.topics` 有非空数组（enrich 生效）。
-  3. 微信：`active = true` 的订阅者收到**每日简报 news 卡片**（最多 8 篇；仅首篇 OG 大图、其余不发图；标题为 `🔥/🆕 序号. owner/repo ★星标 (+增量)｜≤18 字短简介`，🔥 按增长率（+增量/总星标 ≥5%）给最快的 1–2 条；条数按「条数 N」设置、默认 8；不存在半句简介——短句由模型单独生成，拿不到就省略。news 发送失败时自动回退原纯文本简报，不会重复发送）。
+  3. 微信：`active = true` 的订阅者收到**每日简报 news 卡片**（最多 8 篇；仅首篇 OG 大图、其余不发图；标题为 `🔥/🆕 序号. owner/repo ★星标 (+增量)｜≤18 字短简介`，🔥 按增长率（+增量/总星标 ≥5%）给最快的 1–2 条；热榜条数按「条数 N」设置（默认 8，实际受 8 篇上限约束）；机会条数在面板设 0–3（默认 3），含 1 个面板入口；不存在半句简介——短句由模型单独生成，拿不到就省略。news 发送失败时自动回退原纯文本简报，不会重复发送）。
   4. 今日观察：**不再推送到微信**（每天只发一条简报）。当天若有通过 7 天去重的新主题且模型成功生成，会写入 `archive:v1:<date>`，可在面板「历史」回看；模型失败/无新主题则当天没有观察。Neon 可查 `select key from kv_cache where key like 'observation:v1:%' order by key desc limit 3;`。观察生成失败只记 trace，不影响简报。
   5. Vercel Logs：手动触发的 `/api/cron-push-digest` 一次 200 记录。
   6. **daily 兜底触发返回 524 不是故障**：Cloudflare 对源站等待约 100 秒，快照重建/观察生成超时会回 524，但 Vercel 函数通常仍在后台跑完（实测快照已写入、多源已入库）。daily workflow 对 524 只记 warning；权威触发是 09:00 的 Vercel Cron。
@@ -339,9 +339,9 @@ curl -i https://<domain>/api/oauth-github
 
 - **操作**：依次发「**条数 3**」「**推送时间 20:30**」「**每 2 天推送**」。
 - **预期观察**：
-  1. 三条回执分别为 `✅ 每日简报条数已设为 3（1–8）`、`✅ 简报推送时间已设为 20:30（北京时间）`、`✅ 简报推送间隔已设为每 2 天（1–30，未到间隔不重复推送）`。
+  1. 三条回执分别为 `✅ 热榜条数已设为 3（1–8；机会条数在面板设 0–3，一条消息最多 8 条）`、`✅ 简报推送时间已设为 20:30（北京时间）`、`✅ 简报推送间隔已设为每 2 天（1–30，未到间隔不重复推送）`。
   2. Neon：`select preferences from subscribers where wecom_userid = '<测试用户>';` 三个字段同时存在（后续「订阅 …」不会把它们刷掉）。
-  3. 次日 20:30 后收到 3 条简报；间隔 2 天时次日不推、第三天推（默认 09:00 由 **Vercel Cron** `vercel.json` 的 `0 1 * * *` 触发，其余时间由 Cloudflare Worker 的 Cron Trigger 每 30 分钟（:03 / :33）兜底（GitHub Actions 工作流已停用，仅手动触发）；门控在 `pushDigests` 内）。
+  3. 次日 20:30 后收到热榜 3 条；有合格机会时前面再加最多 3 条机会与 1 个面板入口，总条数不超过 8。间隔 2 天时次日不推、第三天推（默认 09:00 由 **Vercel Cron** `vercel.json` 的 `0 1 * * *` 触发，其余时间由 Cloudflare Worker 的 Cron Trigger 每 30 分钟（:00 / :30）兜底（GitHub Actions 工作流已停用，仅手动触发）；门控在 `pushDigests` 内）。
   4. 越界输入（「条数 0」「推送时间 25:99」「每 99 天」）→ 回用法提示，不写库。
 
 ### ⑦.5 跟踪仓库更新（GitHub）
@@ -362,7 +362,7 @@ curl -i https://<domain>/api/oauth-github
   2. 跟踪页可添加/取消仓库；收藏页可搜索并直接收藏/取消（需已绑定 GitHub，与聊天命令一致）；记忆页可添加/删除/清空；设置页可改时间/条数/间隔/语言/关键词、暂停/恢复推送、选择天气城市，并有「配置我的 AI Key」一次性入口。
   3. 所有网页（面板、join、订阅、邮箱设置、metrics、trace）都是深墨玻璃主题；面板总览 hero 侧边有一颗小软球机器人：捏它会形变，两颗贴纸（日贴纸 + 天气球）会环绕并可以拖拽；没有 WebGL 也能显示。天气按 `x-vercel-ip-*` 或设置里的城市取 Open-Meteo；失败时天气球显示云。贴纸素材在 `/docs/assets/emoji/`（Twemoji，CC-BY 4.0）。
   4. 所有写操作回聊天验证：改设置后发「我的订阅」、收藏后发「我的收藏」、记忆改动后发「我的记忆」，结果应一致。
-  4. 去掉 `?t=` 或改一位 token → 401；点「重置面板链接」后旧链接立即 401，新链接可用。
+  4. 去掉 `?t=` 或改一位 token → 302 回 `/api/join` 推广页；新设备打开链接 → 等待确认页，企微收到「允许 1234」确认消息，回复允许后进入面板，拒绝/过期回推广页；同一设备确认一次后 90 天内免确认。
   5. 历史页展示 Phase 1 起每天写入的 `archive:v1:<date>`（最近 14 天）。
   6. 函数数保持 12（`tests/vercel-config.test.ts`）；面板不写入 `agent_runs`/访问日志。
 
@@ -373,7 +373,7 @@ curl -i https://<domain>/api/oauth-github
   1. 先收到 3 行欢迎语，紧接一条今日简报（仓库可点、每行一句中文简介）。
   2. Neon：该用户 `subscribers` 有新行（`active = true`，`preferences` 为空偏好），`last_digest_at` = **北京当日 00:00**（回填零点而非当前时刻，保证次日仍按 09:00 正常推送，不会把推送时间永久后移）。
   3. `search_caches` 有该用户的简报条目 → 紧接着发「收藏 1」可用（需先「绑定」）。
-  4. 再次进入应用 / 再发消息**不重复**送礼包；当天 09:03 那次 tick 也不会再推一份（`last_digest_at` 已记当日）。
+  4. 再次进入应用 / 再发消息**不重复**送礼包；当天 09:00 那次 tick 也不会再推一份（`last_digest_at` 已记当日）。
 
 ---
 
@@ -541,9 +541,9 @@ curl -sS https://<domain>/api/join | grep -o 'work.weixin.qq.com[^"]*'
 8. `email_subscribers` 里的订阅者**不出现**在 `subscribers` 表（邮箱用户不进入企微成员链路）。
 9. 未配置 `RESEND_API_KEY` / `EMAIL_FROM` 时：落地页邮箱卡显示「即将开放」，cron 静默跳过邮件，企微链路不受影响。
 
-邮件到达后的版面（品牌头、当日概览、条目卡片、页脚设置/退订链接）：
+邮件到达后的版面（像素窗口标题栏、当日概览、条目卡片、页脚设置/退订链接）：
 
-![邮箱简报示意：品牌头、今日概览、条目卡片与退订链接](assets/email-digest.svg)
+![邮箱简报示意：像素窗口、今日概览、条目卡片与退订链接](assets/email-pixel-v2.png)
 
 ### 9.5 频率与护栏（代码内置，无需配置）
 
@@ -561,12 +561,14 @@ curl -sS https://<domain>/api/join | grep -o 'work.weixin.qq.com[^"]*'
 
 1. Cloudflare Dashboard → Workers & Pages → 选中负责调用 `/api/cron-push-digest` 的 Worker。
 2. Settings → Triggers → Cron Triggers → 编辑。
-3. 把每 5 分钟（`*/5 * * * *`）改成每 30 分钟：`3,33 * * * *`（UTC；对应北京时间 :03 / :33，避开整点高峰）。
+3. 把每 5 分钟（`*/5 * * * *`）改成每 30 分钟：`0,30 * * * *`（UTC；对应北京时间 :00 / :30）。用户可选整点或半点，系统再靠预热把「到点现算」的几分钟补回来。
 4. Worker 的 URL 和 `CRON_SECRET` 不变；它继续用 `Authorization: Bearer <CRON_SECRET>` 调用端点。
 5. Vercel 的 09:00 / 10:00 cron 仍是准点兜底。
 6. GitHub Actions 的 `digest-hourly.yml` 已手动停用，只保留 `workflow_dispatch`；**不要同时开两套 30 分钟触发器**，否则同一个 tick 会被调用两次，白白唤醒 Neon。
 
-验证：Cloudflare Worker 的 Cron 日志 / Vercel 函数日志应每 30 分钟出现一次 `/api/cron-push-digest`；Neon Usage 的 CU-hours 曲线应明显下降。
+**为什么不再用 `3,33`**：用户把推送时间设成 10:00 时，`:03` 的 tick 会让消息 10:04 才到——3 分钟是调度偏移，不是用户能感知的合理误差。改成 `:00/:30` 后，每日管线在抓取落库后调用一次 `?task=prewarm&scope=all`，把当天快照与每人的机会提前算好；到点 tick 只做发送，通常几秒内完成。此外每个 tick 自身也会预热「下一个半点」（`scope=upcoming`），兜底新订阅 / 间隔刚好到期 / 改推送时间 / 管线预热失败或超预算；**口味改动次日生效**（当天缓存不失效、不触发重算），所以不在兜底范围内。代价是每个 tick 多一次 subscribers 小表查询，不新增 tick 次数。
+
+验证：Cloudflare Worker 的 Cron 日志 / Vercel 函数日志应每 30 分钟出现一次 `/api/cron-push-digest`；每日 08:30 的管线末尾应出现一次 `?task=prewarm&scope=all`；常规 tick 的响应里应带 `prewarm` 计数（大多为 0，预热了人时 users/opportunities 大于 0）；Neon Usage 的 CU-hours 曲线应保持低位（预热不增加 tick 次数，只把同一轮模型调用提前）。
 
 ---
 

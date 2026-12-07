@@ -52,7 +52,6 @@ function mockRes(): MockRes {
 
 const WECOM_TITLE = '在微信里每天收简报、随时提问';
 const EMAIL_TITLE = '只想收邮件？';
-const FALLBACK = '如果加入时提示名额已满或无法加入，可直接用邮箱订阅。';
 
 beforeEach(() => {
   state.accepting = true;
@@ -83,7 +82,7 @@ describe('renderJoinPage', () => {
     expect(html.indexOf('推荐')).toBeLessThan(html.indexOf(EMAIL_TITLE));
   });
 
-  it('keeps the email entry visible and always shows the fallback copy', () => {
+  it('keeps the email entry visible whether or not WeCom is accepting', () => {
     const accepting = renderJoinPage({
       accepting: true,
       emailReady: true,
@@ -91,7 +90,7 @@ describe('renderJoinPage', () => {
     });
     expect(accepting).toContain('/api/subscribe');
     expect(accepting).toContain('用邮箱订阅');
-    expect(accepting).toContain(FALLBACK);
+    expect(accepting).not.toContain('企微名额已满');
 
     const full = renderJoinPage({
       accepting: false,
@@ -99,7 +98,7 @@ describe('renderJoinPage', () => {
       appName: 'Pulse',
     });
     expect(full).toContain('/api/subscribe');
-    expect(full).toContain(FALLBACK);
+    expect(full).toContain('企微名额已满，暂不开放；邮箱订阅照常。');
   });
 
   it('promotes email and marks WeCom as full when capacity is exhausted', () => {
@@ -131,14 +130,14 @@ describe('renderJoinPage', () => {
       emailReady: true,
       appName: 'Pulse',
     });
-    expect(html).toContain('每天自动收到 Pulse 简报');
+    expect(html).toContain('每天自动收到简报');
     expect(html).toContain('直接在微信里提问');
     expect(html).toContain('全程在微信内完成，无需下载企业微信');
     expect(html).toContain('不用加入企业，任何邮箱都行');
     expect(html).toContain('方便转发给同事');
   });
 
-  it('renders the three-step WeCom instructions with the app name', () => {
+  it('renders the WeCom steps with the app name', () => {
     const html = renderJoinPage({
       accepting: true,
       emailReady: true,
@@ -190,6 +189,37 @@ describe('renderJoinPage', () => {
     });
     expect(html).not.toContain('<script>x</script>');
   });
+  it('shares a real card：描述 + 绝对 og:image + 正文首图', () => {
+    const html = renderJoinPage({
+      accepting: true,
+      emailReady: true,
+      appName: 'Pulse',
+      shareBaseUrl: 'https://ghtrending.cyou/',
+    });
+    expect(html).toContain(
+      '<meta name="description" content="每天从 GitHub 热榜里挑几条值得看的项目',
+    );
+    expect(html).toContain(
+      '<meta property="og:title" content="Pulse · 每天一份中文 GitHub 热榜简报">',
+    );
+    expect(html).toContain(
+      '<meta property="og:url" content="https://ghtrending.cyou/api/join">',
+    );
+    expect(html).toContain(
+      '<meta property="og:image" content="https://ghtrending.cyou/docs/assets/icon-512.png">',
+    );
+    // 微信内置浏览器可能忽略 og：正文首图才是朋友圈封面的兜底
+    expect(html).toContain(
+      '<img class="buddy" src="https://ghtrending.cyou/docs/assets/icon-512.png"',
+    );
+  });
+  it('没有站点地址时只输出文字元信息，不写相对/假图片地址', () => {
+    const html = renderJoinPage({ accepting: true, emailReady: true, appName: 'Pulse' });
+    expect(html).toContain('<meta name="description"');
+    expect(html).toContain('<meta property="og:title"');
+    expect(html).not.toContain('property="og:image"');
+    expect(html).not.toContain('<img class="buddy"');
+  });
 
   it('uses the brand accent for the primary CTA（防止再次写死绿色）', () => {
     const html = renderJoinPage({
@@ -236,6 +266,14 @@ describe('GET /api/join', () => {
     await handler({ method: 'GET' }, res);
     expect(res.headers['cache-control']).toContain('public');
     expect(res.headers['cache-control']).toContain('s-maxage=60');
+  });
+  it('uses the request host for the share image when no site env is available', async () => {
+    const res = mockRes();
+    await handler({ method: 'GET', headers: { host: 'ghtrending.cyou' } }, res);
+    // env 完整时可能走 PUBLIC_BASE_URL；只要图片是绝对地址即可
+    expect(res.body).toMatch(
+      /property="og:image" content="https?:\/\/[^"]+\/docs\/assets\/icon-512\.png"/,
+    );
   });
 
   it('degrades to the admin-link copy when no QR is available', async () => {

@@ -235,15 +235,15 @@ vi.mock('../src/agent/weekly-review', () => ({
   pushWeeklyReviews: weeklyMock.pushWeeklyReviews,
 }));
 
-const weeklyOpportunitiesMock = vi.hoisted(() => ({
-  pushWeeklyOpportunities: vi.fn(async () => ({
-    sent: 0,
+const prewarmMock = vi.hoisted(() => ({
+  prewarmDigests: vi.fn(async () => ({
+    users: 0,
+    opportunities: 0,
     skipped: 0,
-    failed: 0,
   })),
 }));
-vi.mock('../src/agent/weekly-opportunities', () => ({
-  pushWeeklyOpportunities: weeklyOpportunitiesMock.pushWeeklyOpportunities,
+vi.mock('../src/agent/prewarm', () => ({
+  prewarmDigests: prewarmMock.prewarmDigests,
 }));
 
 const trackingMock = vi.hoisted(() => ({
@@ -1039,6 +1039,72 @@ describe('buildDigestNewsFromSnapshot — news 卡片', () => {
     expect(articles).toHaveLength(8);
     expect(articles[7].title).toContain('打开完整面板');
   });
+
+  it('机会条数按用户设置截断：1 条机会 → 6 条热榜 + 入口', async () => {
+    const items = Array.from({ length: 10 }, (_, i) =>
+      makeSnapshotItem(`s/${i}`, { starsDelta: 1000 - i }),
+    );
+    const opportunities = ['opp/a', 'opp/b', 'opp/c'].map((fullName) => ({
+      fullName,
+      description: `${fullName} 描述`,
+      stars: 100,
+      htmlUrl: `https://github.com/${fullName}`,
+    }));
+
+    const { articles, entries } = await buildDigestNewsFromSnapshot(
+      makeSub({
+        preferences: {
+          languages: [],
+          keywords: [],
+          digestCount: 20,
+          opportunityCount: 1,
+        },
+      }),
+      { date: '2026-10-28', dataDate: null, abstract: null, items },
+      {
+        personalized: {
+          opportunities,
+          panelUrl: 'https://ghtrending.cyou/api/panel?view=mobile&t=tok',
+        },
+      },
+    );
+
+    expect(entries[0]?.fullName).toBe('opp/a');
+    expect(entries).toHaveLength(7); // 1 机会 + 6 热榜
+    expect(entries.some((entry) => entry.fullName === 'opp/b')).toBe(false);
+    expect(articles).toHaveLength(8); // + 末尾入口
+  });
+
+  it('机会条数 0 → 不出现任何机会，热榜补到 7 条', async () => {
+    const items = Array.from({ length: 10 }, (_, i) =>
+      makeSnapshotItem(`s/${i}`, { starsDelta: 1000 - i }),
+    );
+
+    const { articles, entries } = await buildDigestNewsFromSnapshot(
+      makeSub({
+        preferences: {
+          languages: [],
+          keywords: [],
+          digestCount: 20,
+          opportunityCount: 0,
+        },
+      }),
+      { date: '2026-10-28', dataDate: null, abstract: null, items },
+      {
+        personalized: {
+          opportunities: [
+            { fullName: 'opp/a', description: '机会 A', stars: 100,
+              htmlUrl: 'https://github.com/opp/a' },
+          ],
+          panelUrl: 'https://ghtrending.cyou/api/panel?view=mobile&t=tok',
+        },
+      },
+    );
+
+    expect(entries.every((entry) => !entry.fullName.startsWith('opp/'))).toBe(true);
+    expect(entries).toHaveLength(7);
+    expect(articles).toHaveLength(8);
+  });
 });
 
 describe('pushDigests — news 主格式与纯文本兜底', () => {
@@ -1696,7 +1762,10 @@ describe('pushDigests — 推送时间/间隔门控与抢占', () => {
       );
       dbMock.executeRows.push(makeEntry('a/one'));
 
-      const result = await pushDigests(new Date('2026-10-22T16:05:00Z')); // 北京 10-23 00:05
+      // 只看「日历日」间隔：推送时间门控另行测试（00:00 已不在可选范围内）。
+      const result = await pushDigests(new Date('2026-10-22T16:05:00Z'), {
+        ignorePushTime: true,
+      }); // 北京 10-23 00:05
 
       expect(result).toEqual({ sent: 1, skipped: 0, failed: 0 });
     });
@@ -1879,10 +1948,10 @@ describe('api/cron-push-digest — CRON_SECRET 校验', () => {
       email: { sent: 0, skipped: 0, failed: 0 },
       weekly: { sent: 0, skipped: 0, failed: 0 },
       tracking: { sent: 0, skipped: 0, failed: 0, checked: 0 },
+      prewarm: { users: 0, opportunities: 0, skipped: 0 },
       dueState: 'miss',
       dueWindow: true,
       dueChecked: true,
-      opportunities: { sent: 0, skipped: 0, failed: 0 },
     });
     expect(res.headers['content-type']).toContain('application/json');
     expect(apiMock.sendWeComText).toHaveBeenCalledTimes(2);

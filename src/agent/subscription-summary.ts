@@ -39,7 +39,7 @@ export function formatSubscriptionSummary(
     '你的订阅：',
     active ? '· 状态：已开通每日简报' : '· 状态：已退订（发「订阅 <偏好>」可恢复）',
     timeLine,
-    `· 条数：每次最多 ${normalized.digestCount} 条`,
+    `· 条数：热榜 ${normalized.digestCount} 条 · 机会 ${normalized.opportunityCount} 条（一条消息最多 8 条，含 1 个面板入口）`,
     keywords.length > 0
       ? `· 偏好关键词：${keywords.join('、')}`
       : '· 偏好关键词：未设置（按全站热榜推荐）',
@@ -50,6 +50,6 @@ export function formatSubscriptionSummary(
   if (languages.length > 0) {
     lines.push(`· 语言过滤：${languages.join('、')}`);
   }
-  lines.push('💡 改关键词发「订阅 <偏好>」；改条数/时间发「条数 N」「每天 H 点」');
+  lines.push('💡 改关键词发「订阅 <偏好>」；改热榜条数发「条数 N」；改时间发「每天 H 点」；机会条数在面板「我的」里调');
   return lines.join('\n');
 }

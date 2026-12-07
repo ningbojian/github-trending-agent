@@ -1,5 +1,6 @@
 import { eq, like } from 'drizzle-orm';
 import { db } from '../db/client.js';
+import { escapeLike } from '../db/like.js';
 import { kvCache } from '../db/schema.js';
 import { shanghaiToday } from './time.js';
 
@@ -114,7 +115,7 @@ export async function readSentDigests(
     const rows = await db()
       .select({ key: kvCache.key, value: kvCache.value, expiresAt: kvCache.expiresAt })
       .from(kvCache)
-      .where(like(kvCache.key, `${prefix}%`));
+      .where(like(kvCache.key, `${escapeLike(prefix)}%`));
     const result: SentDigest[] = [];
     for (const row of rows) {
       const expiresAt =

@@ -391,6 +391,9 @@ describe('handleSubscribe（订阅 <偏好> → 写 preferences）', () => {
     expect(content).toContain('已订阅');
     expect(content).toContain('python');
     expect(content).toContain('AI / Agent');
+    // 必须说清「热榜即时、机会明天」：只写明天会让今天的筛选变化显得像 bug。
+    expect(content).toContain('热榜即时按新偏好调整');
+    expect(content).toContain('明天的机会按关注方向与收藏生成');
   });
 
   it('退订后再订阅（active=false + 旧偏好）→ 同时写 preferences 与 active: true，恢复每日简报', async () => {
@@ -416,6 +419,9 @@ describe('handleSubscribe（订阅 <偏好> → 写 preferences）', () => {
     expect(content).toContain('已订阅');
     expect(content).toContain('python');
     expect(content).toContain('AI / Agent');
+    // 必须说清「热榜即时、机会明天」：只写明天会让今天的筛选变化显得像 bug。
+    expect(content).toContain('热榜即时按新偏好调整');
+    expect(content).toContain('明天的机会按关注方向与收藏生成');
   });
 
   it('分隔符规则：中英文逗号、顿号、空格混合 + 多余空白 → 全部拆分并 trim', async () => {
@@ -710,7 +716,7 @@ describe('handleDigestCount（条数 N → 简报条数自定义）', () => {
     });
     expect(apiMock.sendWeComText).toHaveBeenCalledWith(
       'alice',
-      '✅ 每日简报条数已设为 7（1–8）',
+      '✅ 热榜条数已设为 7（1–8；机会条数在面板设 0–3，一条消息最多 8 条）',
     );
   });
 
@@ -730,7 +736,7 @@ describe('handleDigestCount（条数 N → 简报条数自定义）', () => {
     });
     expect(apiMock.sendWeComText).toHaveBeenCalledWith(
       'alice',
-      '✅ 每日简报条数已设为 5（1–8）',
+      '✅ 热榜条数已设为 5（1–8；机会条数在面板设 0–3，一条消息最多 8 条）',
     );
   });
 
@@ -762,7 +768,7 @@ describe('handleDigestCount（条数 N → 简报条数自定义）', () => {
     });
     expect(apiMock.sendWeComText).toHaveBeenCalledWith(
       'alice',
-      '✅ 每日简报条数已设为 5（1–8）',
+      '✅ 热榜条数已设为 5（1–8；机会条数在面板设 0–3，一条消息最多 8 条）',
     );
   });
 
@@ -1019,12 +1025,13 @@ describe('HELP_MESSAGE —— 口味反馈', () => {
 });
 
 describe('HELP_MESSAGE —— 推送时间与推送间隔', () => {
-  it('含「推送时间」行（注明北京时间与示例）', () => {
+  it('含「推送时间」行（注明北京时间、整点 / 半点与范围）', () => {
     const line = HELP_MESSAGE.split('\n').find((l) => l.includes('推送时间'));
     expect(line).toBeDefined();
     expect(line).toContain('北京时间');
-    expect(line).toContain('每天');
-    expect(line).toContain('HH:MM');
+    expect(line).toContain('整点');
+    expect(line).toContain('半点');
+    expect(line).toContain('09:00');
   });
 
   it('含「推送间隔」行（注明 1–30 天范围与示例）', () => {
@@ -1054,6 +1061,7 @@ describe('HELP_MESSAGE —— 推送时间与推送间隔', () => {
       l.includes('条数：'),
     );
     expect(countLine).toBeDefined();
-    expect(countLine).toContain('简报');
+    expect(countLine).toContain('热榜');
+    expect(countLine).toContain('机会');
   });
 });

@@ -58,9 +58,9 @@ export const BRAND = {
     growthBg: '#dafbe1',
   },
   fontFamily:
-    '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif',
+    "-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif",
   monoFontFamily:
-    'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace',
+    "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace",
   maxWidth: 640,
   /**
    * 深色玻璃主题：所有网页（面板、join、订阅、邮箱设置、metrics、trace、OAuth）

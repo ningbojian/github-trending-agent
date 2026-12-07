@@ -7,7 +7,7 @@ import { getDailySnapshot } from '../src/agent/digest-snapshot.js';
 import { getDailyObservations } from '../src/agent/observation.js';
 import { pushTrackedChanges } from '../src/agent/tracking-check.js';
 import { pushWeeklyReviews } from '../src/agent/weekly-review.js';
-import { pushWeeklyOpportunities } from '../src/agent/weekly-opportunities.js';
+import { prewarmDigests } from '../src/agent/prewarm.js';
 import { pushEmailDigests } from '../src/email/push.js';
 import { resolveBaseUrl } from '../src/email/tokens.js';
 import { getWeComMemberCount } from '../src/wecom/capacity.js';
@@ -117,6 +117,28 @@ export default async function handler(
     return;
   }
 
+  // 预热：每日管线落库后调用（scope=all），把当天快照与每人的机会提前算好，
+  // 到点只做发送——否则 10:00 的推送会因现算联想拖到 10:04。
+  if (task === 'prewarm') {
+    try {
+      const rawScope = Array.isArray(req.query?.scope)
+        ? req.query.scope[0]
+        : req.query?.scope;
+      const scope = rawScope === 'all' ? 'all' : 'upcoming';
+      const result = await prewarmDigests({
+        scope,
+        // 管线预热是这一趟的主任务，尽量把函数时限用满；tick 兜底只给 120s，
+        // 而且再扣掉本轮发送已用掉的时间。
+        budgetMs: scope === 'all' ? 240_000 : 120_000,
+      });
+      sendJson(res, 200, { ok: true, scope, ...result });
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      sendJson(res, 500, { ok: false, error: detail });
+    }
+    return;
+  }
+
   const startedAt = Date.now();
   try {
     const now = new Date();
@@ -130,8 +152,23 @@ export default async function handler(
     // 安静的缓存命中 tick 不再为了心跳额外唤醒 Neon。
     const shouldHeartbeat =
       gates.heartbeat && (probe.checked || gates.tracking || gates.weekly);
+    // 每个 tick 顺手预热「下一个半点」要发的人（见下方说明）。放在所有发送之后跑，
+    // 再慢也不能挡住当天已经到点的人。
+    const prewarmUpcoming = async () => {
+      try {
+        return await prewarmDigests({
+          scope: 'upcoming',
+          // 发送是这一趟的主任务：预热只能用剩下的时间，别把函数拖过时限。
+          budgetMs: Math.max(20_000, Math.min(120_000, 285_000 - (Date.now() - startedAt))),
+        });
+      } catch (err) {
+        console.error('[cron] prewarm failed:', err);
+        return { users: 0, opportunities: 0, skipped: 0 };
+      }
+    };
 
     if (!due && !gates.tracking && !gates.weekly && !shouldHeartbeat) {
+      const prewarm = await prewarmUpcoming();
       sendJson(res, 200, {
         sent: 0,
         skipped: 0,
@@ -139,6 +176,7 @@ export default async function handler(
         email: { sent: 0, skipped: 0, failed: 0 },
         weekly: { sent: 0, skipped: 0, failed: 0 },
         tracking: { sent: 0, skipped: 0, failed: 0, checked: 0 },
+        prewarm,
         dueState: probe.cache,
         dueWindow: probe.window,
         dueChecked: probe.checked,
@@ -192,15 +230,9 @@ export default async function handler(
       await refreshDueState(now);
     }
     // 每周复盘：只在周一 10:00–12:00 跑；函数自身仍按「本周未发」幂等。
+    // 周一的「机会」不再单独推送——已经并进当天那一张简报，微信每天只发一条。
     const weekly = gates.weekly
       ? await pushWeeklyReviews()
-      : { sent: 0, skipped: 0, failed: 0 };
-    // 周一机会推送：同一 weekly gate；池空/关闭偏好/今天已发都会跳过。
-    const opportunities = gates.weekly
-      ? await pushWeeklyOpportunities(now).catch((err: unknown) => {
-          console.error('[cron] weekly opportunities failed:', err);
-          return { sent: 0, skipped: 0, failed: 0 };
-        })
       : { sent: 0, skipped: 0, failed: 0 };
     // heartbeat 只在已经查过库的 tick 写；cache 字段供每日 CU 监测看命中率。
     if (shouldHeartbeat) {
@@ -215,16 +247,20 @@ export default async function handler(
         wecom,
         email,
         weekly,
-        opportunities,
         tracking,
       });
     }
+    // 预热下一个半点：每日管线 08:45 的 scope=all 已经覆盖大多数人；
+    // 这里兜底「新订阅 / 间隔刚好到期 / 换推送时间 / 管线预热失败或超预算」，
+    // 让下一个到点仍然只做发送。口味改动不会让当天缓存失效（次日生效），
+    // 所以「改口味后重新生成」不在这里发生——那正是要避免的临推送现算。
+    const prewarm = await prewarmUpcoming();
     sendJson(res, 200, {
       ...wecom,
       email,
       weekly,
-      opportunities,
       tracking,
+      prewarm,
       dueState: probe.cache,
       dueWindow: probe.window,
       dueChecked: probe.checked,

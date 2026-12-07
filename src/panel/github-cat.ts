@@ -58,11 +58,11 @@ export const GHCAT_CSS = `
   .ghcat-foot a{display:inline-block;line-height:0;image-rendering:pixelated;}
 `;
 
-/** 邮件用：末尾页脚（仅静态像素猫，内联样式），点击跳仓库。 */
+/** 邮件用：末尾页脚（仅静态像素猫，内联样式），点击跳仓库。16px = 1:1 像素网格，12px 会被缩放糊掉。 */
 export function githubCatFooterEmail(muted: string): string {
   return `<tr><td align="center" style="padding:14px 20px 8px;border-top:1px solid ${muted};">
     <a href="${escapeHtml(BRAND.repoUrl)}" target="_self" aria-label="GitHub 仓库" style="display:inline-block;line-height:0;">
-      ${githubCatSvg(12)}
+      ${githubCatSvg(16)}
     </a>
   </td></tr>`;
 }

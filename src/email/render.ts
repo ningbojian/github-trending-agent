@@ -10,13 +10,13 @@ import {
 } from '../opportunities/format.js';
 
 /**
- * 品牌化每日简报邮件：内联样式 + table 布局 + 无外链图片/追踪像素。
+ * 品牌化邮件：内联样式 + table 布局 + 无外链图片/追踪像素。
  * 邮件展示订阅者条数设置内的全部条目（不套用企微的 1900 字节截断）。
  *
- * 视觉：浅灰纸面（浅灰底 + 同色系页眉 + 近黑正文 + 克制蓝强调），接近 ChatGPT 邮件的克制感。
- * 网页面板仍是深墨主题，这里刻意分开——邮件客户端普遍浅底，深色块在收件箱里突兀。
- * 邮件客户端不支持半透明与毛玻璃，所以全部用**实色**。声明 `color-scheme: light only`，
- * 避免系统深色模式把白底翻黑、导致近黑正文看不见。
+ * 视觉：每日简报用**像素风**（PIXEL：暖米纸面 + 深蓝墨线 + Win95 浅蓝标题栏，
+ * 硬边框、等宽大写标签、色块印章）——邮件客户端没有像素字体，靠表格与色块实现。
+ * 确认信 / 管理信仍用下面的克制浅灰实色板（EMAIL），不跟着改。
+ * 声明 `color-scheme: light only`，避免系统深色模式把纸面翻黑、墨色正文看不见。
  */
 
 /**
@@ -49,14 +49,52 @@ const EMAIL = {
   abstractText: '#3F3F46',
 } as const;
 
+/**
+ * 像素风邮件配色：暖米纸面 + 深蓝墨线 + Win95 浅蓝标题栏。
+ *
+ * 邮件客户端没有像素字体可用（外链字体被 Gmail 剥离、本地像素字体不保证存在），
+ * 所以「像素感」靠硬边框、无圆角、等宽大写标签、色块印章和虚线分隔来做，
+ * 不依赖任何图片或字体文件。确认信/管理信仍走上面的克制浅色板。
+ */
+const PIXEL = {
+  /** 桌面底色：比纸面深一档，让「窗口」浮出来。 */
+  desk: '#F1E8D4',
+  paper: '#FBF4E4',
+  ink: '#1E2A44',
+  inkSoft: '#4A5570',
+  muted: '#7A7566',
+  dashed: '#C9BFA8',
+  titleBar: '#BFE3EC',
+  orange: '#D9552C',
+  yellow: '#E8B33B',
+  blue: '#3E7FA6',
+  pinkBg: '#F7E3E4',
+  pinkBar: '#F3D3D6',
+  pinkInk: '#A33A46',
+  // Courier New 没有中文字形；后面补无衬线中文，避免 Windows 客户端把「今日机会」
+  // 回退成宋体、跟等宽英文混成两种字体。字体名一律用单引号，别写双引号。
+  mono: "'Courier New', Courier, 'Microsoft YaHei', 'PingFang SC', monospace",
+} as const;
+
+/** 常见语言 → 角标（短、可大写、带色，但都保持深色墨线）。 */
+const LANGUAGE_STAMPS: Record<string, { label: string; bg: string; ink: string }> = {
+  typescript: { label: 'TS', bg: '#E3EEF9', ink: '#2F5D8A' },
+  javascript: { label: 'JS', bg: '#FAF2D2', ink: '#8A6A1F' },
+  python: { label: 'PY', bg: '#E6F0D8', ink: '#4F6B2A' },
+  rust: { label: 'RS', bg: '#F6E0D4', ink: '#9C4A2A' },
+  go: { label: 'GO', bg: '#DDF0F2', ink: '#2A6B70' },
+  java: { label: 'JV', bg: '#F3E0DC', ink: '#8A3B2A' },
+  'c++': { label: 'C++', bg: '#E8E1F2', ink: '#5A3F8A' },
+  ruby: { label: 'RB', bg: '#F6DCDC', ink: '#8A2F3A' },
+  php: { label: 'PHP', bg: '#E9E4F2', ink: '#4A3F7A' },
+};
+
 export interface DigestEmailInput {
   date: string;
   /** 北京时间整点（HH:MM）。 */
   pushTime: string;
   abstract: string | null;
   items: DigestSnapshotItem[];
-  /** 当日候选池大小（筛出前）；用来解释「为什么只有这几条」。 */
-  poolSize?: number;
   /** 站点根地址（无尾斜杠），用于设置/退订链接。 */
   baseUrl: string;
   unsubToken: string;
@@ -94,7 +132,39 @@ function unsubscribeUrl(baseUrl: string, unsubToken: string): string {
   return `${baseUrl.replace(/\/+$/, '')}/api/email-unsubscribe?t=${encodeURIComponent(unsubToken)}`;
 }
 
-/** 单条紧凑行：序号 + 仓库 + 星标/涨幅，最多两行简介；不再用卡片/涨幅条。 */
+/**
+ * 等宽小印章：语言 / NEW / GOOD FIRST 共用。
+ * 边框、底色、内边距都放在 td 上：Outlook 的 Word 引擎认 cell 的 border/bgcolor，
+ * 对 table 上的 CSS 边框与 background 支持不稳。
+ */
+function pixelStamp(label: string, bg: string, ink: string): string {
+  return `<table role="presentation" cellpadding="0" cellspacing="0">
+  <tr><td bgcolor="${bg}" style="border:1px solid ${ink};background:${bg};padding:1px 5px;font-family:${PIXEL.mono};font-size:9px;font-weight:700;letter-spacing:.5px;line-height:1.2;color:${ink};white-space:nowrap;">${escapeHtml(label)}</td></tr>
+</table>`;
+}
+
+/** 排行小方框：像素窗口里的序号徽章。 */
+function pixelRank(index: number): string {
+  return `<table role="presentation" cellpadding="0" cellspacing="0">
+  <tr><td width="16" height="16" align="center" valign="middle" bgcolor="${PIXEL.paper}" style="width:16px;height:16px;border:1px solid ${PIXEL.ink};background:${PIXEL.paper};font-family:${PIXEL.mono};font-size:9px;font-weight:700;line-height:16px;color:${PIXEL.ink};">${index}</td></tr>
+</table>`;
+}
+
+function languageStamp(
+  language: string | null | undefined,
+): { label: string; bg: string; ink: string } | null {
+  const key = (language ?? '').trim().toLowerCase();
+  if (key === '') return null;
+  return (
+    LANGUAGE_STAMPS[key] ?? {
+      label: key.slice(0, 4).toUpperCase(),
+      bg: '#EFE7D6',
+      ink: PIXEL.inkSoft,
+    }
+  );
+}
+
+/** 单条紧凑行：序号方框 + 语言印章 + 仓库名 / 星标涨幅 / 两句简介 + 适合谁。 */
 function renderItemHtml(
   index: number,
   item: DigestSnapshotItem,
@@ -104,34 +174,61 @@ function renderItemHtml(
   // 邮件正文和面板共用两句推荐；旧快照只有 28 字 summary 时照样能发。
   const summary = item.long?.trim() || item.summary?.trim();
   const fit = item.fit?.trim();
-  const meta = [
-    `★ ${formatNumber(item.stars)}`,
-    item.starsDelta > 0 ? `+${formatNumber(item.starsDelta)}` : null,
-    item.isNew ? '新' : null,
-  ]
-    .filter((part): part is string => part !== null)
-    .join(' · ');
+  const stamp = languageStamp(item.language);
+  const newStamp = item.isNew
+    ? `<div style="margin-top:3px;">${pixelStamp('NEW', PIXEL.pinkBg, PIXEL.pinkInk)}</div>`
+    : '';
   return `<tr>
-  <td style="padding:8px 0;${last ? '' : `border-bottom:1px solid ${EMAIL.divider};`}">
-    <div style="font-size:13px;line-height:1.5;">
-      <span style="color:${EMAIL.faint};">${index}.</span>
-      <a href="${escapeHtml(url)}" style="color:${EMAIL.accent};text-decoration:none;font-family:${BRAND.monoFontFamily};font-size:13px;font-weight:600;">${escapeHtml(item.fullName)}</a>
-      <span style="color:${EMAIL.muted};font-size:11px;"> ${meta}</span>
-    </div>
-    ${summary ? `<div style="margin-top:2px;font-size:12px;line-height:1.55;color:${EMAIL.summary};">${escapeHtml(summary)}</div>` : ''}
-    ${fit ? `<div style="margin-top:2px;font-size:11px;line-height:1.5;color:${EMAIL.muted};">适合：${escapeHtml(fit)}</div>` : ''}
+  <td style="padding:11px 0;${last ? '' : `border-bottom:1px dashed ${PIXEL.dashed};`}">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+      <tr>
+        <td width="24" valign="top" style="width:24px;padding:1px 0 0;">${pixelRank(index)}</td>
+        <td width="${stamp === null ? 4 : 44}" valign="top" style="width:${stamp === null ? 4 : 44}px;padding:1px 6px 0 0;">${stamp === null ? '' : pixelStamp(stamp.label, stamp.bg, stamp.ink)}</td>
+        <td valign="top" style="font-size:13px;line-height:1.5;">
+          <a href="${escapeHtml(url)}" style="font-family:${PIXEL.mono};font-size:13px;font-weight:700;color:${PIXEL.ink};text-decoration:none;">${escapeHtml(item.fullName)}</a>
+          ${summary === undefined ? '' : `<div style="margin-top:3px;font-size:12px;line-height:1.7;color:${PIXEL.inkSoft};">${escapeHtml(summary)}</div>`}
+          ${fit === undefined ? '' : `<div style="margin-top:2px;font-size:11px;color:${PIXEL.muted};">适合：${escapeHtml(fit)}</div>`}
+        </td>
+        <td align="right" valign="top" style="padding-left:8px;white-space:nowrap;font-family:${PIXEL.mono};font-size:10px;line-height:1.5;color:${PIXEL.ink};">
+          <div>★ ${formatNumber(item.stars)}</div>
+          ${item.starsDelta > 0 ? `<div style="color:${PIXEL.orange};">+${formatNumber(item.starsDelta)}</div>` : ''}
+          ${newStamp}
+        </td>
+      </tr>
+    </table>
   </td>
 </tr>`;
 }
 
+/** 机会标签：优先反映 issue 自带标签，其次按类型兜底。 */
+function opportunityStamp(item: OpportunityItem): { label: string; bg: string; ink: string } {
+  const labels = (item.labels ?? []).map((label) => label.toLowerCase());
+  if (labels.includes('good first issue')) {
+    return { label: 'GOOD FIRST', bg: '#F6E3CE', ink: '#9C5A2A' };
+  }
+  if (labels.includes('help wanted')) {
+    return { label: 'HELP WANTED', bg: '#F6D5D5', ink: PIXEL.pinkInk };
+  }
+  if (item.kind === 'contribute') {
+    return { label: 'CONTRIBUTE', bg: '#E3EEF9', ink: '#2F5D8A' };
+  }
+  return { label: 'ISSUE', bg: '#EFE7D6', ink: PIXEL.inkSoft };
+}
+
 /** 渲染邮件（HTML + 纯文本双版本）。 */
 export function renderDigestEmail(input: DigestEmailInput): RenderedEmail {
-  const { date, pushTime, abstract, items, baseUrl, unsubToken, poolSize, opportunities } = input;
+  const { date, pushTime, abstract, items, baseUrl, unsubToken, opportunities } = input;
   const subject = emailSubject(date, (opportunities?.length ?? 0) > 0);
   const settings = settingsUrl(baseUrl, unsubToken);
   const unsubscribe = unsubscribeUrl(baseUrl, unsubToken);
 
   const opportunityCount = opportunities?.length ?? 0;
+  const opportunityTag =
+    opportunityCount === 1
+      ? 'ONE ISSUE WORTH A LOOK'
+      : opportunityCount === 2
+        ? 'TWO ISSUES WORTH A LOOK'
+        : 'THREE ISSUES WORTH A LOOK';
   const preheaderText =
     items.length > 0
       ? `今天 ${items.length} 个项目${opportunityCount > 0 ? ` · ${opportunityCount} 个机会` : ''}：${items.slice(0, 3).map((item) => item.fullName).join('、')}`
@@ -139,19 +236,36 @@ export function renderDigestEmail(input: DigestEmailInput): RenderedEmail {
 
   const opportunitySection =
     opportunities && opportunities.length > 0
-      ? `<tr><td style="padding:12px 20px 0;">
-          <div style="border-top:1px solid ${EMAIL.divider};padding-top:10px;">
-            <div style="font-size:12px;font-weight:700;color:${EMAIL.muted};">今日机会</div>
+      ? `<tr><td style="padding:16px 20px 0;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${PIXEL.ink}" style="background:${PIXEL.ink};">
+            <tr><td style="padding:2px;">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${PIXEL.pinkBg}" style="background:${PIXEL.pinkBg};">
+            <tr>
+              <td bgcolor="${PIXEL.pinkBar}" style="background:${PIXEL.pinkBar};border-bottom:2px solid ${PIXEL.ink};padding:6px 10px;font-family:${PIXEL.mono};font-size:9px;font-weight:700;letter-spacing:1px;color:${PIXEL.ink};">今日机会 · ${opportunityTag}</td>
+            </tr>
             ${opportunities
-              .map(
-                (item) => `<div style="margin-top:7px;">
-              <a href="${escapeHtml(item.url)}" style="color:${EMAIL.accent};font-size:13px;font-weight:600;text-decoration:none;">${escapeHtml(opportunityRepoLine(item))}</a>
-              <div style="margin-top:1px;font-size:12px;line-height:1.5;color:${EMAIL.text};">${escapeHtml(opportunityIssueLine(item))}</div>
-              <div style="font-size:11px;line-height:1.5;color:${EMAIL.muted};">${escapeHtml(plainText(item.repo))}，issue ${item.issueNumber}</div>
-            </div>`,
-              )
+              .map((item, index) => {
+                const stamp = opportunityStamp(item);
+                return `<tr>
+              <td style="${index === 0 ? '' : `border-top:1px solid ${PIXEL.ink};`}padding:9px 10px;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                  <tr>
+                    <td width="92" valign="top" style="width:92px;padding-right:8px;border-right:1px solid ${PIXEL.ink};white-space:nowrap;">${pixelStamp(stamp.label, stamp.bg, stamp.ink)}</td>
+                    <td valign="top" style="padding-left:10px;">
+                      <a href="${escapeHtml(item.url)}" style="font-size:12px;font-weight:700;line-height:1.5;color:${PIXEL.ink};text-decoration:none;">${escapeHtml(opportunityRepoLine(item))}</a>
+                      <div style="margin-top:2px;font-size:12px;line-height:1.6;color:${PIXEL.inkSoft};">${escapeHtml(opportunityIssueLine(item))}</div>
+                      <div style="margin-top:1px;font-family:${PIXEL.mono};font-size:10px;line-height:1.5;color:${PIXEL.muted};">${escapeHtml(plainText(item.repo))}</div>
+                    </td>
+                    <td width="44" align="right" valign="top" style="width:44px;padding-left:8px;font-family:${PIXEL.mono};font-size:10px;line-height:1.5;color:${PIXEL.muted};white-space:nowrap;">#${escapeHtml(String(item.issueNumber))}</td>
+                  </tr>
+                </table>
+              </td>
+            </tr>`;
+              })
               .join('')}
-          </div>
+          </table>
+            </td></tr>
+          </table>
         </td></tr>`
       : '';
 
@@ -164,56 +278,85 @@ export function renderDigestEmail(input: DigestEmailInput): RenderedEmail {
 <meta name="supported-color-schemes" content="light only">
 <title>${escapeHtml(subject)}</title>
 </head>
-<body bgcolor="${EMAIL.page}" style="margin:0;padding:0;background:${EMAIL.page};color:${EMAIL.text};font-family:${BRAND.fontFamily};-webkit-text-size-adjust:100%;">
+<body bgcolor="${PIXEL.desk}" style="margin:0;padding:0;background:${PIXEL.desk};color:${PIXEL.ink};font-family:${escapeHtml(BRAND.fontFamily)};-webkit-text-size-adjust:100%;">
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;">${escapeHtml(preheaderText)}</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${EMAIL.page}" style="background:${EMAIL.page};padding:16px 10px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${PIXEL.desk}" style="background:${PIXEL.desk};">
   <tr>
-    <td align="center">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:${BRAND.maxWidth}px;background:${EMAIL.card};border:1px solid ${EMAIL.cardBorder};border-radius:12px;">
+    <td align="center" style="padding:18px 10px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:${BRAND.maxWidth}px;">
         <tr>
-          <td bgcolor="${EMAIL.band}" style="background:${EMAIL.band};border-radius:11px 11px 0 0;padding:14px 20px;">
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+          <td align="left" style="padding:0 0 7px;">
+            <table role="presentation" cellpadding="0" cellspacing="0">
               <tr>
-                <td style="font-size:16px;font-weight:700;letter-spacing:.2px;color:${EMAIL.bandText};white-space:nowrap;">${BRAND.name}</td>
-                <td align="right" style="font-size:12px;color:${EMAIL.bandMuted};white-space:nowrap;">${escapeHtml(date)} · 北京时间 ${escapeHtml(pushTime)}</td>
+                <td width="7" height="7" bgcolor="${PIXEL.orange}" style="width:7px;height:7px;background:${PIXEL.orange};font-size:0;line-height:0;">&nbsp;</td>
+                <td width="8" style="width:8px;font-size:0;line-height:0;">&nbsp;</td>
+                <td width="7" height="7" bgcolor="${PIXEL.yellow}" style="width:7px;height:7px;background:${PIXEL.yellow};font-size:0;line-height:0;">&nbsp;</td>
+                <td width="8" style="width:8px;font-size:0;line-height:0;">&nbsp;</td>
+                <td width="7" height="7" bgcolor="${PIXEL.blue}" style="width:7px;height:7px;background:${PIXEL.blue};font-size:0;line-height:0;">&nbsp;</td>
               </tr>
             </table>
           </td>
         </tr>
+      </table>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${PIXEL.ink}" style="max-width:${BRAND.maxWidth}px;background:${PIXEL.ink};">
         <tr>
-          <td style="padding:10px 20px 0;">
-            <div style="font-size:13px;line-height:1.6;color:${EMAIL.muted};">今天 ${items.length} 个项目${opportunities && opportunities.length > 0 ? ` · ${opportunities.length} 个机会` : ''}${
-              typeof poolSize === 'number' && poolSize > items.length
-                ? `（从 ${poolSize} 个候选里筛出）`
-                : ''
-            }</div>
-            ${
-              abstract
-                ? `<div style="margin-top:6px;font-size:13px;line-height:1.65;color:${EMAIL.abstractText};">${escapeHtml(abstract)}</div>`
-                : ''
-            }
-          </td>
-        </tr>
-        <tr>
-          <td style="padding:6px 20px 0;">
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
-              ${items.map((item, index) => renderItemHtml(index + 1, item, index === items.length - 1)).join('\n')}
+          <td style="padding:2px 6px 6px 2px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${PIXEL.paper}" style="background:${PIXEL.paper};">
+              <tr>
+                <td bgcolor="${PIXEL.titleBar}" style="background:${PIXEL.titleBar};border-bottom:2px solid ${PIXEL.ink};padding:7px 10px;">
+                  <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                    <tr>
+                      <td style="font-family:${PIXEL.mono};font-size:11px;font-weight:700;letter-spacing:2px;color:${PIXEL.ink};white-space:nowrap;">▣&nbsp; PULSE MAIL</td>
+                      <td align="right" style="font-family:${PIXEL.mono};font-size:11px;font-weight:700;letter-spacing:1px;color:${PIXEL.ink};white-space:nowrap;">—&nbsp;&nbsp;□</td>
+                    </tr>
+                  </table>
+                </td>
+              </tr>
+              <tr>
+                <td align="center" style="padding:24px 20px 6px;">
+                  <div style="font-family:${PIXEL.mono};font-size:10px;font-weight:700;letter-spacing:4px;color:${PIXEL.muted};">DAILY GITHUB DIGEST</div>
+                  <div style="margin-top:8px;font-family:${PIXEL.mono};font-size:32px;font-weight:700;letter-spacing:5px;line-height:1.15;color:${PIXEL.ink};">PULSE DAILY</div>
+                  <div style="margin-top:8px;font-size:12px;line-height:1.6;color:${PIXEL.muted};">每天一份中文 GitHub 热榜 · 简介 + 适合谁</div>
+                </td>
+              </tr>
+              <tr>
+                <td style="padding:18px 20px 0;">
+                  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-bottom:2px solid ${PIXEL.ink};">
+                    <tr>
+                      <td style="padding-bottom:6px;font-family:${PIXEL.mono};font-size:10px;font-weight:700;letter-spacing:1px;color:${PIXEL.ink};">TODAY'S PICKS</td>
+                      <td align="right" style="padding-bottom:6px;font-family:${PIXEL.mono};font-size:9px;color:${PIXEL.muted};white-space:nowrap;">${escapeHtml(date)} · 北京时间 ${escapeHtml(pushTime)}</td>
+                    </tr>
+                  </table>
+                </td>
+              </tr>
+              <tr>
+                <td style="padding:10px 20px 0;font-size:12px;line-height:1.7;color:${PIXEL.inkSoft};">
+                  <div>今天 ${items.length} 个项目${opportunityCount > 0 ? ` · ${opportunityCount} 个机会` : ''}</div>
+                  ${abstract ? `<div style="margin-top:4px;">${escapeHtml(abstract)}</div>` : ''}
+                </td>
+              </tr>
+              <tr>
+                <td style="padding:4px 20px 0;">
+                  <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                    ${items.map((item, index) => renderItemHtml(index + 1, item, index === items.length - 1)).join('\n')}
+                  </table>
+                </td>
+              </tr>
+              ${opportunitySection}
+              ${githubCatFooterEmail(PIXEL.ink)}
+              <tr>
+                <td style="padding:14px 20px 18px;border-top:1px dashed ${PIXEL.dashed};color:${PIXEL.muted};font-family:${PIXEL.mono};font-size:10px;line-height:1.7;">
+                  <div>
+                    <a href="${escapeHtml(settings)}" style="color:${PIXEL.ink};text-decoration:underline;">调整设置</a>
+                    &nbsp;·&nbsp;
+                    <a href="${escapeHtml(unsubscribe)}" style="color:${PIXEL.inkSoft};text-decoration:underline;">退订</a>
+                    &nbsp;·&nbsp;
+                    <a href="${BRAND.repoUrl}" style="color:${PIXEL.inkSoft};text-decoration:underline;">GitHub 仓库</a>
+                  </div>
+                  <div style="margin-top:4px;color:${PIXEL.muted};">${BRAND.name} · 非 GitHub 官方产品</div>
+                </td>
+              </tr>
             </table>
-          </td>
-        </tr>
-        ${opportunitySection}
-        ${githubCatFooterEmail(EMAIL.divider)}
-        <tr>
-          <td style="padding:14px 20px 18px;border-top:1px solid ${EMAIL.divider};color:${EMAIL.muted};font-size:11px;line-height:1.6;">
-            <div>数据来源：GitHub Trending（近 7 天）</div>
-            <div style="margin-top:3px;">
-              <a href="${escapeHtml(settings)}" style="color:${EMAIL.accent};text-decoration:none;">调整设置</a>
-              &nbsp;·&nbsp;
-              <a href="${escapeHtml(unsubscribe)}" style="color:${EMAIL.muted};text-decoration:none;">退订</a>
-              &nbsp;·&nbsp;
-              <a href="${BRAND.repoUrl}" style="color:${EMAIL.muted};text-decoration:none;">GitHub 仓库</a>
-            </div>
-            <div style="margin-top:4px;color:${EMAIL.faint};">${BRAND.name} · 非 GitHub 官方产品</div>
           </td>
         </tr>
       </table>
@@ -225,11 +368,7 @@ export function renderDigestEmail(input: DigestEmailInput): RenderedEmail {
 
   const textLines = [
     `${BRAND.name} · ${date} · 北京时间 ${pushTime}`,
-    `今天 ${items.length} 个项目${opportunities && opportunities.length > 0 ? ` · ${opportunities.length} 个机会` : ''}${
-      typeof poolSize === 'number' && poolSize > items.length
-        ? `（从 ${poolSize} 个候选里筛出）`
-        : ''
-    }`,
+    `今天 ${items.length} 个项目${opportunities && opportunities.length > 0 ? ` · ${opportunities.length} 个机会` : ''}`,
     '',
     ...(abstract ? [abstract, ''] : []),
     ...items.flatMap((item, index) => {
@@ -256,7 +395,7 @@ export function renderDigestEmail(input: DigestEmailInput): RenderedEmail {
           ...opportunities.flatMap((item, index) => [
             `${index + 1}. ${opportunityRepoLine(item)}`,
             opportunityIssueLine(item),
-            `${plainText(item.repo)}，issue ${item.issueNumber}`,
+            `${plainText(item.repo)} · #${item.issueNumber}`,
             item.url,
             '',
           ]),
@@ -320,7 +459,7 @@ function renderEmailDocument(input: {
 <meta name="supported-color-schemes" content="light only">
 <title>${escapeHtml(input.title)}</title>
 </head>
-<body bgcolor="${EMAIL.page}" style="margin:0;padding:0;background:${EMAIL.page};color:${EMAIL.text};font-family:${BRAND.fontFamily};-webkit-text-size-adjust:100%;">
+<body bgcolor="${EMAIL.page}" style="margin:0;padding:0;background:${EMAIL.page};color:${EMAIL.text};font-family:${escapeHtml(BRAND.fontFamily)};-webkit-text-size-adjust:100%;">
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;">${escapeHtml(input.preheader)}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" bgcolor="${EMAIL.page}" style="background:${EMAIL.page};padding:16px 10px;">
   <tr>

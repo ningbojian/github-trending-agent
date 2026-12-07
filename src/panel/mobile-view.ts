@@ -36,6 +36,7 @@ import {
   type MobileRepo,
 } from './mobile-data.js';
 import { mobileDocument } from './mobile-shell.js';
+import type { ShareMeta } from './share-meta.js';
 import type { FeedbackKind } from '../agent/taste.js';
 
 /**
@@ -204,6 +205,19 @@ function repoCard(
   </div>`;
 }
 
+/**
+ * 金币奖品占位：先把位置占住（第三张），但不泄露是哪家。
+ *
+ * 之前是直接把奖品从列表里抽走，用户会看到「说找了三个，怎么只有两个」。
+ * 现在奖品仍占一个卡位，只是内容锁着；揭晓后服务端按正常卡片重新渲染。
+ */
+function lockedPrizeCard(): string {
+  return `<div class="card locked" role="note" aria-label="金币奖励，接住金币后揭晓">
+    <span class="lk-ico">${pixelIcon('coin', 20)}</span>
+    <span class="lk-txt"><b>金币奖励</b>接住金币后揭晓 · 多一个机会</span>
+  </div>`;
+}
+
 /** 前面的照常显示，其余折进一个可展开块（不用二次请求，纯前端展开）。 */
 function folded(cards: string[], head: number, foldId: string): string {
   if (cards.length <= head) return cards.join('');
@@ -268,10 +282,10 @@ function oppPane(
       <div class="coinfield" id="coinfield">
         <span class="coin-cloud a"></span><span class="coin-cloud b"></span>
         <span class="coin-bush a"></span><span class="coin-bush b"></span>
-        ${pixelIcon('farmer', 28).replace('<svg', '<svg class="coin-player"')}
+        ${pixelIcon('person', 36).replace('<svg', '<svg class="coin-player"')}
         <span class="coin roam" id="coin">${pixelIcon('coin', 18)}</span>
       </div>
-      <div class="coin-win" id="coin-win" hidden>叮！多了一个机会项目 ✦</div>
+      <div class="coin-win" id="coin-win" hidden>叮！解锁了金币里的机会 ✦</div>
       <div class="reveal" id="coin-reveal">
         <div class="list">${repoCard(
           {
@@ -308,7 +322,7 @@ function oppPane(
         <div class="grow-stage" id="grow-stage">
           <span class="tuft x"></span><span class="tuft y"></span>
           <div class="pw"><div class="pz old"></div><div class="pz new" id="grow-plant">${plantIcon(gv.level, 2)}</div></div>
-          <div class="grow-farmer">${pixelIcon('farmer', 24)}</div>
+          <div class="grow-buddy">${pixelIcon('person', 27)}</div>
         </div>
         <div class="grow-info">
           <div class="grow-bar${gv.pct === 100 ? ' full' : ''}"><i style="width:${gv.pct}%"></i></div>
@@ -396,13 +410,29 @@ function opportunityScript(token: string, userName: string, lock: string): strin
       if(entered||!pendingGrowth) return;
       entered=true; enterGrowth(pendingGrowth);
     }
-    function claim(){
-      var body=new URLSearchParams(); body.set('repo',USER); body.set('lock',LOCK);
+    function claim(repo, keptLock, tries){
+      var body=new URLSearchParams(); body.set('repo',repo); body.set('lock',keptLock);
       fetch('/api/panel?view=mobile&action=claim&t='+TOKEN,{
-        method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:body
-      }).then(function(r){return r.json();}).then(function(j){
-        if(j&&j.growth){ pendingGrowth=j.growth; setTimeout(flush, 3200); }
-      }).catch(function(){});
+        method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:body,
+        // 揭晓后用户可能马上切走/关页：keepalive 让请求继续发完。
+        keepalive:true
+      }).then(function(r){
+        return r.json().then(function(j){ return {j:j,status:r.status}; });
+      }).then(function(res){
+        // 锁定凭证过期/被篡改：重试和补交都没意义，直接清掉待领。
+        if(res.status===400||res.status===403){
+          try{localStorage.removeItem('pulse_opp_pending');}catch(e){}
+          return;
+        }
+        if(!res.j||!res.j.ok) throw new Error('claim failed');
+        try{localStorage.removeItem('pulse_opp_pending');}catch(e){}
+        if(res.j.growth){ pendingGrowth=res.j.growth; setTimeout(flush, 3200); }
+      }).catch(function(){
+        // 没落库就不能当领到：记下待领，下次打开补交；本次最多再试两次。
+        // 否则服务端仍认为未领，下一次渲染又会把奖品藏起来——用户会以为它消失了。
+        try{localStorage.setItem('pulse_opp_pending',JSON.stringify({repo:repo,lock:keptLock}));}catch(e){}
+        if(tries<2) setTimeout(function(){ claim(repo,keptLock,tries+1); },700);
+      });
     }
     function checkCatch(){
       var c=coin.getBoundingClientRect(), p=player.getBoundingClientRect();
@@ -413,10 +443,10 @@ function opportunityScript(token: string, userName: string, lock: string): strin
       // **第一个就解锁**：奖励不该被游戏挡住。后面两个纯粹是手痒，接不接都行。
       if(combo===1){
         reveal.classList.add('on');
-        claim();
+        claim(USER,LOCK,0);
       }
       win.hidden=false;
-      win.textContent=combo===1?'叮！多了一个机会项目 ✦':'连击 ×'+combo+' ✦';
+      win.textContent=combo===1?'叮！解锁了金币里的机会 ✦':'连击 ×'+combo+' ✦';
       if(combo<TOTAL){
         setTimeout(spawnCoin, 420);
       } else {
@@ -440,6 +470,11 @@ function opportunityScript(token: string, userName: string, lock: string): strin
     }
     field.addEventListener('click',onTap);
     field.addEventListener('touchstart',onTap,{passive:true});
+    // 上次揭晓后没来得及落库（关页/断网）：这次打开补交，避免奖品「又回去了」。
+    try{
+      var pend=JSON.parse(localStorage.getItem('pulse_opp_pending')||'null');
+      if(pend&&pend.repo&&pend.lock) claim(pend.repo,pend.lock,1);
+    }catch(e){}
   }
 
   // ---- 成长卡（和金币同一块，靠 data-mode 切） ----
@@ -568,10 +603,13 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
 
   // 首屏顶金币：窗口内归档里挑一个未领的项目（服务端锁定，前端只揭晓）。
   // 不局限今天——用户可能今天没发「机会」，但昨天/前天有归档，也该有游戏玩。
+  // 优先当天固定标记的那个：奖品身份稳定，「换一批」插入新批次也不会漂移。
   const allCandidates = archives.flatMap((archive) =>
     archive.candidates.map((candidate) => ({ ...candidate, date: archive.date })),
   );
-  const firstUnclaimed = allCandidates.find((c) => !claimed.has(c.fullName));
+  const firstUnclaimed =
+    allCandidates.find((c) => c.pinned && !claimed.has(c.fullName)) ??
+    allCandidates.find((c) => !claimed.has(c.fullName));
 
   // 今天还没领、且池子里有货 → 展开着给人玩；今天领过了 → 收成一行，
   // 首屏省下的空间全给下面的机会列表。头部那行仍然写着连续天数和档位。
@@ -643,17 +681,29 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
 
   // 奖品还没揭晓前不能出现在下面的时间流里——否则「顶金币」还没玩，
   // 用户已经在列表里看到奖励是什么了。领完之后卡片回归列表。
-  const hiddenPrize = canPlay && firstUnclaimed ? firstUnclaimed.fullName.toLowerCase() : '';
+  const prizeName = canPlay && firstUnclaimed ? firstUnclaimed.fullName.toLowerCase() : '';
+  // 跨天去重：旧逻辑没有跨天排除，同一仓库可能被归档进多天。页面从上往下读，
+  // 只保留最新那天的那一张，否则用户会看到「今天和昨天推了同一个」。
+  const rendered = new Set<string>();
   const todayBlocks: string[] = [];
   const historyBlocks: string[] = [];
   archives.forEach((archive, index) => {
-    const dateLabel = archive.date === today ? '今天' : archive.date;
-    const cards = archive.candidates
-      .filter((c) => c.fullName.toLowerCase() !== hiddenPrize)
-      .map((c) => {
-        // 归档里的 description 可能带「推荐理由｜」前缀；正文只放仓库描述，
-        // 理由已经由 matchedTheme 标签表达，不再重复占一行。
-        return repoCard(
+    const cards: string[] = [];
+    let hasPrize = false;
+    for (const c of archive.candidates) {
+      const key = c.fullName.toLowerCase();
+      if (rendered.has(key)) continue;
+      rendered.add(key);
+      if (prizeName !== '' && key === prizeName) {
+        // 位置先占住：奖品固定第三张（不够就最后），揭晓前只是一张锁着的卡。
+        cards.push(lockedPrizeCard());
+        hasPrize = true;
+        continue;
+      }
+      // 归档里的 description 可能带「推荐理由｜」前缀；正文只放仓库描述，
+      // 理由已经由 matchedTheme 标签表达，不再重复占一行。
+      cards.push(
+        repoCard(
           {
             fullName: c.fullName,
             description: zhFor(c),
@@ -664,9 +714,14 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
           allNames,
           ctx,
           { theme: c.matchedTheme, feedback: true },
-        );
-      });
+        ),
+      );
+    }
     if (cards.length === 0) return;
+    const dateLabel =
+      archive.date === today
+        ? `今天 · ${cards.length} 个机会${hasPrize ? ' · 1 个在金币里' : ''}`
+        : `${archive.date}${hasPrize ? ' · 1 个在金币里' : ''}`;
     const group = `<div class="daylabel">${escapeHtml(dateLabel)}</div>
       <div class="list">${folded(cards, OPP_HEAD, `opp-fold-${index}`)}</div>`;
     if (archive.date === today) todayBlocks.push(group);
@@ -680,8 +735,8 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
     const gate = await readShuffleGate(userid);
     const note =
       gate.left === 0
-        ? '今天换够了，明天再来 · 回微信发「机会」还能再找一批'
-        : `从没见过的里再找 3 个 · 今天还能换 ${gate.left} 次`;
+        ? '今天换够了，明天再来'
+        : `从没见过的里再找一批 · 今天还能换 ${gate.left} 次`;
     shuffle = `<button type="button" class="shuffle-btn" data-shuffle="1"${
       gate.left === 0 ? ' disabled' : ''
     }>换一批 ↻</button>
@@ -698,7 +753,7 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
     body = onboardingBlock(ctx, token, trending.items.slice(0, 3), reads, topics);
   } else if (archives.length > 0 && firstUnclaimed === undefined) {
     // 池子翻完了：说清楚是「领完了」而不是「没有机会」，并指回去哪儿再要
-    body = `<div class="daynote">这 ${ASSOCIATION_ARCHIVE_DAYS} 天的机会都领过了。回微信发一句「机会」，会按你最近的口味再找一批。</div>${body}`;
+    body = `<div class="daynote">这批领完了，明天再来。</div>${body}`;
   }
   return dock + body + (dock === '' ? '' : opportunityScript(
     token,
@@ -850,7 +905,7 @@ function onboardingBlock(
       <span class="step-no">3</span>
       <div class="step-body">
         <b>收藏 = 同步 GitHub star</b>
-        <div class="hint">点收藏会在你的 GitHub 上 star 一份；点红心告诉它你感兴趣，机会会更准。</div>
+        <div class="hint">点红心告诉它你的兴趣，机会会更准。</div>
       </div>
     </div>
     ${readingBlock(reads, 3)}
@@ -869,14 +924,14 @@ async function trendingView(userid: string, ctx: CardCtx, page = 1): Promise<str
   const observation = observationBlock(obs);
   const reading = readingBlock(reads);
   if (items.length === 0) {
-    const head = `<div class="empty">榜单还没生成。<br>每天 08:30 更新一次，晚点再来。</div>`;
+    const head = `<div class="empty">榜单还没生成，每天 08:30 更新。</div>`;
     return observation + reading + head + past;
   }
   // 零点到 08:30 之间没有「今天」的榜，往上找最近一期并说清是哪天的
   const label = fresh ? '今日热榜' : `热榜 · ${date.slice(5)}`;
   const note = fresh
-    ? '近 7 天涨星聚合，和官方当日榜不同；相邻两天可能有重复'
-    : '这是最近一期 · 今天的榜 08:30 更新；相邻两天可能有重复';
+    ? '近 7 天涨星聚合'
+    : '最近一期 · 每天 08:30 更新';
   // 分页而不是「展开全部」：快照可能有几十条，一次全铺开既难读也难翻。
   const pages = Math.max(1, Math.ceil(items.length / TRENDING_PAGE_SIZE));
   const current = Math.min(Math.max(1, Math.trunc(page) || 1), pages);
@@ -934,13 +989,11 @@ async function favoritesView(userid: string, ctx: CardCtx, page = 1): Promise<st
           ? '<div class="hint">回微信发「绑定 GitHub」即可完成绑定。</div>'
           : `<a class="bind-btn" href="${escapeHtml(bindUrl)}">${pixelIcon('starFill', 14)}<span>绑定 GitHub</span></a>`;
       return `<div class="empty">
-        <div>收藏会同时在你的 GitHub 上 star 一份。</div>
-        <div>先绑定 GitHub 才能收藏。</div>
+        <div>收藏会同步成你 GitHub 的 star。先绑定 GitHub。</div>
         <div class="empty-act">${action}</div>
-        <div class="hint">绑定后回到这一页，点卡片上的星星就行。</div>
       </div>`;
     }
-    return `<div class="empty">还没有收藏。<br>在卡片上点「收藏」，它会同时在你 GitHub 上 star 一份。
+    return `<div class="empty">还没有收藏。<br>点卡片上的「收藏」，会同步到你 GitHub 的 star。
       <br><a href="/api/panel?view=mobile&tab=trending&t=${encodeURIComponent(ctx.token)}">去热榜挑一个 →</a></div>`;
   }
   // 存量兜底：这次照常用已有数据渲染（不等待），后台补库，下次进页面就有描述了。
@@ -979,6 +1032,25 @@ function accountView(userid: string, token: string): Promise<string> {
           `<option value="${n}"${n === a.digestCount ? ' selected' : ''}>${n} 条</option>`,
       )
       .join('');
+    // 时间只给整点 / 半点：定时器每 30 分钟才 tick 一次，分钟精度兑现不了。
+    const timeOptions = Array.from({ length: 30 }, (_, i) => 9 * 60 + i * 30)
+      .map((minutes) => {
+        const value = `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(
+          minutes % 60,
+        ).padStart(2, '0')}`;
+        return `<option value="${value}"${value === a.pushTime ? ' selected' : ''}>${value}</option>`;
+      })
+      .join('');
+    const opportunityOptions = Array.from({ length: 4 }, (_, i) => i)
+      .map(
+        (n) =>
+          `<option value="${n}"${n === a.opportunityCount ? ' selected' : ''}>${n} 条</option>`,
+      )
+      .join('');
+    const countHint = `企微一条消息最多 8 条：${a.opportunityCount} 条机会 + ${Math.min(
+      a.digestCount,
+      7 - a.opportunityCount,
+    )} 条热榜 + 1 个面板入口。`;
     const setKeyHref = `/api/panel?view=mobile-setkey&k=${encodeURIComponent(a.setKeyToken)}&t=${encodeURIComponent(token)}`;
     const llmNow = a.llm.custom ? `自定义 · ${escapeHtml(a.llm.model ?? '')}` : '默认（不消耗 Key）';
 
@@ -1022,13 +1094,14 @@ function accountView(userid: string, token: string): Promise<string> {
 
     <form class="info" data-action="save-prefs">
       <div class="form-title">推送设置</div>
-      <label>推送时间 <input name="pushTime" type="time" min="09:00" value="${escapeHtml(a.pushTime)}" required></label>
-      <div class="form-note">榜单 08:30 更新，最早 09:00；定时在 09:00 / 10:00 两轮触发，设 09:01 会在 10:00 那轮发出。</div>
-      <label>每次推几条 <select name="digestCount" required>${countOptions}</select></label>
-      <div class="form-note">企业微信一条消息最多 8 篇，所以这里封顶 8。页面不受这个限制——当天全部的候选都能在「机会」里展开看。</div>
+      <label>推送时间（北京时间，整点 / 半点） <select name="pushTime" required>${timeOptions}</select></label>
+      <label>热榜条数 <select name="digestCount" required>${countOptions}</select></label>
+      <label>机会条数 <select name="opportunityCount" required>${opportunityOptions}</select></label>
+      <div class="form-note" id="count-hint">${escapeHtml(countHint)}</div>
       <label>每 N 天推一次 <input name="intervalDays" type="number" min="1" max="30" value="${a.intervalDays}" required></label>
       <label>关键词（逗号分隔） <input name="keywords" value="${escapeHtml(a.keywords.join('，'))}" placeholder="agent，前端"></label>
       <label>语言（逗号分隔） <input name="languages" value="${escapeHtml(a.languages.join('，'))}" placeholder="Python，Rust"></label>
+      <div class="form-note">机会（联想仓库）明天按新口味生成，今天已生成的不重算；热榜的方向 / 语言 / 关键词筛选即时生效，推送时间与条数也即时生效。</div>
       <button type="submit">保存设置</button>
     </form>
 
@@ -1037,7 +1110,6 @@ function accountView(userid: string, token: string): Promise<string> {
       <div class="taste-line">${escapeHtml(tasteLine)}</div>
       <div class="fold" id="taste-detail">
         ${tasteRows}
-        <div class="form-note">上面「红心记录 / 常看 / 少看」是你点卡片攒出来的；「手动」是你自己填的设置。重置只清口味，不会动收藏，也不改推送时间。</div>
       </div>
       <div class="taste-acts">
         <button type="button" class="taste-btn" data-fold="taste-detail" data-open="看看" data-close="收起">看看</button>
@@ -1047,9 +1119,8 @@ function accountView(userid: string, token: string): Promise<string> {
 
     <div class="info">
       <div class="form-title">分享给朋友</div>
-      <div class="form-note">这个页面带着你的登录签名，别直接把地址转出去——对方会看到你的收藏和口味。分享下面这个公开入口：可以扫码加企业微信，也可以留邮箱订阅。</div>
+      <div class="form-note">这个页面只属于你，转发后对方打不开。想让朋友用，请分享公开入口。</div>
       <button type="button" class="wide" data-share-join>分享公开入口</button>
-      <a class="wide link" href="/api/join" target="_blank" rel="noopener">先看看分享页 →</a>
     </div>
 
     <div class="info">
@@ -1061,7 +1132,7 @@ function accountView(userid: string, token: string): Promise<string> {
                 `<div class="fact"><span>${escapeHtml(t.displayName)}</span><button type="button" data-remove-tracked="${escapeHtml(t.identifier)}">取消</button></div>`,
             )
             .join('')
-        : '<div class="hint">还没有追踪——发「追踪 owner/repo」添加。</div>'}
+        : '<div class="hint">还没有追踪，在下面添加。</div>'}
       <form data-action="add-tracked">
         <input name="identifier" placeholder="owner/repo 或关键词" required>
         <button type="submit">添加追踪</button>
@@ -1076,7 +1147,7 @@ function accountView(userid: string, token: string): Promise<string> {
     <div class="info">
       <div class="form-title">AI 模型</div>
       <div class="info-row"><span>现在用的是</span><span>${llmNow}</span></div>
-      <div class="form-note">填自己的 Key 后，微信里的互动走你的模型，不占我们的额度；不填也能用，只是回答更依赖规则。</div>
+      <div class="form-note">不填也能用；填自己的 Key，回答更自由。</div>
       <a class="wide link" href="${escapeHtml(setKeyHref)}">配置 / 更换我的 AI Key →</a>
       ${a.llm.custom ? '<button type="button" class="wide danger" data-action="clear-llm">删除我的 Key</button>' : ''}
     </div>
@@ -1102,6 +1173,20 @@ function accountView(userid: string, token: string): Promise<string> {
           post(f.getAttribute('data-action'),params);
         });
       });
+      // 条数联动：机会占掉的位置会挤掉热榜，选的时候就把关系说清楚。
+      var oppSel=document.querySelector('select[name="opportunityCount"]');
+      var digestSel=document.querySelector('select[name="digestCount"]');
+      var hintEl=document.getElementById('count-hint');
+      function renderCountHint(){
+        if(!oppSel||!hintEl) return;
+        var o=Number(oppSel.value)||0;
+        var d=digestSel?Number(digestSel.value)||1:8;
+        hintEl.textContent='企微一条消息最多 8 条：'+o+' 条机会 + '+Math.min(d,7-o)+' 条热榜 + 1 个面板入口。';
+      }
+      if(oppSel&&hintEl){
+        oppSel.addEventListener('change',renderCountHint);
+        if(digestSel) digestSel.addEventListener('change',renderCountHint);
+      }
       document.querySelectorAll('button[data-action]').forEach(function(b){
         b.addEventListener('click',function(){ post(b.getAttribute('data-action'),{}); });
       });
@@ -1121,9 +1206,12 @@ function accountView(userid: string, token: string): Promise<string> {
       // 分享只发公开入口：个人面板 URL 带签名，转出去等于把收藏和口味一起送人。
       document.querySelectorAll('button[data-share-join]').forEach(function(b){
         b.addEventListener('click',function(){
-          var url=location.origin+'/api/join';
+          // 带来源参数：微信会按 URL 缓存旧卡片，换一个地址才会重新抓取分享信息。
+          var url=location.origin+'/api/join?from=panel';
           if(navigator.share){
-            navigator.share({title:document.title,text:'GitHub 趋势简报，每天挑几条值得看的。',url:url}).catch(function(){});
+            // 分享出去的是公开入口，卡片标题也用公开文案：
+            // document.title 是「我的简报」，发出去别人不知道这是什么。
+            navigator.share({title:'Pulse · 每天一份中文 GitHub 热榜简报',text:'每天从 GitHub 热榜里挑几条值得看的项目，用中文写简介和「适合谁」。',url:url}).catch(function(){});
             return;
           }
           if(navigator.clipboard&&navigator.clipboard.writeText){
@@ -1150,7 +1238,7 @@ export function setKeyView(token: string, panelToken: string, presetKey = ''): s
   ).join('');
   const body = `<div class="info">
     <div class="form-title">配置我的 AI Key</div>
-    <div class="form-note">任意 OpenAI 兼容接口都行。Key 只走 HTTPS 提交一次，服务端加密后存库，明文不进聊天记录、日志和缓存。</div>
+    <div class="form-note">任意 OpenAI 兼容接口。Key 加密存储，不写入聊天和日志；保存前会试连一次。</div>
     <div class="chips">${presets}</div>
     <form method="post" action="${escapeHtml(action)}">
       <label>接口地址（Base URL）<input name="baseUrl" value="${escapeHtml(preset?.baseUrl ?? '')}" placeholder="https://api.deepseek.com/v1" inputmode="url" autocomplete="off"></label>
@@ -1158,7 +1246,6 @@ export function setKeyView(token: string, panelToken: string, presetKey = ''): s
       <label>API Key<input name="apiKey" type="password" placeholder="sk-…" autocomplete="new-password"></label>
       <button type="submit" class="wide">保存并试连</button>
     </form>
-    <div class="form-note">保存前会拿你的 Key 试连一次，连不通就不落库。想删掉：回「我的」页点「删除我的 Key」。</div>
   </div>`;
   return mobileDocument({
     title: '配置 AI Key',
@@ -1175,6 +1262,7 @@ export function renderMobilePanel(
   token: string,
   tab: string,
   body: string,
+  baseUrl?: string,
 ): string {
   const validTabs = new Set(['opportunity', 'trending', 'favorites', 'account']);
   const current = validTabs.has(tab) ? tab : 'opportunity';
@@ -1213,7 +1301,7 @@ export function renderMobilePanel(
         // 一张不剩：标题里的「我的收藏 · 0」和空态说的是同一件事，留一个就够。
         var h=document.getElementById('fav-head');
         if(h) h.style.display='none';
-        box.innerHTML='<div class="empty">还没有收藏。<br>在卡片上点「收藏」，它会同时在你 GitHub 上 star 一份。'
+        box.innerHTML='<div class="empty">还没有收藏。<br>点卡片上的「收藏」，会同步到你 GitHub 的 star。'
           +'<br><a href="/api/panel?view=mobile&tab=trending&t=${encodeURIComponent(token)}">去热榜挑一个 →</a></div>';
         var pager=document.querySelector('.pager');
         if(pager&&pager.parentNode) pager.parentNode.removeChild(pager);
@@ -1355,10 +1443,20 @@ export function renderMobilePanel(
       });
     })();
     </script>`;
+  // 面板 URL 带签名 token，不鼓励直接转发；但微信从任意页面都会抓标题/首图，
+  // 给一套通用说明和公开图标，至少别只剩一个「Pulse」。
+  const base = baseUrl?.replace(/\/+$/, '');
+  const share: ShareMeta = {
+    title: 'Pulse · 每天一份中文 GitHub 热榜简报',
+    description:
+      '每天从 GitHub 热榜里挑几条值得看的项目，用中文写简介和「适合谁」。',
+    image: base ? `${base}/docs/assets/icon-512.png` : undefined,
+  };
   return mobileDocument({
-    title: 'Pulse',
+    title: 'Pulse · 我的简报',
     body: `${tabs(current, token)}${body}${githubCatFooterH5()}`,
     script,
+    share,
   });
 }
 
@@ -1388,5 +1486,5 @@ export async function renderMobilePanelAsync(
   else if (current === 'trending') body = await trendingView(userid, ctx, page);
   else if (current === 'favorites') body = await favoritesView(userid, ctx, page);
   else body = await accountView(userid, token);
-  return renderMobilePanel(userid, token, tab, body);
+  return renderMobilePanel(userid, token, tab, body, baseUrl);
 }

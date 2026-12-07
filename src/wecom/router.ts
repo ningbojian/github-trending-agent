@@ -46,6 +46,7 @@ import {
 } from './subscription.js';
 import { sendWelcomeFlow } from './welcome.js';
 import { handleMyPanel } from './panel-link.js';
+import { handleApprovalCommand } from './approval-command.js';
 import { handleOpportunities } from './opportunity.js';
 import { handleAssociation, handleInterestReply } from '../agent/association-command.js';
 import { handleTodayDigest } from './today-digest.js';
@@ -105,6 +106,8 @@ export interface Handlers {
   myTracking: MessageHandler;
   /** 「我的面板」——发一条 7 天有效的控制面板链接。 */
   panel: MessageHandler;
+  /** 面板新设备确认：「允许 1234」/「拒绝 1234」。 */
+  approval: MessageHandler;
   /** 「机会」——2 个可填的坑 + 1 个值得研究的问题。 */
   opportunity: MessageHandler;
 }
@@ -136,6 +139,7 @@ let handlers: Handlers = {
   untrack: stub,
   myTracking: stub,
   panel: stub,
+  approval: stub,
   opportunity: stub,
 };
 
@@ -173,6 +177,7 @@ export function resetHandlers(): void {
     untrack: stub,
     myTracking: stub,
     panel: stub,
+    approval: stub,
     opportunity: stub,
   };
 }
@@ -504,5 +509,6 @@ registerHandlers({
   untrack: handleUntrack,
   myTracking: handleMyTracking,
   panel: handleMyPanel,
+  approval: handleApprovalCommand,
   opportunity: handleOpportunityEntry,
 });

@@ -1,6 +1,7 @@
 import { BRAND } from '../brand.js';
 import { escapeHtml } from '../http/html.js';
 import { pixelIcon } from './pixel-icons.js';
+import { shareMetaTags, type ShareMeta } from './share-meta.js';
 
 /**
  * 入口落地页（/api/join、/api/subscribe）的像素风格渲染。
@@ -54,14 +55,25 @@ const CSS = `
   .foot{text-align:center;font-size:11px;color:var(--muted);margin:18px 16px 0;}
 `;
 
-function document(title: string, body: string, css: string = CSS): string {
+function document(
+  title: string,
+  body: string,
+  css: string = CSS,
+  share?: ShareMeta,
+): string {
+  // 微信朋友圈的封面抓取更认正文首图：有分享图时把像素小人换成真实图片
+  // （自然 512×512，这里只缩显示尺寸），不用 display:none 藏——藏起来的图会被忽略。
+  const buddy = share?.image
+    ? `<img class="buddy" src="${escapeHtml(share.image)}" alt="${escapeHtml(BRAND.name)}">`
+    : `<div class="buddy">${pixelIcon('person', 48)}</div>`;
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>${escapeHtml(title)}</title><style>${css}</style></head>
+    <title>${escapeHtml(title)}</title>
+    ${shareMetaTags(share)}<style>${css}</style></head>
     <body><div class="wrap">
       <div class="hero">
         <div class="logo">${BRAND.name.toUpperCase()}</div>
-        <div class="buddy">${pixelIcon('person', 48)}</div>
+        ${buddy}
         <h1>${escapeHtml(title)}</h1>
       </div>
       ${body}
@@ -85,6 +97,8 @@ export function renderLandingPage(options: {
   lead: string;
   banner?: string;
   entries: LandingEntry[];
+  /** 分享卡片元信息；不传则不输出 OG 标签（单测/本地）。 */
+  share?: ShareMeta;
 }): string {
   const cards = options.entries
     .map((e) => {
@@ -113,7 +127,7 @@ export function renderLandingPage(options: {
   const body = `<p class="lead">${escapeHtml(options.lead)}</p>
     ${options.banner ? `<div class="banner">${escapeHtml(options.banner)}</div>` : ''}
     <div class="cards">${cards}</div>`;
-  return document(options.title, body);
+  return document(options.title, body, CSS, options.share);
 }
 
 /** 邮箱订阅表单页（无动效，专注输入）。 */

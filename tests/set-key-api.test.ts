@@ -155,13 +155,12 @@ describe('GET /api/set-key', () => {
     expect(out.body).toContain(encodeURIComponent(TOKEN));
   });
 
-  it('表单页说明 Key 的处理流程、加密方式与可删除', async () => {
+  it('表单页只保留一句 Key 处理说明，不写运营方可解密', async () => {
     const out = await call({ method: 'GET', query: { t: TOKEN } });
-    expect(out.body).toContain('AES-256-GCM');
-    expect(out.body).toContain('不会进入微信聊天、日志或缓存');
-    // 不夸大安全性：明确说明运营方持有部署密钥、可自行删除。
-    expect(out.body).toContain('运营方持有部署密钥');
-    expect(out.body).toContain('删除');
+    expect(out.body).toContain('Key 加密存储');
+    expect(out.body).toContain('保存前会试连一次');
+    expect(out.body).not.toContain('AES-256-GCM');
+    expect(out.body).not.toContain('运营方持有部署密钥');
   });
 
   it('?p=deepseek 预设 → Base URL 与模型名已预填', async () => {

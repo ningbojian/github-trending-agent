@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { eq, like } from 'drizzle-orm';
 import { db } from '../db/client.js';
+import { escapeLike } from '../db/like.js';
 import { kvCache } from '../db/schema.js';
 import { env } from '../config.js';
 import { shanghaiToday } from '../agent/time.js';
@@ -94,7 +95,7 @@ export async function readRecentClaims(
     const rows = await db()
       .select({ value: kvCache.value, expiresAt: kvCache.expiresAt })
       .from(kvCache)
-      .where(like(kvCache.key, `${CLAIM_PREFIX}${userid}:%`));
+      .where(like(kvCache.key, `${CLAIM_PREFIX}${escapeLike(userid)}:%`));
     const result = new Set<string>();
     for (const row of rows) {
       const expiresAt =
@@ -124,7 +125,7 @@ export async function readClaimDays(userid: string, now: Date = new Date()): Pro
     const rows = await db()
       .select({ key: kvCache.key, expiresAt: kvCache.expiresAt })
       .from(kvCache)
-      .where(like(kvCache.key, `${prefix}%`));
+      .where(like(kvCache.key, `${escapeLike(prefix)}%`));
     const days = new Set<string>();
     for (const row of rows) {
       const expiresAt =
@@ -141,18 +142,26 @@ export async function readClaimDays(userid: string, now: Date = new Date()): Pro
 }
 
 /**
+ * 领取结果：
+ * - fresh：这次真的写入了（新领到）；
+ * - already：之前已经领过（重放/重复请求）；
+ * - failed：写库失败——**必须让前端知道**，否则面板会把奖品重新藏起来。
+ */
+export type ClaimResult = 'fresh' | 'already' | 'failed';
+
+/**
  * 记录领取一个项目（幂等）：已领过则不动。
- * 返回是否新写入——false 表示这次是重复领取（重放请求），前端无需重复提示。
+ * 写失败和「已领过」必须分开返回：前者前端要重试，后者不要重复提示。
  */
 export async function claimOpportunity(
   userid: string,
   fullName: string,
   now: Date = new Date(),
-): Promise<boolean> {
+): Promise<ClaimResult> {
   try {
     const key = claimKey(userid, shanghaiToday(now));
     const existing = await readClaims(userid, now);
-    if (existing.has(fullName)) return false;
+    if (existing.has(fullName)) return 'already';
     const next = [...existing, fullName];
     const expiresAt = new Date(now.getTime() + CLAIM_TTL_MS);
     await db()
@@ -162,9 +171,9 @@ export async function claimOpportunity(
         target: kvCache.key,
         set: { value: next, expiresAt },
       });
-    return true;
+    return 'fresh';
   } catch (err) {
     console.warn('[opp-claim] write failed:', err instanceof Error ? err.message : err);
-    return false;
+    return 'failed';
   }
 }

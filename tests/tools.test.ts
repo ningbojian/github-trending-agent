@@ -282,12 +282,12 @@ describe('manage_subscription', () => {
       { action: 'show' },
       context(client, {
         calls,
-        subscription: { active: true, preferences: { pushTime: '08:00', keywords: ['rpa'] } },
+        subscription: { active: true, preferences: { pushTime: '09:30', keywords: ['rpa'] } },
       }),
     );
     expect(result.ok).toBe(true);
     if (result.ok && result.action === 'show') {
-      expect(result.summary).toContain('08:00');
+      expect(result.summary).toContain('09:30');
       expect(result.summary).toContain('rpa');
     }
     expect(calls.writes).toEqual([]);

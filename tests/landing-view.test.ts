@@ -33,6 +33,32 @@ describe('入口落地页（像素风）', () => {
     expect(page).toContain('href="/join"');
     expect(page).toContain('灰色提示');
   });
+  it('分享元信息齐全，并在正文放真实首图（微信封面兜底）', () => {
+    const shared = renderLandingPage({
+      title: '订阅 Pulse 简报',
+      lead: '说明',
+      entries: [{ title: '微信入口', icon: 'wecom', items: [] }],
+      share: {
+        title: 'Pulse · 分享标题',
+        description: '分享描述',
+        url: 'https://ghtrending.cyou/api/join',
+        image: 'https://ghtrending.cyou/docs/assets/icon-512.png',
+      },
+    });
+    expect(shared).toContain('<meta name="description" content="分享描述">');
+    expect(shared).toContain('<meta property="og:title" content="Pulse · 分享标题">');
+    expect(shared).toContain(
+      '<meta property="og:image" content="https://ghtrending.cyou/docs/assets/icon-512.png">',
+    );
+    // 微信内置浏览器可能忽略 og：正文首图才是朋友圈封面的兜底
+    expect(shared).toContain(
+      '<img class="buddy" src="https://ghtrending.cyou/docs/assets/icon-512.png"',
+    );
+  });
+  it('没有分享信息时不输出 og，避免单测/本地写出假地址', () => {
+    expect(page).not.toContain('property="og:');
+    expect(page).not.toContain('<img class="buddy"');
+  });
 });
 
 describe('订阅表单页', () => {

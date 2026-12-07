@@ -28,7 +28,7 @@ import {
 } from './push-history.js';
 import { invalidateDueState } from './due-state-cache.js';
 import { recordSentDigest } from './sent-digest.js';
-import { DEFAULT_DIGEST_COUNT, normalizePreferences } from './preferences.js';
+import { DEFAULT_DIGEST_COUNT, MAX_OPPORTUNITY_COUNT, normalizePreferences } from './preferences.js';
 import { loadRepoSummaries } from './repo-summary.js';
 import { normalizeRepoName } from './repo-name.js';
 import { loadUserSignalsStrict, rankByTaste, type UserSignals } from './taste.js';
@@ -446,7 +446,8 @@ export async function buildDigestNewsFromSnapshot(
     };
   } = {},
 ): Promise<{ articles: NewsArticle[]; entries: { fullName: string }[] }> {
-  const { languages, keywords, topics, digestCount } = normalizePreferences(sub.preferences);
+  const { languages, keywords, topics, digestCount, opportunityCount } =
+    normalizePreferences(sub.preferences);
   const trending = selectEntriesForPreferences(
     snapshot.items,
     { languages, keywords, topics, digestCount },
@@ -454,20 +455,25 @@ export async function buildDigestNewsFromSnapshot(
     options.accept,
   );
 
-  // 个性化分流：机会在前（最多 3 条）+ 热榜补足 + 末尾固定 H5 入口。
-  // 无机会（新用户/无行为）→ 全热榜 7 条 + 入口，天然降级。
+  // 个性化分流：机会在前（受用户的 opportunityCount 限制）+ 热榜补足 + 末尾固定 H5 入口。
+  // 无机会（新用户/无行为/用户设 0 条）→ 全热榜 7 条 + 入口，天然降级。
   // 入口位置固定是产品决定——用户要「知道去哪找」，不轮播。
   const personal = options.personalized;
-  const opportunityCount = Math.min(personal?.opportunities.length ?? 0, 3);
-  const trendingCount = Math.max(0, NEWS_MAX_ARTICLES - 1 - opportunityCount);
+  const opportunitySlots = Math.min(
+    personal?.opportunities.length ?? 0,
+    opportunityCount,
+  );
+  const trendingCount = Math.max(0, NEWS_MAX_ARTICLES - 1 - opportunitySlots);
   const opportunityNames = new Set(
-    (personal?.opportunities ?? []).map((o) => o.fullName.toLowerCase()),
+    (personal?.opportunities ?? [])
+      .slice(0, opportunitySlots)
+      .map((o) => o.fullName.toLowerCase()),
   );
   const byName = new Map(snapshot.items.map((item) => [item.fullName, item]));
 
   // 机会条目补成 snapshot item 形状，让下游 buildNewsArticles 统一处理。
   const opportunityItems: DigestSnapshotItem[] = (personal?.opportunities ?? [])
-    .slice(0, 3)
+    .slice(0, opportunitySlots)
     .map((o) => {
       const fromSnapshot = byName.get(o.fullName);
       const card = splitAssociationCard(o.description);
@@ -646,7 +652,7 @@ function pushTimeMinutes(pushTime: string): number {
  * 就会让次日同一时刻差几分钟被跳过，实际推送时间从此永久后移。
  * 抢占 SQL 仍是并发下的权威（两进程同时读到 null 时只有一方能 UPDATE 成功）。
  */
-function eligibleForPush(
+export function eligibleForPush(
   lastDigestAt: Date | null,
   intervalDays: number,
   today: string,
@@ -901,7 +907,7 @@ export async function pushDigests(
     // （抢占语句自身抛错 = 未生效，无需回滚）。
     let claimed = false;
     try {
-      const { pushTime, intervalDays } = normalizePreferences(sub.preferences);
+      const { pushTime, intervalDays, opportunityCount } = normalizePreferences(sub.preferences);
       if (!options.ignorePushTime && nowMinutes < pushTimeMinutes(pushTime)) {
         skipped += 1;
         continue;
@@ -992,7 +998,20 @@ export async function pushDigests(
         const digestBase = productionBaseUrl();
         if (digestBase !== null && sub.wecomUserid !== undefined && sub.wecomUserid !== '') {
           try {
-            const opportunities = await buildAssociations(sub.wecomUserid, { limit: 3, now });
+            // 用户把机会条数设为 0 时不再生成联想，省一次模型调用；
+            // 面板入口仍然保留（personalized 对象照常构建）。
+            // 有缓存时不管 limit 都能拿到预热好的 3 条；缓存缺失（新订阅 / 预热失败 /
+            // 上一轮超预算）时也必须按上限生成再截断——否则今天只缓存 1 条，用户把
+            // 机会条数从 1 调到 3 也永远命中不到更多，只能等明天。
+            const opportunities =
+              opportunityCount > 0
+                ? (
+                    await buildAssociations(sub.wecomUserid, {
+                      limit: MAX_OPPORTUNITY_COUNT,
+                      now,
+                    })
+                  ).slice(0, opportunityCount)
+                : [];
             const cards = await withAssociationSummaries(opportunities);
             const version = await getPanelVersion(sub.wecomUserid);
             const panelToken = signPanelToken(sub.wecomUserid, version, now);

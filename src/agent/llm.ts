@@ -174,11 +174,19 @@ export function llmFor(config: LlmOverride): LanguageModel {
 }
 
 /**
- * 从模型或网络错误里抹掉疑似 Key（`sk-` 开头的长串）。
+ * 从模型或网络错误里抹掉疑似 Key。
+ *
+ * 两道：
+ * 1. 已知的当前 Key 原值（用户 Key 不一定是 sk- 前缀，智谱是 id.secret 形态）；
+ * 2. 通用的 `sk-` 长串，兜住「Key 不在手里但错误里带了别人的」。
  * 用户自己的 Key 绝不能出现在 Vercel 日志或 kv_cache 的 llm:last-error 里。
  */
-export function redactKey(text: string): string {
-  return text.replace(/sk-[\w-]{8,}/g, 'sk-***');
+export function redactKey(text: string, secret?: string): string {
+  let out = text;
+  const known = secret?.trim() ?? '';
+  // 太短的串替换会误伤普通词（例如 "test"），只处理 8 位以上。
+  if (known.length >= 8) out = out.split(known).join('***');
+  return out.replace(/sk-[\w-]{8,}/g, 'sk-***');
 }
 
 /**
@@ -257,7 +265,7 @@ export async function generateObjectSafe<T>(
     // 不打印内容，只打印原因：配置错（未知提供商、缺 baseURL）与鉴权/网络失败
     // 都不能静默——否则线上只会「一直没有中文简介」，无从排查。
     // 原因里可能带出用户自己的 Key（如 401 回显 Authorization），一律脱敏。
-    const message = redactKey(err instanceof Error ? err.message : String(err));
+    const message = redactKey(err instanceof Error ? err.message : String(err), override?.apiKey);
     console.error(`[llm] provider=${provider} model=${model} failed:`, message);
     await recordLlmFailure({ provider, model, message });
     return null;

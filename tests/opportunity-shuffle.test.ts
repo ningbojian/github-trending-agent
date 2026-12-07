@@ -48,12 +48,12 @@ describe('换一批的闸门', () => {
     expect((hoisted.inserted[0]!.value as { count: number }).count).toBe(1);
   });
 
-  it('10 分钟内再点 → 冷却，且不消耗次数', async () => {
-    state({ at: NOW.getTime() - 60_000, count: 1 });
+  it('2 秒内再点 → 冷却，且不消耗次数', async () => {
+    state({ at: NOW.getTime() - 500, count: 1 });
     const gate = await takeShuffle('u1', NOW);
     expect(gate.ok).toBe(false);
     expect(gate.reason).toBe('cooldown');
-    expect(gate.waitMin).toBe(9);
+    expect(gate.waitSec).toBe(2);
     expect(gate.left).toBe(2);
     expect(hoisted.inserted).toHaveLength(0);
   });

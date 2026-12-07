@@ -1,5 +1,6 @@
 import { GHCAT_CSS } from './github-cat.js';
 import { escapeHtml } from '../http/html.js';
+import { shareMetaTags, type ShareMeta } from './share-meta.js';
 
 /**
  * H5 外壳：一份 CSS + 一个文档模板，四个 Tab 与「设置模型」这类附属页共用。
@@ -36,6 +37,13 @@ export const MOBILE_CSS = `
   .obs-foot{margin-top:8px;padding-top:7px;border-top:1px dashed #ddd6c2;font-size:10px;color:var(--muted);}
   .list{padding:0 12px;}
   .card{background:var(--card);border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:9px;margin-bottom:10px;color:var(--ink);}
+  /* 金币奖品占位：第三张卡位先占住，但不泄露是哪家；揭晓后按正常卡片渲染 */
+  .card.locked{display:flex;align-items:center;gap:9px;background:#fdf3d0;cursor:default;}
+  .card.locked .lk-ico{flex:none;width:34px;height:34px;display:flex;align-items:center;justify-content:center;
+    border:2px dashed var(--muted);background:#fff;}
+  .card.locked .lk-ico svg{shape-rendering:crispEdges;display:block;}
+  .card.locked .lk-txt{flex:1;min-width:0;font-size:11px;line-height:1.5;color:var(--muted);}
+  .card.locked .lk-txt b{display:block;font-size:12.5px;font-weight:600;color:var(--ink);}
   /* 取消收藏后这张卡要从收藏页离开：先淡出 160ms 再摘节点。
      凭空消失会让人怀疑自己点错了行，看得见它走才踏实；摘完再判空态，不整页刷新。 */
   .card.leaving{opacity:0;transform:translateX(10px);transition:opacity .16s ease,transform .16s ease;pointer-events:none;}
@@ -221,7 +229,7 @@ export const MOBILE_CSS = `
   .pw{position:relative;flex:none;width:46px;height:56px;line-height:0;z-index:2;}
   .pz{position:absolute;bottom:0;left:50%;transform:translateX(-50%);line-height:0;will-change:clip-path;}
   .pz.old{opacity:0;}
-  .grow-farmer{position:relative;z-index:2;line-height:0;}
+  .grow-buddy{position:relative;z-index:2;line-height:0;}
   .tuft{position:absolute;bottom:8px;width:6px;height:6px;background:#3f7d3f;z-index:3;
     clip-path:polygon(0 100%,25% 20%,50% 100%,75% 30%,100% 100%);}
   .tuft.x{right:4px;}.tuft.y{left:24px;opacity:.7;}
@@ -307,6 +315,8 @@ export interface MobileDocumentOptions {
   script?: string;
   /** 顶部返回链接（附属页用）。 */
   back?: { href: string; label: string };
+  /** 分享卡片元信息（个人面板用；公开落地页自己带分享图）。 */
+  share?: ShareMeta;
 }
 
 /** 一页 H5：统一 viewport、样式与容器宽度。 */
@@ -317,6 +327,7 @@ export function mobileDocument(options: MobileDocumentOptions): string {
     : '';
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>${escapeHtml(title)}</title><style>${MOBILE_CSS}${options.css ?? ''}</style></head>
+    <title>${escapeHtml(title)}</title>
+    ${shareMetaTags(options.share)}<style>${MOBILE_CSS}${options.css ?? ''}</style></head>
     <body><div class="wrap">${back}${options.body}</div>${options.script ?? ''}</body></html>`;
 }

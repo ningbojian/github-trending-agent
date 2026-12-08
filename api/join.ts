@@ -1,15 +1,50 @@
 import { emailConfigured } from '../src/email/send.js';
+import { readBodyFields } from '../src/http/body.js';
 import { productionBaseUrl } from '../src/http/base-url.js';
 import { escapeHtml, sendHtml, type HtmlResponse } from '../src/http/html.js';
-import { renderAppPage, renderMessagePage } from '../src/ui/page.js';
-import { renderLandingPage, type LandingEntry } from '../src/panel/landing-view.js';
+import { renderMessagePage } from '../src/ui/page.js';
+import {
+  renderLandingPage,
+  renderVerifyPage,
+  type LandingEntry,
+} from '../src/panel/landing-view.js';
 import type { ShareMeta } from '../src/panel/share-meta.js';
+import {
+  approvalMessage,
+  approvalThrottleRemaining,
+  beginApproval,
+  cancelApproval,
+  markApprovalSent,
+  readApprovalState,
+  verifyApprovalCode,
+} from '../src/panel/approval.js';
+import {
+  addPanelBinding,
+  describeDevice,
+  generateSid,
+  hashPanelSecret,
+  PANEL_DEVICE_TTL_MS,
+  PANEL_PENDING_COOKIE,
+  PANEL_PENDING_COOKIE_MAX_AGE,
+  panelPendingCookie,
+  panelSessionCookie,
+  panelTokenHash,
+  readCookie,
+  rememberPanelDevice,
+  validSid,
+} from '../src/panel/session.js';
+import { verifyPanelToken } from '../src/panel/token.js';
+import { getPanelVersion } from '../src/panel/version.js';
 import { isWeComAccepting } from '../src/wecom/capacity.js';
 import { getJoinQrUrl } from '../src/wecom/join-qr.js';
 
 /**
  * 触达入口落地页（GET /api/join）。
  * 顺序原则：先企微（成员 + 微信插件），邮箱入口始终可见；名额已满时邮箱升为推荐。
+ *
+ * 同一个 URL 也是面板新设备的验证码页：带有效 `?t=` 时渲染验证码表单
+ * （GET 展示、POST 发送/校验），没有 token / token 失效时渲染普通加入内容——
+ * 用户不需要在两个页面之间跳。
  *
  * 视觉：统一走 src/ui/page.ts 的页壳与 .p-* 原语，不再写内联样式；
  * 两张卡都是扁平 .p-card，避免「白卡套白卡」。
@@ -21,9 +56,14 @@ import { getJoinQrUrl } from '../src/wecom/join-qr.js';
  * 微信插件码没有稳定的公开接口，默认不显示，配置了 env 才展示。
  */
 
+type QueryValue = string | string[] | undefined;
+type HeaderValue = string | string[] | undefined;
+
 export interface JoinRequest {
   method?: string;
-  headers?: Record<string, string | string[] | undefined>;
+  headers?: Record<string, HeaderValue>;
+  query?: Record<string, QueryValue>;
+  body?: unknown;
 }
 
 export interface JoinPageOptions {
@@ -37,11 +77,27 @@ export interface JoinPageOptions {
 }
 
 function headerValue(
-  headers: Record<string, string | string[] | undefined> | undefined,
+  headers: Record<string, HeaderValue> | undefined,
   name: string,
 ): string {
   const value = headers?.[name];
   return Array.isArray(value) ? (value[0] ?? '') : (value ?? '');
+}
+
+function queryValue(req: JoinRequest, name: string): string {
+  const value = req.query?.[name];
+  return Array.isArray(value) ? (value[0] ?? '') : (value ?? '');
+}
+
+/** 取 Cookie 头：Vercel/Node 可能给数组，大小写也不保证。 */
+function cookieHeader(req: JoinRequest): string | undefined {
+  if (!req.headers) return undefined;
+  for (const key of Object.keys(req.headers)) {
+    if (key.toLowerCase() !== 'cookie') continue;
+    const raw = req.headers[key];
+    return Array.isArray(raw) ? raw[0] : raw;
+  }
+  return undefined;
 }
 
 /**
@@ -124,12 +180,279 @@ export function renderJoinPage(options: JoinPageOptions): string {
   });
 }
 
+async function renderJoinFromRequest(req: JoinRequest): Promise<string> {
+  const accepting = await isWeComAccepting();
+  const envJoinQr = process.env.WECOM_JOIN_QR_URL?.trim();
+  const joinQrUrl =
+    envJoinQr ||
+    (await getJoinQrUrl(new Date(), process.env.WECOM_CONTACTS_SECRET?.trim())) ||
+    undefined;
+  return renderJoinPage({
+    accepting,
+    emailReady: emailConfigured(),
+    joinQrUrl,
+    // 插件码短链已失效且没有稳定接口：默认隐藏，有有效地址时再通过 env 打开。
+    pluginQrUrl: process.env.WECOM_PLUGIN_QR_URL?.trim() || undefined,
+    appName: process.env.WECOM_APP_NAME?.trim() || 'Pulse',
+    shareBaseUrl: shareBaseUrl(req),
+  });
+}
+
+async function sendJoin(req: JoinRequest, res: HtmlResponse): Promise<void> {
+  const html = await renderJoinFromRequest(req);
+  // 公开页面，内容变化慢：让 Vercel CDN 缓存 60 秒，减少函数调用与 Neon 唤醒。
+  res.setHeader('cache-control', 'public, s-maxage=60, stale-while-revalidate=300');
+  sendHtml(res, 200, html);
+}
+
+function sendVerify(
+  res: HtmlResponse,
+  options: {
+    token: string;
+    sent: boolean;
+    error?: string;
+    cooldownSec?: number;
+  },
+): void {
+  // 验证页带 token 和一次性状态：不缓存、不把 URL 通过 Referer 带给第三方。
+  res.setHeader('cache-control', 'private, no-store');
+  res.setHeader('referrer-policy', 'no-referrer');
+  res.setHeader('x-frame-options', 'DENY');
+  res.setHeader('content-security-policy', "frame-ancestors 'none'");
+  sendHtml(res, 200, renderVerifyPage(options));
+}
+
+function redirectToPanel(res: HtmlResponse, token: string): void {
+  res.status(302);
+  res.setHeader('Location', `/api/panel?t=${encodeURIComponent(token)}`);
+  res.send('');
+}
+
+/**
+ * 处理 /api/join?t=… 的验证码流程。
+ * 返回 false 表示 token 无效/版本过期，调用方应回落到普通加入页。
+ */
+async function handleVerify(
+  req: JoinRequest,
+  res: HtmlResponse,
+  token: string,
+  method: string,
+): Promise<boolean> {
+  const parsed = verifyPanelToken(token);
+  if (!parsed) return false;
+  const currentVersion = await getPanelVersion(parsed.userid).catch(() => null);
+  if (currentVersion !== parsed.version) return false;
+
+  const now = Date.now();
+  const presented = readCookie(cookieHeader(req), PANEL_PENDING_COOKIE);
+  const hasSid = validSid(presented);
+  const sid = hasSid ? presented : generateSid();
+  const sidHash = hashPanelSecret(sid);
+  const tokenHash = panelTokenHash(token);
+  const fields = method === 'POST' ? readBodyFields(req.body) : {};
+  const action = (fields.action ?? '').trim();
+  const deviceMaxAge = Math.floor(PANEL_DEVICE_TTL_MS / 1000);
+
+  // 新铸的 sid 必须立刻交给浏览器：pending 按 sid 存，下一次 POST 才找得到
+  // 自己的验证码。这一步放在所有分支之前，任何一页渲染都不会丢身份。
+  if (!hasSid) {
+    res.setHeader('set-cookie', panelPendingCookie(sid, PANEL_PENDING_COOKIE_MAX_AGE));
+  }
+
+  const allowDevice = async (): Promise<boolean> => {
+    const added = await addPanelBinding(token, sidHash, parsed.expiresAt);
+    if (!added) {
+      sendVerify(res, {
+        token,
+        sent: true,
+        error: '设备数量已满：一个面板链接最多绑定 8 台设备。',
+      });
+      return true;
+    }
+    await rememberPanelDevice(parsed.userid, sidHash, now);
+    res.setHeader('set-cookie', panelSessionCookie(sid, deviceMaxAge));
+    redirectToPanel(res, token);
+    return true;
+  };
+
+  /** 发一条新验证码（首次进入验证页、点「重新发送」都走这里）。 */
+  const sendCode = async (): Promise<boolean> => {
+    const cooldownMs = await approvalThrottleRemaining(parsed.userid, now).catch(() => 0);
+    if (cooldownMs > 0) {
+      sendVerify(res, {
+        token,
+        sent: true,
+        error: `刚发过一条，${Math.ceil(cooldownMs / 1000)} 秒后再试。`,
+        cooldownSec: cooldownMs / 1000,
+      });
+      return true;
+    }
+    const platform = describeDevice(req.headers);
+    let approval = await beginApproval({
+      userid: parsed.userid,
+      tokenHash,
+      sidHash,
+      platform,
+      now,
+    });
+    // 上一次被拒绝/作废：先清掉，再发一条新的。
+    if (approval.kind === 'denied') {
+      await cancelApproval(tokenHash, sidHash);
+      approval = await beginApproval({
+        userid: parsed.userid,
+        tokenHash,
+        sidHash,
+        platform,
+        now,
+      });
+    }
+    if (approval.kind === 'approved') return allowDevice();
+    if (approval.kind === 'throttled') {
+      sendVerify(res, {
+        token,
+        sent: true,
+        error: '刚发过一条，等一分钟再试。',
+        cooldownSec: 60,
+      });
+      return true;
+    }
+    if (approval.kind === 'denied') {
+      sendVerify(res, {
+        token,
+        sent: false,
+        error: '这条验证已失效，点下面重新获取。',
+      });
+      return true;
+    }
+    try {
+      const { sendWeComText } = await import('../src/shared/wecom-api.js');
+      await sendWeComText(parsed.userid, approvalMessage(approval.code, platform));
+      await markApprovalSent(parsed.userid, now);
+    } catch {
+      await cancelApproval(tokenHash, sidHash);
+      sendVerify(res, {
+        token,
+        sent: false,
+        error: '验证码发送失败，稍后再试。',
+      });
+      return true;
+    }
+    sendVerify(res, { token, sent: true });
+    return true;
+  };
+
+  // POST 显式要求的动作先处理；GET 只读状态（唯一例外见下）。
+  if (action === 'resend') return sendCode();
+
+  // GET：从面板跳过来（?verify=1）且本机没有待用的验证码时自动发一条，
+  // 保留「点开链接就收到验证码」的体验；已有 pending 的刷新只读状态。
+  // 过期后重新打开也自动续一条——旧的反正已经不能用了。
+  if (method === 'GET') {
+    const state = hasSid
+      ? await readApprovalState(tokenHash, sidHash, now).catch(() => 'expired')
+      : 'expired';
+    if (state === 'approved') return allowDevice();
+    if (state !== 'pending' && queryValue(req, 'verify') === '1') return sendCode();
+    sendVerify(res, { token, sent: state === 'pending' });
+    return true;
+  }
+
+  // 默认动作：校验用户输入的 6 位验证码。
+  if (!hasSid) {
+    sendVerify(res, {
+      token,
+      sent: false,
+      error: '这台设备的验证会话过期了，请重新获取验证码。',
+    });
+    return true;
+  }
+  const code = (fields.code ?? '').trim();
+  if (!/^\d{6}$/.test(code)) {
+    sendVerify(res, {
+      token,
+      sent: true,
+      error: '请输入 6 位数字验证码。',
+    });
+    return true;
+  }
+  const result = await verifyApprovalCode(tokenHash, sidHash, code, now);
+  if (result.kind === 'approved') return allowDevice();
+  if (result.kind === 'wrong') {
+    sendVerify(res, {
+      token,
+      sent: true,
+      error: `验证码不对，还可以试 ${result.remaining} 次。`,
+    });
+    return true;
+  }
+  if (result.kind === 'too_many') {
+    sendVerify(res, {
+      token,
+      sent: false,
+      error: '错误次数太多，这条验证码已作废。点下面重新获取。',
+    });
+    return true;
+  }
+  if (result.kind === 'denied') {
+    sendVerify(res, {
+      token,
+      sent: false,
+      error: '这条验证已失效，点下面重新获取。',
+    });
+    return true;
+  }
+  sendVerify(res, {
+    token,
+    sent: false,
+    error: '验证码过期了，点下面重新获取。',
+  });
+  return true;
+}
+
 export default async function handler(
   req: JoinRequest,
   res: HtmlResponse,
 ): Promise<void> {
   const method = req.method ?? 'GET';
-  if (method !== 'GET') {
+  if (method !== 'GET' && method !== 'POST') {
+    sendHtml(
+      res,
+      405,
+      renderMessagePage({
+        title: '请求方式不支持',
+        message: '本页面仅支持 GET / POST 请求。',
+        tone: 'err',
+      }),
+    );
+    return;
+  }
+
+  const token = queryValue(req, 't');
+  if (token !== '') {
+    try {
+      if (await handleVerify(req, res, token, method)) return;
+    } catch (err) {
+      console.warn(
+        '[join] verify failed:',
+        err instanceof Error ? err.message : err,
+      );
+      if (method === 'POST') {
+        sendHtml(
+          res,
+          503,
+          renderMessagePage({
+            title: '暂时验证不了',
+            message: '服务出了点问题，过几秒再试一次。',
+            tone: 'err',
+          }),
+        );
+        return;
+      }
+    }
+  }
+
+  // 没有 token / token 失效：同一个 URL 回落成普通加入页。
+  if (method === 'POST' && token === '') {
     sendHtml(
       res,
       405,
@@ -141,23 +464,5 @@ export default async function handler(
     );
     return;
   }
-
-  const accepting = await isWeComAccepting();
-  const envJoinQr = process.env.WECOM_JOIN_QR_URL?.trim();
-  const joinQrUrl =
-    envJoinQr ||
-    (await getJoinQrUrl(new Date(), process.env.WECOM_CONTACTS_SECRET?.trim())) ||
-    undefined;
-  const html = renderJoinPage({
-    accepting,
-    emailReady: emailConfigured(),
-    joinQrUrl,
-    // 插件码短链已失效且没有稳定接口：默认隐藏，有有效地址时再通过 env 打开。
-    pluginQrUrl: process.env.WECOM_PLUGIN_QR_URL?.trim() || undefined,
-    appName: process.env.WECOM_APP_NAME?.trim() || 'Pulse',
-    shareBaseUrl: shareBaseUrl(req),
-  });
-  // 公开页面，内容变化慢：让 Vercel CDN 缓存 60 秒，减少函数调用与 Neon 唤醒。
-  res.setHeader('cache-control', 'public, s-maxage=60, stale-while-revalidate=300');
-  sendHtml(res, 200, html);
+  await sendJoin(req, res);
 }

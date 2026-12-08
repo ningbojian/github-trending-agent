@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
- * 本人确认状态机：新设备请求 → 微信回复允许/拒绝 → 等待页轮询。
+ * 本人确认状态机：新设备请求 → 企微收到验证码 → 页面输入（或微信回复允许/拒绝）。
  * 这里用内存 kv 模拟 pending/编号/最新指针/节流四类 key。
  */
 
@@ -65,6 +65,7 @@ import {
   markApprovalSent,
   readApprovalState,
   resolveApproval,
+  verifyApprovalCode,
 } from '../src/panel/approval.js';
 
 const NOW = Date.parse('2026-12-07T02:00:00Z');
@@ -88,11 +89,11 @@ beforeEach(() => {
 });
 
 describe('beginApproval', () => {
-  it('第一次请求：生成 4 位编号，写 pending / 编号索引 / 最新指针', async () => {
+  it('第一次请求：生成 6 位验证码，写 pending / 编号索引 / 最新指针', async () => {
     const result = await begin();
     expect(result.kind).toBe('new');
     if (result.kind !== 'new') return;
-    expect(result.code).toMatch(/^\d{4}$/);
+    expect(result.code).toMatch(/^\d{6}$/);
     expect(hoisted.store.size).toBe(3);
   });
 
@@ -121,10 +122,15 @@ describe('beginApproval', () => {
     expect(later.kind).toBe('new');
   });
 
-  it('pending 过期后重新发起，旧编号作废', async () => {
+  it('pending 3 分钟过期后重新发起，旧验证码作废', async () => {
     const first = await begin();
     if (first.kind !== 'new') throw new Error('expected new');
-    const later = await begin({ now: NOW + 11 * 60 * 1000 });
+    // 2 分钟内仍是 waiting——有效期是 3 分钟，不是 10 分钟。
+    await expect(begin({ now: NOW + 2 * 60 * 1000 })).resolves.toEqual({
+      kind: 'waiting',
+      code: first.code,
+    });
+    const later = await begin({ now: NOW + 3 * 60 * 1000 + 1 });
     expect(later.kind).toBe('new');
     if (later.kind !== 'new') return;
     expect(later.code).not.toBe(first.code);
@@ -217,12 +223,77 @@ describe('readApprovalState / cancelApproval', () => {
 });
 
 describe('approvalMessage', () => {
-  it('带编号、设备描述、10 分钟有效期', () => {
-    const text = approvalMessage('4821', 'Windows 电脑 · 微信');
-    expect(text).toContain('4821');
+  it('带 6 位验证码、设备描述、3 分钟有效期，且不要求用户回复指令', () => {
+    const text = approvalMessage('482913', 'Windows 电脑 · 微信');
+    expect(text).toContain('482913');
     expect(text).toContain('Windows 电脑 · 微信');
-    expect(text).toContain('允许 4821');
-    expect(text).toContain('拒绝 4821');
-    expect(text).toContain('10 分钟');
+    expect(text).toContain('3 分钟');
+    expect(text).toContain('别把验证码发给任何人');
+    expect(text).not.toContain('允许');
+    expect(text).not.toContain('回复');
+  });
+});
+
+describe('verifyApprovalCode', () => {
+  it('输入正确验证码 → approved', async () => {
+    const started = await begin();
+    if (started.kind !== 'new') throw new Error('expected new');
+    const result = await verifyApprovalCode(
+      TOKEN_HASH,
+      SID_HASH,
+      started.code,
+      NOW + 1000,
+    );
+    expect(result).toEqual({ kind: 'approved' });
+    await expect(readApprovalState(TOKEN_HASH, SID_HASH, NOW + 2000)).resolves.toBe('approved');
+  });
+
+  it('输错 → wrong 并返回剩余次数；满 5 次 → too_many，pending 作废', async () => {
+    const started = await begin();
+    if (started.kind !== 'new') throw new Error('expected new');
+    const wrong = started.code === '000000' ? '111111' : '000000';
+    for (let attempt = 1; attempt <= 4; attempt += 1) {
+      const result = await verifyApprovalCode(TOKEN_HASH, SID_HASH, wrong, NOW + attempt);
+      expect(result).toEqual({ kind: 'wrong', remaining: 5 - attempt });
+    }
+    const last = await verifyApprovalCode(TOKEN_HASH, SID_HASH, wrong, NOW + 5);
+    expect(last).toEqual({ kind: 'too_many' });
+    // 作废后连正确码也不能再用，必须重新获取。
+    await expect(
+      verifyApprovalCode(TOKEN_HASH, SID_HASH, started.code, NOW + 6),
+    ).resolves.toEqual({ kind: 'expired' });
+  });
+
+  it('验证码和本机 sid 绑定：换一台设备用同一个码 → expired', async () => {
+    const started = await begin();
+    if (started.kind !== 'new') throw new Error('expected new');
+    const result = await verifyApprovalCode(
+      TOKEN_HASH,
+      'other-sid-hash',
+      started.code,
+      NOW + 1000,
+    );
+    expect(result).toEqual({ kind: 'expired' });
+  });
+
+  it('超过 3 分钟 → expired', async () => {
+    const started = await begin();
+    if (started.kind !== 'new') throw new Error('expected new');
+    const result = await verifyApprovalCode(
+      TOKEN_HASH,
+      SID_HASH,
+      started.code,
+      NOW + 3 * 60 * 1000 + 1,
+    );
+    expect(result).toEqual({ kind: 'expired' });
+  });
+
+  it('已被微信回复拒绝 → denied，页面不再接受输入', async () => {
+    const started = await begin();
+    if (started.kind !== 'new') throw new Error('expected new');
+    await resolveApproval('alice', 'deny', started.code, NOW + 1000);
+    await expect(
+      verifyApprovalCode(TOKEN_HASH, SID_HASH, started.code, NOW + 2000),
+    ).resolves.toEqual({ kind: 'denied' });
   });
 });

@@ -1375,52 +1375,6 @@ function sendJson(res: PanelResponse, status: number, value: unknown): void {
   res.send(JSON.stringify(value));
 }
 
-/**
- * 新设备等待本人确认的页面。
- *
- * 不渲染任何个人数据；只显示一个服务端生成的编号和设备描述。页面每 5 秒
- * 轮询一次状态，确认后整页重载进入面板，被拒绝/过期则回推广页。
- * 轮询 10 分钟自动停（和 pending 的 TTL 一致），避免永远挂着。
- */
-function waitingPage(token: string, code: string, platform: string): string {
-  const endpoint = `/api/panel?view=approval-status&t=${encodeURIComponent(token)}`;
-  const script = `<script>
-(function(){
-  var timer=setInterval(function(){
-    fetch('${endpoint}',{cache:'no-store'})
-      .then(function(r){return r.json();})
-      .then(function(d){
-        var st=document.getElementById('wait-status');
-        if(d.status==='approved'){
-          clearInterval(timer);
-          if(st) st.textContent='已通过，正在进入…';
-          setTimeout(function(){location.reload();},300);
-        }else if(d.status==='denied'||d.status==='expired'){
-          clearInterval(timer);
-          if(st) st.textContent='确认已过期';
-          setTimeout(function(){location.replace('/api/join?from=panel');},500);
-        }
-      })
-      .catch(function(){});
-  },5000);
-  setTimeout(function(){clearInterval(timer);},600000);
-})();
-</script>`;
-  return mobileDocument({
-    title: '等待面板主人确认',
-    body: [
-      '<div class="notice">',
-      '<h1>等待面板主人确认</h1>',
-      `<div>已向面板主人的微信发送确认消息（编号 <b>${escapeHtml(code)}</b>）。</div>`,
-      `<div class="form-note">设备：${escapeHtml(platform)}。面板主人回复「允许 ${escapeHtml(code)}」后，这台设备会直接进入。</div>`,
-      '<div class="form-note" id="wait-status">等待确认…</div>',
-      '<a class="wide link" href="/api/join?from=panel">这不是我的面板？了解 Pulse →</a>',
-      '</div>',
-    ].join(''),
-    script,
-  });
-}
-
 /** 同一用户对同一仓库两次写操作的间隔下限：挡住连点，以及「收藏↔取消」交替刷。 */
 const FAVORITE_COOLDOWN_MS = 10_000;
 
@@ -1629,7 +1583,7 @@ export default async function handler(
   const hasSidCookie = validSid(presentedSid);
   const sid = hasSidCookie ? presentedSid : generateSid();
 
-  // 设备准入：已绑定 / 已确认的设备直接放行；新设备发起本人确认；
+  // 设备准入：已绑定 / 已确认的设备直接放行；新设备去验证码页；
   // 转发链接的访客、抓取器、被拒绝的请求一律回推广页——零个人数据。
   const access = await checkPanelAccess({
     token,
@@ -1642,10 +1596,6 @@ export default async function handler(
     redirectToPromo(res);
     return;
   }
-  if (access.kind === 'throttled') {
-    sendMobileNotice(res, 429, '请求太频繁', '刚发过一条确认消息，等一分钟再刷新。');
-    return;
-  }
   if (access.kind === 'full') {
     sendMobileNotice(res, 409, '设备数量已满', '一个面板链接最多绑定 8 台设备。');
     return;
@@ -1655,10 +1605,15 @@ export default async function handler(
     return;
   }
   if (access.kind === 'waiting') {
-    // 只有新铸的 sid 才写预会话 Cookie。已有 Cookie 的访客（比如自己也用面板的人
-    // 打开别人的转发链接）不能被 10 分钟的 Max-Age 缩短原本 90 天的设备凭证。
-    if (!hasSidCookie) res.setHeader('set-cookie', access.setCookie);
-    sendHtml(res, 200, waitingPage(token, access.code, access.platform));
+    // 验证码页和加入页共用一个 URL：/api/join?t=… 有有效 token 时显示验证码表单，
+    // token 无效时显示普通加入页。验证码、sid Cookie 与校验全部在那边完成
+    // （见 api/join.ts）——面板这里只做跳转，避免两处各发一条消息。
+    res.status(302);
+    res.setHeader(
+      'Location',
+      `/api/join?t=${encodeURIComponent(token)}&verify=1`,
+    );
+    res.send('');
     return;
   }
   // 放行：总是续期 90 天设备 Cookie。

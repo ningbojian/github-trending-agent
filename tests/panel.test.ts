@@ -223,9 +223,8 @@ vi.mock('../src/panel/cache', () => ({
 const accessMock = vi.hoisted(() => ({
   result: { kind: 'allow', setCookie: 'pulse_panel=sid; HttpOnly' } as
     | { kind: 'allow'; setCookie: string }
-    | { kind: 'waiting'; setCookie: string; code: string; platform: string }
+    | { kind: 'waiting' }
     | { kind: 'promo' }
-    | { kind: 'throttled' }
     | { kind: 'full' }
     | { kind: 'unavailable' },
 }));
@@ -308,29 +307,14 @@ describe('api/panel 鉴权', () => {
     expect(state.headers['set-cookie']).toBeUndefined();
   });
 
-  it('新设备 → 等待确认页，带编号、设备描述和 Cookie', async () => {
-    accessMock.result = {
-      kind: 'waiting',
-      setCookie: 'pulse_panel=sid; HttpOnly',
-      code: '4821',
-      platform: 'Windows 电脑 · 微信',
-    };
+  it('新设备 → 跳到验证码页，不在面板这一侧发消息', async () => {
+    accessMock.result = { kind: 'waiting' };
+    const value = token();
     const { state, res } = response();
-    await handler({ method: 'GET', query: { t: token(), view: 'mobile' } }, res);
-    expect(state.status).toBe(200);
-    expect(state.body).toContain('等待面板主人确认');
-    expect(state.body).toContain('4821');
-    expect(state.body).toContain('Windows 电脑 · 微信');
-    expect(state.body).toContain('等待确认…');
-    expect(state.headers['set-cookie']).toContain('pulse_panel=');
-  });
-
-  it('确认消息发得太勤 → 429，不重复打扰本人', async () => {
-    accessMock.result = { kind: 'throttled' };
-    const { state, res } = response();
-    await handler({ method: 'GET', query: { t: token(), view: 'mobile' } }, res);
-    expect(state.status).toBe(429);
-    expect(state.body).toContain('请求太频繁');
+    await handler({ method: 'GET', query: { t: value, view: 'mobile' } }, res);
+    expect(state.status).toBe(302);
+    // 验证页和加入页共用一个 URL：跳过去时带上 token，页面自己决定展示哪种内容。
+    expect(state.headers.Location).toBe(`/api/join?t=${encodeURIComponent(value)}&verify=1`);
   });
 
   it('设备数已满 → 409', async () => {

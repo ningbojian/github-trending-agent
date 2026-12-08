@@ -7,16 +7,16 @@ import { kvCache } from '../db/schema.js';
  * 面板新设备的「本人确认」。
  *
  * 为什么不用「第一条链接自动绑定」：链接可能在打开前就被转发，谁先打开谁
- * 成为主人。确认消息只发给 token 的主人（企微 userid 来自签名 token），
- * 转发对象拿不到确认消息，也就拿不到绑定——首开窗口用身份闭环关掉。
+ * 成为主人。验证码只发到 token 主人的企业微信，转发对象拿不到验证码，
+ * 也就拿不到绑定——首开窗口用身份闭环关掉。
  *
  * 流程：
- * 1. 新设备打开链接 → 生成 4 位编号，写一条 pending，给主人发企微消息；
- * 2. 主人在微信里回复「允许 1234」/「拒绝 1234」→ 更新 pending 状态；
- * 3. 新设备每 3 秒轮询一次状态；通过就登记设备、写 token 绑定、渲染面板。
+ * 1. 新设备打开链接 → 生成 6 位验证码，写 pending，给主人发企微消息；
+ * 2. 页面跳到 /api/join?t=…，主人在同一页输入验证码；
+ * 3. 校验通过就登记设备、写 token 绑定、渲染面板。
  *
- * 防刷：同一用户 60 秒内最多触发一条确认消息；pending 10 分钟过期。
- * 编号按 userid 分 key——别人猜到编号也批不了你的请求。
+ * 防刷：同一用户 60 秒内最多发一条验证码；pending 3 分钟过期；
+ * 一条 pending 最多错 5 次。验证码按 userid 分 key——别人猜到也批不了你的请求。
  */
 
 const PENDING_PREFIX = 'panel-approve:v1:';
@@ -24,8 +24,13 @@ const CODE_PREFIX = 'panel-approve-code:v1:';
 const LATEST_PREFIX = 'panel-approve-latest:v1:';
 const SENT_PREFIX = 'panel-approve-sent:v1:';
 
-export const APPROVAL_TTL_MS = 10 * 60 * 1000;
+export const APPROVAL_TTL_MS = 3 * 60 * 1000;
 const SENT_THROTTLE_MS = 60 * 1000;
+/** 6 位数字：用户在企业微信里收到，回到打开面板的页面输入。 */
+const CODE_LENGTH = 6;
+const CODE_SPACE = 10 ** CODE_LENGTH;
+/** 一条 pending 最多试 5 次；错满作废，逼用户重新获取，挡暴力猜码。 */
+const MAX_ATTEMPTS = 5;
 
 export type ApprovalDecision = 'approve' | 'deny';
 export type ApprovalStatus = 'pending' | 'approved' | 'denied';
@@ -38,6 +43,8 @@ export interface PendingApproval {
   platform: string;
   status: ApprovalStatus;
   createdAt: string;
+  /** 已输错的次数；旧记录没这个字段，按 0 算。 */
+  attempts?: number;
 }
 
 export function pendingKey(tokenHash: string, sidHash: string): string {
@@ -66,7 +73,8 @@ function isPending(value: unknown): value is PendingApproval {
     typeof v.sidHash === 'string' &&
     typeof v.platform === 'string' &&
     (v.status === 'pending' || v.status === 'approved' || v.status === 'denied') &&
-    typeof v.createdAt === 'string'
+    typeof v.createdAt === 'string' &&
+    (v.attempts === undefined || typeof v.attempts === 'number')
   );
 }
 
@@ -163,13 +171,13 @@ export async function beginApproval(params: {
     .onConflictDoUpdate({
       target: kvCache.key,
       // 续期：最新指针必须跟着最近一次请求走，否则第二条请求会在
-      // 第一条的 10 分钟节点提前失效。
+      // 第一条的 3 分钟节点提前失效。
       set: { value: latest, expiresAt: latestExpiresAt },
     });
   return { kind: 'new', code };
 }
 
-/** 生成一个当前用户名下不冲突的 4 位编号。 */
+/** 生成一个当前用户名下不冲突的 6 位验证码。 */
 async function createCode(
   userid: string,
   tokenHash: string,
@@ -177,7 +185,7 @@ async function createCode(
   now: number,
 ): Promise<string> {
   for (let attempt = 0; attempt < 6; attempt += 1) {
-    const code = randomInt(0, 10_000).toString().padStart(4, '0');
+    const code = randomInt(0, CODE_SPACE).toString().padStart(CODE_LENGTH, '0');
     const row = await readRow(codeKey(userid, code));
     if (row && row.expiresAt > now) continue;
     await db()
@@ -235,13 +243,63 @@ export async function readApprovalState(
   return pending ? pending.status : 'expired';
 }
 
-/** 企微确认消息的文案。 */
+/** 企微验证码消息的文案：只发码，不让用户回「允许」。 */
 export function approvalMessage(code: string, platform: string): string {
   return [
-    `有人在「${platform}」上请求打开你的 Pulse 面板（编号 ${code}）。`,
-    `是你本人就回复「允许 ${code}」；不是你本人就回复「拒绝 ${code}」。`,
-    '10 分钟内有效。',
+    `你的 Pulse 面板验证码：${code}`,
+    `在打开面板的页面输入即可，3 分钟内有效。`,
+    `设备：${platform}。不是你本人操作就忽略这条消息，别把验证码发给任何人。`,
   ].join('\n');
+}
+
+/** 距下次可重发还有多少毫秒；0 = 现在就能发。 */
+export async function approvalThrottleRemaining(
+  userid: string,
+  now: number = Date.now(),
+): Promise<number> {
+  const row = await readRow(sentKey(userid));
+  return row && row.expiresAt > now ? Math.max(0, row.expiresAt - now) : 0;
+}
+
+export type VerifyApprovalResult =
+  | { kind: 'approved' }
+  | { kind: 'denied' }
+  | { kind: 'expired' }
+  | { kind: 'wrong'; remaining: number }
+  | { kind: 'too_many' };
+
+/**
+ * 校验用户在页面上输入的验证码。
+ *
+ * 只按 token + 本机 sid 找 pending——验证码和 pending 绑定，别人拿你的码
+ * 在另一台设备上也用不了。输错计数写回 pending；满 5 次直接作废，
+ * 用户必须重新获取一条新的。
+ */
+export async function verifyApprovalCode(
+  tokenHash: string,
+  sidHash: string,
+  code: string,
+  now: number = Date.now(),
+): Promise<VerifyApprovalResult> {
+  const pending = await readPending(tokenHash, sidHash, now);
+  if (!pending) return { kind: 'expired' };
+  if (pending.status === 'approved') return { kind: 'approved' };
+  if (pending.status === 'denied') return { kind: 'denied' };
+
+  const submitted = code.trim();
+  if (submitted !== pending.code) {
+    const attempts = (pending.attempts ?? 0) + 1;
+    if (attempts >= MAX_ATTEMPTS) {
+      await db().delete(kvCache).where(eq(kvCache.key, pendingKey(tokenHash, sidHash)));
+      await db().delete(kvCache).where(eq(kvCache.key, codeKey(pending.userid, pending.code)));
+      return { kind: 'too_many' };
+    }
+    await writePending({ ...pending, attempts }, now);
+    return { kind: 'wrong', remaining: MAX_ATTEMPTS - attempts };
+  }
+
+  await writePending({ ...pending, status: 'approved', attempts: pending.attempts ?? 0 }, now);
+  return { kind: 'approved' };
 }
 
 export interface ResolveResult {

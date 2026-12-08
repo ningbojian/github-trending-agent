@@ -200,7 +200,7 @@ export function suspectedCommandUsage(content: string): UsageKey | null {
  * 必须整条消息就是命令——「允许我看看这个项目」仍是正常提问，不能吞掉。
  * 全角数字顺手转成半角：微信中文输入法下很容易打出「１２３４」。
  */
-const APPROVAL_COMMAND_RE = /^(允许|同意|批准|拒绝|不同意)(?:\s*([0-9]{4}))?$/;
+const APPROVAL_COMMAND_RE = /^(允许|同意|批准|拒绝|不同意)(?:\s*([0-9]{4,8}))?$/;
 
 export interface ApprovalCommand {
   decision: 'approve' | 'deny';

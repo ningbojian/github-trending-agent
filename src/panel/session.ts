@@ -18,6 +18,16 @@ import { kvCache } from '../db/schema.js';
  *   上限 8 台），TTL 跟随 token；
  * - Cookie 里只放 sid 原文，库里只存 SHA-256——库/备份泄漏拿不到可用的凭证。
  *
+ * 谁绑谁（这是最容易说反的一层）：
+ * - **token 强绑 userid**：userid 写在 HMAC 签名里，改一个字节签名就失效；
+ * - **sid 不绑 userid**：Cookie 只是一个随机设备标识，代表「这台浏览器」，
+ *   不代表「谁」。userid 与设备的信任是验证通过后另记的一笔
+ *   <userid, sidHash>，所以一台设备可以被多个 userid 信任（同一台电脑先后
+ *   打开过两个人的链接，各记各的，互不串数据）；
+ * - **token 与设备是多对多**：一个 token 最多绑 8 台设备，一台设备也能持有
+ *   多个 token 的绑定。两层缺一不可：只有 Cookie 没有 token，看不到任何
+ *   数据；只有 token、设备没被信任，就必须过验证码。
+ *
  * 首开的边界由 approval.ts 的「本人微信确认」接管：即使链接在打开前就被
  * 转发，对方也拿不到绑定，因为确认消息只发给 token 的主人。
  */
@@ -27,8 +37,16 @@ const DEVICE_PREFIX = 'panel-device:v1:';
 
 export const PANEL_SESSION_COOKIE = 'pulse_panel';
 
-/** 待确认阶段 Cookie 只活 10 分钟，确认后换成 90 天的设备凭证。 */
-export const PANEL_PENDING_COOKIE_MAX_AGE = 10 * 60;
+/**
+ * 验证码阶段的「临时设备身份」。
+ *
+ * 单独一个 Cookie 名和路径：验证页在 /api/join，设备凭证只发给 /api/panel。
+ * 同名不同路径会在浏览器里变成两枚 Cookie（长路径优先），反而让面板读到旧的
+ * sid——分名分路径是唯一没有歧义的做法。确认通过后换成 90 天的设备凭证。
+ */
+export const PANEL_PENDING_COOKIE = 'pulse_pending';
+export const PANEL_PENDING_COOKIE_PATH = '/api/join';
+export const PANEL_PENDING_COOKIE_MAX_AGE = 3 * 60;
 export const PANEL_DEVICE_TTL_MS = 90 * 24 * 60 * 60 * 1000;
 
 /** 一个 token 最多允许多少台设备；正常用户 2–3 台，给足余量但不无限。 */
@@ -78,6 +96,18 @@ export function panelSessionCookie(sid: string, maxAgeSec: number): string {
   return [
     `${PANEL_SESSION_COOKIE}=${sid}`,
     `Path=${COOKIE_PATH}`,
+    'HttpOnly',
+    'Secure',
+    'SameSite=Lax',
+    `Max-Age=${Math.max(0, Math.floor(maxAgeSec))}`,
+  ].join('; ');
+}
+
+/** 验证页的临时 sid：只发给 /api/join，3 分钟后自然失效。 */
+export function panelPendingCookie(sid: string, maxAgeSec: number): string {
+  return [
+    `${PANEL_PENDING_COOKIE}=${sid}`,
+    `Path=${PANEL_PENDING_COOKIE_PATH}`,
     'HttpOnly',
     'Secure',
     'SameSite=Lax',

@@ -52,6 +52,12 @@ const CSS = `
   .form-card button{width:100%;margin-top:14px;padding:12px;background:var(--ink);color:#fff;border:2px solid var(--ink);font-size:14px;font-weight:600;font-family:inherit;cursor:pointer;}
   .form-card button:focus{outline:3px solid var(--blue);outline-offset:2px;}
   .form-card .hint{font-size:11px;color:var(--muted);margin-top:12px;line-height:1.6;}
+  .form-card .form-title{font-size:15px;font-weight:700;margin-bottom:10px;}
+  .form-card .err{margin:0 0 10px;padding:8px 10px;background:#FEE2E2;border:2px solid var(--ink);font-size:12px;}
+  .form-card .ok{margin:0 0 10px;padding:8px 10px;background:#EEF2FF;border:2px solid var(--ink);font-size:12px;}
+  .form-card button.ghost{background:#fff;color:var(--ink);margin-top:8px;}
+  .form-card button:disabled{opacity:.55;cursor:default;}
+  .form-card .code-input{letter-spacing:6px;text-align:center;font-size:22px;font-weight:700;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;}
   .foot{text-align:center;font-size:11px;color:var(--muted);margin:18px 16px 0;}
 `;
 
@@ -128,6 +134,54 @@ export function renderLandingPage(options: {
     ${options.banner ? `<div class="banner">${escapeHtml(options.banner)}</div>` : ''}
     <div class="cards">${cards}</div>`;
   return document(options.title, body, CSS, options.share);
+}
+
+/**
+ * 面板设备验证页（/api/join?t=…）。
+ *
+ * 和加入页共用一个 URL：有有效 token 时显示验证码表单，没有 token 时
+ * 同一个 handler 渲染普通加入页。验证码只发到本人企微，页面上不显示码。
+ */
+export function renderVerifyPage(options: {
+  token: string;
+  /** 是否已经发过一条验证码（决定按钮文案是「发送」还是「重新发送」）。 */
+  sent: boolean;
+  error?: string;
+  /** 重发冷却剩余秒数；>0 时按钮禁用。 */
+  cooldownSec?: number;
+}): string {
+  const action = `/api/join?t=${encodeURIComponent(options.token)}`;
+  const cooldown = options.cooldownSec ?? 0;
+  const status = options.error
+    ? `<div class="err">${escapeHtml(options.error)}</div>`
+    : options.sent
+      ? '<div class="ok">验证码已发到你的企业微信，3 分钟内有效。</div>'
+      : '<div class="hint">还没发送验证码，点下面的按钮获取。</div>';
+  const body = `<div class="form-card">
+    <div class="form-title">输入验证码</div>
+    ${status}
+    <form method="post" action="${escapeHtml(action)}">
+      <input type="hidden" name="action" value="verify">
+      <label for="code">6 位验证码</label>
+      <input class="code-input" id="code" name="code" type="text" inputmode="numeric"
+        pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required autofocus>
+      <button type="submit">进入面板</button>
+    </form>
+    <form method="post" action="${escapeHtml(action)}">
+      <input type="hidden" name="action" value="resend">
+      <button class="ghost" type="submit"${cooldown > 0 ? ' disabled' : ''}>${
+        cooldown > 0
+          ? `${Math.ceil(cooldown)} 秒后可重发`
+          : options.sent
+            ? '重新发送验证码'
+            : '发送验证码'
+      }</button>
+    </form>
+    <div class="hint">验证码只发给你本人，别转发。没收到就看企业微信里「${BRAND.name}」的会话。</div>
+  </div>`;
+  // 表单页无动效——专注输入。
+  const formCss = CSS.replace(/animation:[^;]+;/g, '').replace(/@keyframes[^}]+}/g, '');
+  return document('输入验证码', body, formCss);
 }
 
 /** 邮箱订阅表单页（无动效，专注输入）。 */

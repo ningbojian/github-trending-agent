@@ -8,6 +8,7 @@ import { getDailyObservations } from '../src/agent/observation.js';
 import { pushTrackedChanges } from '../src/agent/tracking-check.js';
 import { pushWeeklyReviews } from '../src/agent/weekly-review.js';
 import { prewarmDigests } from '../src/agent/prewarm.js';
+import { mobileWeeklyReads } from '../src/panel/mobile-data.js';
 import { pushEmailDigests } from '../src/email/push.js';
 import { resolveBaseUrl } from '../src/email/tokens.js';
 import { getWeComMemberCount } from '../src/wecom/capacity.js';
@@ -228,6 +229,14 @@ export default async function handler(
     // 两个渠道都发完后刷新窗口，让下一次 tick 看到最新的 lastSentAt/lastDigestAt。
     if (due) {
       await refreshDueState(now);
+      // 面板「本周值得读」的中文标题在这里预热：用户第一次打开面板时
+      // 不该为了 5 条标题等一次模型调用。翻译走 180 天缓存，之后每天零成本。
+      // 时间不够就跳过——预热失败不影响面板的按需翻译。
+      if (285_000 - (Date.now() - startedAt) > 25_000) {
+        await mobileWeeklyReads(now).catch((err: unknown) => {
+          console.error('[cron] weekly reads prewarm failed:', err);
+        });
+      }
     }
     // 每周复盘：只在周一 10:00–12:00 跑；函数自身仍按「本周未发」幂等。
     // 周一的「机会」不再单独推送——已经并进当天那一张简报，微信每天只发一条。

@@ -649,9 +649,8 @@ describe('/api/email-settings', () => {
     expect(res.body).toContain('value="20" selected');
     expect(res.body).toContain('value="rust" checked');
     expect(res.body).toContain('value="ai"');
-    expect(res.body).toContain('邮件附带机会');
-    expect(res.body).toContain('每天简报里附带 3 个机会');
-    expect(res.body).toContain('name="weeklyOpportunities" value="on" checked');
+    expect(res.body).not.toContain('邮件附带机会');
+    expect(res.body).not.toContain('weeklyOpportunities');
     expect(res.body).not.toContain('每周机会');
   });
 
@@ -714,7 +713,8 @@ describe('/api/email-settings', () => {
         languages: ['python', 'rust'],
         topics: [],
         keywords: ['ai', '开发效率'],
-        weeklyOpportunities: false,
+        // 字段保留兼容存量 JSON；邮件已不再附带机会，保存时按默认 true 归一化。
+        weeklyOpportunities: true,
       },
     });
     expect(dueStateMock.invalidateDueState).toHaveBeenCalled();

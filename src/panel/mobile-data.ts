@@ -29,8 +29,12 @@ export interface MobileRepo {
   /** 「适合谁」标签（不含「适合：」前缀）；缺省不渲染。 */
   fitFor?: string;
   stars: number;
+  /** 近 7 天涨星；热榜卡片写成「7 天 +1.2k★」。 */
+  starsDelta?: number;
+  /** 今天是否新上榜；热榜卡片写成「今天新上榜」。 */
+  isNew?: boolean;
   htmlUrl: string;
-  /** 主语言；卡片左上角第一个标签。null 表示没识别出来（不占位）。 */
+  /** 主语言；热榜事实行会带上它，不再做成右上角标签。null 表示没识别出来。 */
   language: string | null;
 }
 
@@ -53,6 +57,8 @@ function mapSnapshot(items: DigestSnapshotItem[]): MobileRepo[] {
     longDescription: item.long,
     fitFor: item.fit,
     stars: item.stars,
+    starsDelta: item.starsDelta,
+    isNew: item.isNew,
     htmlUrl: item.htmlUrl,
     language: item.language,
   }));

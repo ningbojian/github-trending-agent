@@ -163,13 +163,13 @@ export function renderJoinPage(options: JoinPageOptions): string {
   const email = emailEntry(options);
   const base = options.shareBaseUrl?.replace(/\/+$/, '');
   // 分享卡片单独写一套：导航栏标题可以短，朋友圈/会话里的卡片得说清
-  // 「这是什么、点开能得到什么」。图片用公开的 512 图标（微信要求 ≥300×300）。
+  // 「这是什么、点开能得到什么」。图片用白底像素小人（微信要求 ≥300×300）。
   const share: ShareMeta = {
     title: 'Pulse · 每天一份中文 GitHub 热榜简报',
     description:
       '每天从 GitHub 热榜里挑几条值得看的项目，用中文写简介和「适合谁」。微信里直接收，也可以邮箱订阅。',
     url: base ? `${base}/api/join` : undefined,
-    image: base ? `${base}/docs/assets/icon-512.png` : undefined,
+    image: base ? `${base}/docs/assets/h5-person-avatar-white-640.png` : undefined,
   };
   return renderLandingPage({
     title: '订阅 Pulse 简报',

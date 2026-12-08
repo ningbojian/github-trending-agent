@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { db } from '../db/client.js';
 import { kvCache } from '../db/schema.js';
 import { generateObjectSafe, type LlmChoice } from './llm.js';
-import { looksChinese } from './repo-summary.js';
 
 /**
  * 社区故事的中文标题 / 摘要（HN / Lobsters）。
@@ -31,7 +30,7 @@ export interface StorySummary {
   abstract: string;
 }
 
-const CACHE_PREFIX = 'story-zh:v1:';
+const CACHE_PREFIX = 'story-zh:v2:';
 const CACHE_TTL_MS = 180 * 24 * 60 * 60 * 1000;
 /** 单批条数：5 条常驻 + 偶尔补历史，10 条足够且不会让网关超时。 */
 const BATCH_SIZE = 10;
@@ -66,6 +65,19 @@ export function storyCacheKey(source: string, sourceId: string): string {
 
 function storyId(item: StorySummaryInput): string {
   return `${item.source}:${item.sourceId}`;
+}
+
+/**
+ * 故事标题的「译成中文」判定不能沿用简介的 30% 比例：科技标题里
+ * Postgres / Rust / Show HN 这类专有名词本来就该保留英文，CJK 占比
+ * 很容易低于 30%，会被误判成「没翻译」而丢掉。只要出现 ≥2 个汉字
+ * 就认为模型确实译过；整句英文仍会被挡掉。
+ */
+function hasChinese(text: string): boolean {
+  const cjk = Array.from(text).filter((c) =>
+    /[㐀-䶿一-鿿豈-﫿]/.test(c),
+  ).length;
+  return cjk >= 2;
 }
 
 /** 缓存失效依据：标题或摘要原文变了就重译。 */
@@ -122,7 +134,9 @@ async function readCache(
       value &&
       typeof value.title === 'string' &&
       typeof value.abstract === 'string' &&
-      typeof value.src === 'string'
+      typeof value.src === 'string' &&
+      // 旧版本可能把英文原文写进缓存；读到英文标题按未命中处理，重译一次。
+      hasChinese(value.title)
     ) {
       cached.set(row.key, { title: value.title, abstract: value.abstract, src: value.src });
     }
@@ -189,9 +203,12 @@ export async function loadStorySummaries(
       const id = row.id.trim();
       if (!wanted.has(id)) continue;
       const title = row.title.trim();
-      const abstract = row.abstract.trim();
+      const rawAbstract = row.abstract.trim();
       // 只收中文结果：模型偶尔会原样返回英文，不能把它当翻译写进缓存。
-      if (title === '' || !looksChinese(title)) continue;
+      // 摘要里专有名词多，同样只要求「出现过汉字」；整段英文则丢弃，
+      // 宁可少一行摘要，也不把英文当中文展示。
+      if (title === '' || !hasChinese(title)) continue;
+      const abstract = rawAbstract !== '' && hasChinese(rawAbstract) ? rawAbstract : '';
       result.set(id, { title, abstract });
       const item = batch.find((i) => storyId(i) === id);
       if (item) {

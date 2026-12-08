@@ -657,6 +657,31 @@ describe('api/panel 视图', () => {
     expect(payload.message).toContain('热榜筛选即时生效，机会明天按新口味生成');
   });
 
+  it('H5 取消所有关注方向 → 提交空数组，而不是保留旧值', async () => {
+    const { state, res } = response();
+    await handler(
+      {
+        method: 'POST',
+        query: { t: token(), view: 'mobile', action: 'save-prefs' },
+        body: {
+          pushTime: '10:30',
+          digestCount: '5',
+          opportunityCount: '2',
+          intervalDays: '1',
+          topicsPresent: '1',
+          keywords: '',
+          languages: '',
+        },
+      },
+      res,
+    );
+    expect(state.status).toBe(200);
+    expect(prefsMock.mergePreferences).toHaveBeenCalledWith(
+      'alice',
+      expect.objectContaining({ topics: [] }),
+    );
+  });
+
   it('H5 重置口味 → 文案说明热榜恢复不限、机会明天，且不删联想缓存', async () => {
     const { state, res } = response();
     await handler(

@@ -42,17 +42,17 @@ describe('入口落地页（像素风）', () => {
         title: 'Pulse · 分享标题',
         description: '分享描述',
         url: 'https://ghtrending.cyou/api/join',
-        image: 'https://ghtrending.cyou/docs/assets/icon-512.png',
+        image: 'https://ghtrending.cyou/docs/assets/h5-person-avatar-white-640.png',
       },
     });
     expect(shared).toContain('<meta name="description" content="分享描述">');
     expect(shared).toContain('<meta property="og:title" content="Pulse · 分享标题">');
     expect(shared).toContain(
-      '<meta property="og:image" content="https://ghtrending.cyou/docs/assets/icon-512.png">',
+      '<meta property="og:image" content="https://ghtrending.cyou/docs/assets/h5-person-avatar-white-640.png">',
     );
     // 微信内置浏览器可能忽略 og：正文首图才是朋友圈封面的兜底
     expect(shared).toContain(
-      '<img class="buddy" src="https://ghtrending.cyou/docs/assets/icon-512.png"',
+      '<img class="buddy" src="https://ghtrending.cyou/docs/assets/h5-person-avatar-white-640.png"',
     );
   });
   it('没有分享信息时不输出 og，避免单测/本地写出假地址', () => {

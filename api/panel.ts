@@ -1745,17 +1745,21 @@ export default async function handler(
           }
           const splitList = (s: string): string[] =>
             s.split(/[,，]/).map((v) => v.trim()).filter((v) => v !== '');
-          // 移动端表单没有「关注方向」字段。这里若无条件传 topics: []
-          // 用户改一次推送时间就把口味清空了，所以只在字段真的提交上来时覆盖。
+          // 新版表单带 topicsPresent 标记：即使一个方向都没选，也按「清空」提交；
+          // 旧版表单没有这个字段，仍然只在 topics 真的提交时覆盖，避免改推送时间把口味清空。
           const topicsSubmitted = fieldsAll.topics;
+          const topicsPatch =
+            fields.topicsPresent === '1'
+              ? { topics: (topicsSubmitted ?? []).map(String) }
+              : topicsSubmitted === undefined
+                ? {}
+                : { topics: topicsSubmitted.map(String) };
           await mergePreferences(userid, {
             pushTime,
             digestCount,
             opportunityCount,
             intervalDays,
-            ...(topicsSubmitted === undefined
-              ? {}
-              : { topics: topicsSubmitted.map(String) }),
+            ...topicsPatch,
             languages: splitList(fields.languages ?? ''),
             keywords: splitList(fields.keywords ?? ''),
           });

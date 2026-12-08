@@ -9,6 +9,7 @@ import { escapeHtml } from '../http/html.js';
 import { buildAuthorizeUrl } from '../github/oauth.js';
 import { loadBindingAuth } from '../github/stars.js';
 import { displayRepoName } from '../shared/repo-display.js';
+import { shortStars } from '../shared/news.js';
 import { splitAssociationCard } from '../shared/association-card.js';
 import { looksChinese } from '../agent/repo-summary.js';
 import { pixelIcon, plantIcon } from './pixel-icons.js';
@@ -80,8 +81,11 @@ interface CardCtx {
 }
 
 interface CardOpts {
-  /** 卡片标签；收藏页不传。 */
-  theme?: string;
+  /**
+   * 「为什么推给你」：机会卡是推荐理由，热榜卡是上榜事实。
+   * 放在仓库名和简介之间，替代原来的语言/主题标签。
+   */
+  reason?: string;
   /** 口味反馈按钮：只有机会页有。 */
   feedback?: boolean;
   /** 不感兴趣时是否允许收起；顶金币的奖品卡传 false（刚抽到就藏起来很怪）。 */
@@ -144,17 +148,14 @@ function repoCard(
   // 公开页/邮件/面板详情优先用两句推荐；旧快照没有 long 时回退 28 字 summary。
   const description = repo.longDescription?.trim() || repo.description?.trim() || '';
   const fit = repo.fitFor?.trim() ?? '';
-  // 标签统一成「语言 + 这一页的语义」两个：热榜是语言、机会是语言+主题、
-  // 收藏是语言+收藏。只显示一个的话，用户分不清「前端」是语言还是主题。
-  const tags = [repo.language, opts.theme]
-    .map((t) => (typeof t === 'string' ? t.trim() : ''))
-    .filter((t, i, all) => t !== '' && all.findIndex((x) => x.toLowerCase() === t.toLowerCase()) === i)
-    .slice(0, 2);
-  const tag = tags.length
-    ? `<div class="tags">${tags.map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join('')}</div>`
-    : '';
-  // 首行：仓库名（身份） + 语言/主题（分类） + 星标（热度）。
-  // 名字 flex:1 + 省略号：长名字不会把标签和星标挤出去，完整名在 title 属性里。
+  // 右上角不再挂语言/主题标签：语言对「为什么推给我」没有解释力，
+  // 主题又太粗。改成一行理由/上榜事实，用户一眼知道这条跟自己有什么关系。
+  const reasonLine =
+    opts.reason !== undefined && opts.reason.trim() !== ''
+      ? `<div class="reason-line">${escapeHtml(opts.reason.trim())}</div>`
+      : '';
+  // 首行：仓库名（身份） + 星标（热度）。
+  // 名字 flex:1 + 省略号：长名字不会把星标挤出去，完整名在 title 属性里。
   const name = description !== ''
     ? `<span class="repo-name" title="${escapeHtml(repo.fullName)}">${escapeHtml(shown)}</span>`
     : '';
@@ -166,7 +167,11 @@ function repoCard(
   const fitLine = fit !== ''
     ? `<div class="fit-line"><span class="tag fit">适合：${escapeHtml(fit)}</span></div>`
     : '';
-  const topline = `<div class="topline">${name}${tag}<div class="meta"><span>★ ${repo.stars.toLocaleString()}</span></div></div>`;
+  const starMeta =
+    repo.stars > 0
+      ? `<div class="meta"><span>★ ${repo.stars.toLocaleString()}</span></div>`
+      : '';
+  const topline = `<div class="topline">${name}${starMeta}</div>`;
   // 收起态：只留一行「已收起 · 展开」，仓库名还在，用户知道藏的是谁。
   // 整行是按钮，点一下就地展开——不撤反馈信号，也不发请求。
   const stub = opts.feedback
@@ -183,6 +188,7 @@ function repoCard(
       <a class="card-main" href="${escapeHtml(clickUrl)}" target="_self">
         <div class="body">
           ${topline}
+          ${reasonLine}
           ${headline}
           ${fitLine}
         </div>
@@ -248,8 +254,9 @@ interface OppPick {
   htmlUrl: string;
   stars: number;
   language: string | null;
-  label: string;
-  /** 卡片标题：中文简介；没有时用「相关方向」的中文占位。 */
+  /** 推荐理由：卡片上单独一行，替代原来的主题标签。 */
+  reason: string;
+  /** 卡片标题：中文简介；没有时留空，退回流仓库名当标题。 */
   description: string;
 }
 
@@ -297,7 +304,7 @@ function oppPane(
           },
           [pick.fullName],
           ctx,
-          { theme: pick.label, feedback: true, collapsible: false },
+          { reason: pick.reason, feedback: true, collapsible: false },
         )}</div>
       </div>
     </div>`
@@ -634,11 +641,20 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
     const cached = (backfill.get(candidate.fullName.toLowerCase()) ?? '').trim();
     if (cached !== '' && looksChinese(cached)) return cached;
     const raw = rawDescriptionOf(candidate.description);
-    if (raw === '') return '';
-    if (looksChinese(raw)) return raw;
+    if (raw === '' || !looksChinese(raw)) return '';
+    return raw;
+  };
+  // 「为什么推给你」：优先用归档里存的推荐理由（联想规则或模型重排写的），
+  // 旧数据没有理由前缀时退回主题关系。它替代了右上角那个没有解释力的语言标签。
+  const reasonFor = (candidate: {
+    description: string | null;
+    matchedTheme: string;
+  }): string => {
+    const raw = splitAssociationCard(candidate.description).reason?.trim() ?? '';
+    if (raw !== '' && looksChinese(raw)) return `推荐理由：${raw}`;
     return candidate.matchedTheme === '共现'
-      ? '和你关注的方向相关'
-      : `与「${candidate.matchedTheme}」相关`;
+      ? '推荐理由：和你最近关注的方向相关'
+      : `推荐理由：你关注「${candidate.matchedTheme}」`;
   };
   // 旧归档缺中文：后台补翻（本次渲染不等它）。先顾今天，再顾历史，最多 20 条。
   const needsTranslation = allCandidates
@@ -669,7 +685,7 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
             htmlUrl: firstUnclaimed.htmlUrl,
             stars: firstUnclaimed.stars,
             language: firstUnclaimed.language ?? null,
-            label: firstUnclaimed.matchedTheme,
+            reason: reasonFor(firstUnclaimed),
             description: zhFor(firstUnclaimed),
           }
         : null,
@@ -701,7 +717,7 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
         continue;
       }
       // 归档里的 description 可能带「推荐理由｜」前缀；正文只放仓库描述，
-      // 理由已经由 matchedTheme 标签表达，不再重复占一行。
+      // 理由单独占一行——这比原来的主题标签更能解释「为什么推给我」。
       cards.push(
         repoCard(
           {
@@ -713,7 +729,7 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
           },
           allNames,
           ctx,
-          { theme: c.matchedTheme, feedback: true },
+          { reason: reasonFor(c), feedback: true },
         ),
       );
     }
@@ -780,8 +796,11 @@ function sentDigestBlock(digests: SentDigest[], today: string, ctx: CardCtx): st
           (it) => `<a class="sent-row" href="${escapeHtml(
             buildClickLink(ctx.baseUrl, ctx.userid, it.fullName),
           )}">
-          <span class="sr-name">${escapeHtml(it.fullName)}</span>
-          <span class="sr-star">★ ${it.stars.toLocaleString()}</span>
+          <span class="sr-main">
+            <span class="sr-name">${escapeHtml(it.fullName)}</span>
+            ${it.description ? `<span class="sr-desc">${escapeHtml(it.description)}</span>` : ''}
+          </span>
+          ${it.stars > 0 ? `<span class="sr-star">★ ${it.stars.toLocaleString()}</span>` : ''}
         </a>`,
         )
         .join('')}`,
@@ -832,8 +851,19 @@ function readingBlock(items: MobileReadingItem[], limit = 5): string {
       // 中文标题/摘要优先；翻译没回来时退回英文原文，但绝不截断。
       const title = item.titleZh ?? item.title;
       const abstract = item.abstractZh ?? '';
+      // 原文站点（github.blog / arstechnica.com）放在标题同行；HN/Lobsters
+      // 只是讨论入口，不是内容信源，所以不占这一行。
+      let host = '';
+      try {
+        host = new URL(item.url).hostname.replace(/^www\./, '');
+      } catch {
+        // 坏 URL 不显示信源，不影响整行
+      }
       return `<div class="read-row">
-      <div class="read-main"><a class="read-title" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(title)}</a>${
+      <div class="read-main">
+        <div class="read-title-row"><a class="read-title" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(title)}</a>${
+          host === '' ? '' : `<span class="read-src">${escapeHtml(host)}</span>`
+        }</div>${
         abstract === ''
           ? ''
           : `<div class="read-abs">${escapeHtml(abstract)}</div>`
@@ -913,6 +943,22 @@ function onboardingBlock(
   </div>`;
 }
 
+/**
+ * 热榜卡片的上榜事实：新上榜 / 近 7 天涨星 / 语言。
+ *
+ * 语言不再做成右上角标签——它解释不了「为什么值得看」；
+ * 把「今天新上榜」「7 天 +1.2k★」这类事实写出来，同一张榜才有信息差。
+ */
+function trendingReason(repo: MobileRepo): string {
+  const parts: string[] = [];
+  if (repo.isNew) parts.push('今天新上榜');
+  const delta = repo.starsDelta ?? 0;
+  if (delta > 0) parts.push(`7 天 +${shortStars(delta)}★`);
+  const language = repo.language?.trim();
+  if (language) parts.push(language);
+  return parts.join(' · ');
+}
+
 async function trendingView(userid: string, ctx: CardCtx, page = 1): Promise<string> {
   const [{ items, date, fresh }, sent, obs, reads] = await Promise.all([
     mobileTrending(),
@@ -940,7 +986,9 @@ async function trendingView(userid: string, ctx: CardCtx, page = 1): Promise<str
     current * TRENDING_PAGE_SIZE,
   );
   const names = items.map((x) => x.fullName);
-  const cards = pageItems.map((r) => repoCard(r, names, ctx));
+  const cards = pageItems.map((r) =>
+    repoCard(r, names, ctx, { reason: trendingReason(r) }),
+  );
   const pager = panelPager(current, pages, ctx.token, 'trending');
   return `${observation}${reading}<div class="daylabel">${escapeHtml(label)}${
     pages > 1 ? ` · 第 ${current}/${pages} 页` : ''
@@ -1019,7 +1067,7 @@ async function favoritesView(userid: string, ctx: CardCtx, page = 1): Promise<st
       : `我的收藏 · <span id="fav-total">${total}</span>`;
   return `<div class="daylabel" id="fav-head">${head}</div>
     <div class="list">${items
-      .map((r) => repoCard(r, items.map((x) => x.fullName), favCtx, { theme: '收藏' }))
+      .map((r) => repoCard(r, items.map((x) => x.fullName), favCtx))
       .join('')}</div>
     ${panelPager(current, pages, ctx.token, 'favorites')}`;
 }
@@ -1053,6 +1101,14 @@ function accountView(userid: string, token: string): Promise<string> {
     )} 条热榜 + 1 个面板入口。`;
     const setKeyHref = `/api/panel?view=mobile-setkey&k=${encodeURIComponent(a.setKeyToken)}&t=${encodeURIComponent(token)}`;
     const llmNow = a.llm.custom ? `自定义 · ${escapeHtml(a.llm.model ?? '')}` : '默认（不消耗 Key）';
+    // 「关注方向」以前只在详情里显示、没有输入入口；现在做成可多选的 chips，
+    // 和关键词/语言一起提交，用户在哪一项都能改。
+    const topicChips = DIRECTIONS.map(
+      (direction) =>
+        `<label class="pref-chip"><input type="checkbox" name="topics" value="${direction.key}"${
+          a.topics.includes(direction.key) ? ' checked' : ''
+        }><span>${escapeHtml(direction.label)}</span></label>`,
+    ).join('');
 
     // 「我的口味」分两层：上面是从收藏 + 红心真正攒出来的，下面是手动设置。
     // 只显示手动设置会让点了红心的人以为「功能没生效」——这两件事必须分开说。
@@ -1064,8 +1120,13 @@ function accountView(userid: string, token: string): Promise<string> {
     const learnedParts: string[] = [];
     if (learnedTop.length > 0) learnedParts.push(`常看 ${learnedTop.join('、')}`);
     if (t.suppressed.length > 0) learnedParts.push(`少看 ${t.suppressed.slice(0, 2).join('、')}`);
+    const directionLabel = new Map(DIRECTIONS.map((d) => [d.key, d.label]));
     const manualLine =
-      [a.topics.join('、'), a.languages.join('、'), a.keywords.join('、')]
+      [
+        a.topics.map((key) => directionLabel.get(key) ?? key).join('、'),
+        a.languages.join('、'),
+        a.keywords.join('、'),
+      ]
         .filter((part) => part !== '')
         .join(' · ');
     const tasteLine =
@@ -1077,9 +1138,6 @@ function accountView(userid: string, token: string): Promise<string> {
       ['常看话题', t.topics.length ? t.topics.map((x) => x.name).join('、') : '还没攒够'],
       ['常看语言', t.languages.length ? t.languages.map((x) => x.name).join('、') : '还没攒够'],
       ['少看', t.suppressed.length ? t.suppressed.join('、') : '无'],
-      ['手动关注方向', a.topics.length ? a.topics.join('、') : '未设置'],
-      ['手动语言', a.languages.length ? a.languages.join('、') : '不限'],
-      ['手动关键词', a.keywords.length ? a.keywords.join('、') : '无'],
     ]
       .map(
         ([label, value]) =>
@@ -1093,12 +1151,15 @@ function accountView(userid: string, token: string): Promise<string> {
     </div>
 
     <form class="info" data-action="save-prefs">
+      <input type="hidden" name="topicsPresent" value="1">
       <div class="form-title">推送设置</div>
       <label>推送时间（北京时间，整点 / 半点） <select name="pushTime" required>${timeOptions}</select></label>
       <label>热榜条数 <select name="digestCount" required>${countOptions}</select></label>
       <label>机会条数 <select name="opportunityCount" required>${opportunityOptions}</select></label>
       <div class="form-note" id="count-hint">${escapeHtml(countHint)}</div>
       <label>每 N 天推一次 <input name="intervalDays" type="number" min="1" max="30" value="${a.intervalDays}" required></label>
+      <label>关注方向（可多选）</label>
+      <div class="pref-chips">${topicChips}</div>
       <label>关键词（逗号分隔） <input name="keywords" value="${escapeHtml(a.keywords.join('，'))}" placeholder="agent，前端"></label>
       <label>语言（逗号分隔） <input name="languages" value="${escapeHtml(a.languages.join('，'))}" placeholder="Python，Rust"></label>
       <div class="form-note">机会（联想仓库）明天按新口味生成，今天已生成的不重算；热榜的方向 / 语言 / 关键词筛选即时生效，推送时间与条数也即时生效。</div>
@@ -1450,7 +1511,7 @@ export function renderMobilePanel(
     title: 'Pulse · 每天一份中文 GitHub 热榜简报',
     description:
       '每天从 GitHub 热榜里挑几条值得看的项目，用中文写简介和「适合谁」。',
-    image: base ? `${base}/docs/assets/icon-512.png` : undefined,
+    image: base ? `${base}/docs/assets/h5-person-avatar-white-640.png` : undefined,
   };
   return mobileDocument({
     title: 'Pulse · 我的简报',

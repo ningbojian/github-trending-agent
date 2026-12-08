@@ -50,14 +50,13 @@ export const MOBILE_CSS = `
   .card-main{display:flex;gap:10px;color:var(--ink);text-decoration:none;}
   .card-actions{margin-top:5px;display:flex;gap:5px;justify-content:flex-end;flex-wrap:wrap;}
   .body{flex:1;min-width:0;}
-  /* 首行：仓库名 + 标签 + 星标。名字缩到 12px 给简介让位，长名字省略号。 */
+  /* 首行：仓库名 + 星标。名字缩到 12px 给简介让位，长名字省略号。 */
   .topline{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px;}
   .topline .repo-name{flex:1;min-width:0;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;font-weight:700;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-  .topline .tags{margin-bottom:0;flex:none;flex-wrap:nowrap;gap:4px;}
-  .topline .tag{font-size:10px;padding:0 4px;line-height:1.2;}
-  .tags{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:7px;line-height:1.2;}
+  /* 推荐理由 / 上榜事实：比标签更有解释力，一行放不下就换行，不截断。 */
+  .reason-line{margin:-1px 0 6px;font-size:11px;line-height:1.45;color:var(--muted);word-break:break-word;}
+  .reason-line::before{content:"✦";margin-right:4px;color:var(--blue);}
   .tag{display:inline-block;font-size:11px;color:var(--ink);background:#eef2ff;border:2px solid var(--ink);padding:1px 5px;}
-  .tags .tag:nth-child(2){background:#fdf3d0;}
   /* 中文简介是标题：4 行封顶，容纳两句推荐（50–65 字）；旧快照 28 字只占 2 行 */
   .headline{font-size:14px;font-weight:600;line-height:1.4;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;}
   /* 「适合谁」单独一行：虚线边框和分类标签区分开，不跟仓库名抢首行宽度 */
@@ -121,11 +120,14 @@ export const MOBILE_CSS = `
   .pg-form input{width:44px;padding:5px 4px;border:2px solid var(--ink);font:inherit;font-size:12px;text-align:center;background:#fff;color:var(--ink);}
   .pg-form button{padding:5px 9px;border:2px solid var(--ink);background:var(--ink);color:#fff;font:inherit;font-size:11px;cursor:pointer;}
   .fold{display:none;}
-  /* 往期简报：一行一个仓库，比卡片轻，展开不抢今天的榜 */
+  /* 往期简报：按日期列出，每条带当时推送的中文简介；比卡片轻，不抢今天的榜 */
   .sent-day{font-size:11px;color:var(--muted);font-weight:600;padding:6px 0 2px;}
-  .sent-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 0;
+  .sent-row{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:7px 0;
     border-bottom:1px dashed #ddd;color:var(--ink);text-decoration:none;font-size:12px;}
-  .sent-row .sr-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .sent-row .sr-main{flex:1;min-width:0;}
+  .sent-row .sr-name{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .sent-row .sr-desc{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+    overflow:hidden;margin-top:2px;font-size:11.5px;line-height:1.45;color:var(--muted);}
   .sent-row .sr-star{flex:none;font-size:11px;color:var(--muted);}
   /* 新用户首屏：三步引导 + 方向 chips + 热榜推荐行（不是又一张大卡） */
   .start{margin:12px;background:#fff;border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:12px;}
@@ -161,7 +163,9 @@ export const MOBILE_CSS = `
   .read-row{flex:0 0 min(78%,280px);display:flex;flex-direction:column;justify-content:space-between;gap:6px;
     padding:8px;background:#fff;border:2px solid var(--ink);box-shadow:3px 3px 0 var(--ink);scroll-snap-align:start;}
   .read-main{min-width:0;font-size:12px;line-height:1.5;}
-  .read-title{color:var(--ink);text-decoration:none;font-weight:600;white-space:normal;overflow-wrap:anywhere;}
+  .read-title-row{display:flex;align-items:baseline;gap:6px;min-width:0;}
+  .read-title{color:var(--ink);text-decoration:none;font-weight:600;white-space:normal;overflow-wrap:anywhere;min-width:0;}
+  .read-src{flex:none;font-size:10px;color:var(--muted);white-space:nowrap;}
   .read-abs{font-size:11px;line-height:1.45;color:var(--muted);margin-top:2px;white-space:normal;overflow-wrap:anywhere;}
   .read-talk{font-size:10px;color:var(--muted);text-decoration:none;}
   .read-hint{font-size:10px;color:var(--muted);text-align:right;padding:0 12px;margin-top:-4px;}

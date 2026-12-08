@@ -206,11 +206,11 @@ describe('renderJoinPage', () => {
       '<meta property="og:url" content="https://ghtrending.cyou/api/join">',
     );
     expect(html).toContain(
-      '<meta property="og:image" content="https://ghtrending.cyou/docs/assets/icon-512.png">',
+      '<meta property="og:image" content="https://ghtrending.cyou/docs/assets/h5-person-avatar-white-640.png">',
     );
     // 微信内置浏览器可能忽略 og：正文首图才是朋友圈封面的兜底
     expect(html).toContain(
-      '<img class="buddy" src="https://ghtrending.cyou/docs/assets/icon-512.png"',
+      '<img class="buddy" src="https://ghtrending.cyou/docs/assets/h5-person-avatar-white-640.png"',
     );
   });
   it('没有站点地址时只输出文字元信息，不写相对/假图片地址', () => {
@@ -272,7 +272,7 @@ describe('GET /api/join', () => {
     await handler({ method: 'GET', headers: { host: 'ghtrending.cyou' } }, res);
     // env 完整时可能走 PUBLIC_BASE_URL；只要图片是绝对地址即可
     expect(res.body).toMatch(
-      /property="og:image" content="https?:\/\/[^"]+\/docs\/assets\/icon-512\.png"/,
+      /property="og:image" content="https?:\/\/[^"]+\/docs\/assets\/h5-person-avatar-white-640\.png"/,
     );
   });
 

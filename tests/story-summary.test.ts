@@ -102,7 +102,7 @@ describe('loadStorySummaries — 中文标题/摘要', () => {
     expect(llmMock.generateObjectSafe).toHaveBeenCalledTimes(1);
     expect(dbMock.insertValues).toHaveLength(1);
     const row = dbMock.insertValues[0] as { key: string; expiresAt: Date };
-    expect(row.key).toBe('story-zh:v1:hackernews:1');
+    expect(row.key).toBe('story-zh:v2:hackernews:1');
     const ttl = row.expiresAt.getTime() - Date.now();
     expect(ttl).toBeGreaterThan(179 * DAY_MS);
   });
@@ -116,6 +116,36 @@ describe('loadStorySummaries — 中文标题/摘要', () => {
 
     expect(out.size).toBe(0);
     expect(dbMock.insertValues).toHaveLength(0);
+  });
+
+  it('专有名词很多的标题只要出现过汉字就收下（不再按 30% 比例误杀）', async () => {
+    llmMock.generateObjectSafe.mockResolvedValue({
+      items: [
+        {
+          id: 'hackernews:1',
+          title: 'Show HN：我用 Postgres 写了一个扩展',
+          abstract: '作者用 Rust 重写了查询层。',
+        },
+      ],
+    });
+
+    const out = await loadStorySummaries([input()]);
+
+    expect(out.get('hackernews:1')?.title).toBe('Show HN：我用 Postgres 写了一个扩展');
+    expect(dbMock.insertValues).toHaveLength(1);
+  });
+
+  it('缓存里是英文标题：按未命中重译，不直接展示英文', async () => {
+    const item = input();
+    dbMock.selectRows = [cacheRow(item, 'A new kind of database', 'English abstract')];
+    llmMock.generateObjectSafe.mockResolvedValue({
+      items: [{ id: 'hackernews:1', title: '一种新的数据库', abstract: '团队从零写了存储引擎' }],
+    });
+
+    const out = await loadStorySummaries([item]);
+
+    expect(out.get('hackernews:1')?.title).toBe('一种新的数据库');
+    expect(llmMock.generateObjectSafe).toHaveBeenCalledTimes(1);
   });
 
   it('choice=none：只读缓存，未命中不调模型', async () => {

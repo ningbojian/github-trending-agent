@@ -152,14 +152,6 @@ function form(options: {
         <input class="p-input" id="keywords" name="keywords" type="text"
           value="${escapeHtml(preferences.keywords.join(', '))}">
       </div>
-      <div class="p-field">
-        <span class="p-label">邮件附带机会</span>
-        <label class="p-check">
-          <input type="checkbox" name="weeklyOpportunities" value="on"${preferences.weeklyOpportunities ? ' checked' : ''}>
-          每天简报里附带 3 个机会
-        </label>
-        <span class="p-hint">不额外发信；当天没有未看过的新机会时只发热榜。</span>
-      </div>
       <button class="p-btn block" type="submit">保存设置</button>
     </form>
     <div class="p-actions">
@@ -236,7 +228,6 @@ export default async function handler(
     languages: all.languages ?? [],
     topics: all.topics ?? [],
     keywords: fields.keywords,
-    weeklyOpportunities: fields.weeklyOpportunities === 'on',
   });
   if (!validated.ok) {
     sendHtml(

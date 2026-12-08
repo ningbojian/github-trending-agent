@@ -39,7 +39,10 @@ export interface EmailPreferences {
   keywords: string[];
   /** 订阅方向（directions.ts 的 key）。 */
   topics: string[];
-  /** 每日邮件是否附带「今日机会」；字段名保留 weeklyOpportunities 兼容存量 JSON，缺省 true。 */
+  /**
+   * 已废弃：邮件不再附带 Issue 机会（2026-12）。
+   * 保留字段只为兼容存量订阅 JSON，避免旧值读取时报错；不再影响发送内容。
+   */
   weeklyOpportunities: boolean;
 }
 

@@ -11,6 +11,8 @@ import { deriveShort } from './news.js';
  * 都要做同一件事，两处各写一遍迟早漂。
  */
 export function splitAssociationCard(description: string | null): {
+  /** 「为什么推给你」——卡片上单独一行，不再挤进标签。 */
+  reason?: string;
   short?: string;
   cardDescription?: string;
 } {
@@ -23,6 +25,7 @@ export function splitAssociationCard(description: string | null): {
   const reason = text.slice(0, separator).trim();
   const repo = text.slice(separator + 1).trim();
   return {
+    reason: reason === '' ? undefined : reason,
     short: reason === '' ? undefined : deriveShort(reason) || undefined,
     cardDescription: repo === '' ? undefined : repo,
   };

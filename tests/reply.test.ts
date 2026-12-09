@@ -70,9 +70,13 @@ vi.mock('../src/agent/user-llm', () => ({
 }));
 
 // 冷却存储单独测（tests/key-hint.test.ts）；这里只控制「这次能不能提示」。
-const keyHintMock = vi.hoisted(() => ({ takeKeyHint: vi.fn() }));
+const keyHintMock = vi.hoisted(() => ({
+  takeKeyHint: vi.fn(),
+  takeKeyFailHint: vi.fn(),
+}));
 vi.mock('../src/agent/key-hint', () => ({
   takeKeyHint: keyHintMock.takeKeyHint,
+  takeKeyFailHint: keyHintMock.takeKeyFailHint,
 }));
 
 // 短期记忆单独测（tests/last-repo.test.ts）；这里只控制「记得哪个仓库」。
@@ -115,6 +119,7 @@ import {
   EMPTY_RESULT_REPLY,
   ERROR_REPLY,
   GUIDANCE_FOOTER,
+  KEY_FAIL_HINT_PREFIX,
   KEY_HINT_PREFIX,
   MAX_TEXT_BYTES,
   formatSearchReply,
@@ -204,6 +209,8 @@ beforeEach(() => {
   digestMock.saveRecentResults.mockResolvedValue(undefined);
   keyHintMock.takeKeyHint.mockReset();
   keyHintMock.takeKeyHint.mockResolvedValue(true);
+  keyHintMock.takeKeyFailHint.mockReset();
+  keyHintMock.takeKeyFailHint.mockResolvedValue(true);
   lastRepoMock.readLastRepo.mockReset();
   lastRepoMock.readLastRepo.mockResolvedValue(null);
   lastRepoMock.rememberRepo.mockReset();
@@ -855,6 +862,48 @@ describe('handleSearch 无 Key 的模型提示', () => {
     await handleSearch(makeMsg({ content: '深挖 vercel/next.js 怎么样' }));
 
     expect(keyHintMock.takeKeyHint).not.toHaveBeenCalled();
+  });
+});
+
+describe('handleSearch 用户 Key 调不通的提示', () => {
+  it('配了 Key 但模型调用失败 + 需要模型的问题 → 结果后提示换 Key', async () => {
+    llmMock.generateObjectSafe.mockResolvedValue(null);
+    searchMock.searchTrending.mockResolvedValue([makeItem()]);
+
+    await handleSearch(makeMsg({ content: '深挖 astral-sh/ruff' }));
+
+    expect(keyHintMock.takeKeyFailHint).toHaveBeenCalledWith('alice');
+    const texts = apiMock.sendWeComText.mock.calls.map((call) => String(call[1]));
+    expect(texts.some((text) => text.includes(KEY_FAIL_HINT_PREFIX))).toBe(true);
+  });
+
+  it('普通搜索失败不打扰（规则解析足够用）', async () => {
+    llmMock.generateObjectSafe.mockResolvedValue(null);
+    searchMock.searchTrending.mockResolvedValue([makeItem()]);
+
+    await handleSearch(makeMsg({ content: '本周 python 的 ai 项目' }));
+
+    expect(keyHintMock.takeKeyFailHint).not.toHaveBeenCalled();
+  });
+
+  it('24 小时冷却中 → 不再提示', async () => {
+    keyHintMock.takeKeyFailHint.mockResolvedValue(false);
+    llmMock.generateObjectSafe.mockResolvedValue(null);
+    searchMock.searchTrending.mockResolvedValue([makeItem()]);
+
+    await handleSearch(makeMsg({ content: '深挖 astral-sh/ruff' }));
+
+    const texts = apiMock.sendWeComText.mock.calls.map((call) => String(call[1]));
+    expect(texts.some((text) => text.includes(KEY_FAIL_HINT_PREFIX))).toBe(false);
+  });
+
+  it('模型调用正常 → 不登记失败提示', async () => {
+    llmMock.generateObjectSafe.mockResolvedValue(makeQuery());
+    searchMock.searchTrending.mockResolvedValue([makeItem()]);
+
+    await handleSearch(makeMsg({ content: '深挖 astral-sh/ruff' }));
+
+    expect(keyHintMock.takeKeyFailHint).not.toHaveBeenCalled();
   });
 });
 

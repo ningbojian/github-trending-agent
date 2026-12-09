@@ -2,7 +2,7 @@ import { classifyByRules, type Intent } from '../agent/intent.js';
 import { productionBaseUrl } from '../http/base-url.js';
 import { buildClickLink } from '../panel/click.js';
 import { recordIntentMiss, shouldLogMiss } from '../agent/intent-log.js';
-import { takeKeyHint } from '../agent/key-hint.js';
+import { takeKeyFailHint, takeKeyHint } from '../agent/key-hint.js';
 import { readLastRepo, rememberRepo } from '../agent/last-repo.js';
 import type { LlmChoice } from '../agent/llm.js';
 import { parseSearchQuery } from '../agent/parse-query.js';
@@ -54,12 +54,24 @@ function byteLength(text: string): number {
 /** 「这类问题需要模型」的软提示前缀（测试据此断言，别在别处复用）。 */
 export const KEY_HINT_PREFIX = '💡 这类问题要模型才能答。';
 
+/** 用户自己的 Key 调不通时的软提示前缀（与「没配 Key」分开）。 */
+export const KEY_FAIL_HINT_PREFIX =
+  '💡 你的 AI Key 这次没调通（可能额度用完、Key 失效或网络抖动）。';
+
 function keyHintLine(wecomUserid: string): string {
   try {
     return `${KEY_HINT_PREFIX}用自己的 AI Key：${buildSetKeyLink(wecomUserid)}（15 分钟有效，只能用一次）`;
   } catch {
     // 未配置加密密钥：不给链接，只教命令。
     return `${KEY_HINT_PREFIX}发「设置模型」用自己的 AI Key 就能答。`;
+  }
+}
+
+function keyFailHintLine(wecomUserid: string): string {
+  try {
+    return `${KEY_FAIL_HINT_PREFIX}点这里换一个：${buildSetKeyLink(wecomUserid)}（15 分钟有效，只能用一次）。在此之前我按规则帮你搜。`;
+  } catch {
+    return `${KEY_FAIL_HINT_PREFIX}发「设置模型」换一个。在此之前我按规则帮你搜。`;
   }
 }
 
@@ -75,6 +87,15 @@ async function appendKeyHint(
   if (byteLength(reply) + byteLength(hint) + 2 > MAX_TEXT_BYTES) return reply;
   if (!(await takeKeyHint(wecomUserid))) return reply;
   return `${reply}\n\n${hint}`;
+}
+
+/**
+ * 用户 Key 调不通时的提示，作为独立一条发在结果之后（24 小时冷却）。
+ * 不拼进正文：正文可能接近 2048 字节上限，而且卡片路径本来就没法追加。
+ */
+async function sendKeyFailHint(wecomUserid: string): Promise<void> {
+  if (!(await takeKeyFailHint(wecomUserid))) return;
+  await sendWeComText(wecomUserid, keyFailHintLine(wecomUserid));
 }
 
 function buildReply(lines: string[], truncated: boolean): string {
@@ -246,7 +267,14 @@ export async function handleSearch(msg: InboundMessage): Promise<void> {
       note('agent-route', '放弃 → 回退检索');
     }
 
-    const query = await parseSearchQuery(msg.content, choice);
+    let userLlmFailed = false;
+    const query = await parseSearchQuery(msg.content, choice, {
+      onUserLlmFailure: () => {
+        userLlmFailed = true;
+      },
+    });
+    const showKeyFailHint =
+      userLlmFailed && wantsModel && choice.kind === 'user';
     note(
       'query',
       `intent=${query.intent} langs=[${query.languages.join(',')}] ` +
@@ -280,6 +308,7 @@ export async function handleSearch(msg: InboundMessage): Promise<void> {
       note('reply', 'empty');
       logIntentMiss(ruled, 'search', 0, msg.content);
       await sendWeComText(msg.fromUserName, EMPTY_RESULT_REPLY);
+      if (showKeyFailHint) await sendKeyFailHint(msg.fromUserName);
       return;
     }
     logIntentMiss(ruled, 'search', items.length, msg.content);
@@ -343,6 +372,10 @@ export async function handleSearch(msg: InboundMessage): Promise<void> {
             note('key-hint', 'shown');
           }
         }
+        if (showKeyFailHint) {
+          await sendKeyFailHint(msg.fromUserName);
+          note('key-fail-hint', 'shown');
+        }
         return;
       } catch (err) {
         // 卡片被拒：退回编号文本，绝不静默。
@@ -361,6 +394,10 @@ export async function handleSearch(msg: InboundMessage): Promise<void> {
       reply = withHint;
     }
     await sendWeComText(msg.fromUserName, reply);
+    if (showKeyFailHint) {
+      await sendKeyFailHint(msg.fromUserName);
+      note('key-fail-hint', 'shown');
+    }
     note('send', `ok ${Buffer.byteLength(reply, 'utf8')} 字节`);
   } catch (err) {
     console.error('handleSearch failed:', err);

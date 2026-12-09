@@ -356,6 +356,14 @@ export function fallbackParse(text: string): SearchQuery {
  */
 export const INTERACTIVE_TIMEOUT_MS = 8_000;
 
+export interface ParseQueryOptions {
+  /**
+   * 用户自备 Key 调用失败（网络 / 额度 / 鉴权 / 校验）时回调一次。
+   * 共享解析缓存命中不触发——那次本来就没用到用户的 Key。
+   */
+  onUserLlmFailure?: () => void;
+}
+
 /**
  * 先查共享缓存，再 LLM 结构化解析（严格 prompt：只允许从文本推断，禁止编造）；
  * generateObjectSafe 返回 null（SDK 失败/校验失败/未知提供商）时回退 fallbackParse。
@@ -366,6 +374,7 @@ export const INTERACTIVE_TIMEOUT_MS = 8_000;
 export async function parseSearchQuery(
   text: string,
   choice: LlmChoice = { kind: 'operator' },
+  options: ParseQueryOptions = {},
 ): Promise<SearchQuery> {
   if (choice.kind === 'none') {
     return fallbackParse(text);
@@ -375,13 +384,15 @@ export async function parseSearchQuery(
     note('parse-source', 'cache');
     return cached;
   }
-  const options = { timeoutMs: INTERACTIVE_TIMEOUT_MS };
+  const generateOptions = { timeoutMs: INTERACTIVE_TIMEOUT_MS };
   const result =
     choice.kind === 'user'
-      ? await generateObjectSafe(SearchQuerySchema, buildPrompt(text), choice.config, options)
-      : await generateObjectSafe(SearchQuerySchema, buildPrompt(text), undefined, options);
+      ? await generateObjectSafe(SearchQuerySchema, buildPrompt(text), choice.config, generateOptions)
+      : await generateObjectSafe(SearchQuerySchema, buildPrompt(text), undefined, generateOptions);
   if (result === null) {
     note('parse-source', 'fallback');
+    // 只有用户自己的 Key 失败才提示换 Key；运营方 Key 失败与用户无关。
+    if (choice.kind === 'user') options.onUserLlmFailure?.();
     return fallbackParse(text);
   }
   note('parse-source', 'llm');

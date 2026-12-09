@@ -155,6 +155,25 @@ describe('parseSearchQuery — LlmChoice（谁的 Key）', () => {
     );
   });
 
+  it('用户 Key 调用失败 → 回调一次（调用方据此提示换 Key）', async () => {
+    const config = { baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-flash', apiKey: 'sk-x-123456789' };
+    const onUserLlmFailure = vi.fn();
+    mocks.generateObjectSafe.mockResolvedValue(null);
+
+    await parseSearchQuery('rust 项目', { kind: 'user', config }, { onUserLlmFailure });
+
+    expect(onUserLlmFailure).toHaveBeenCalledTimes(1);
+  });
+
+  it('运营方 Key 失败不触发用户提示回调', async () => {
+    const onUserLlmFailure = vi.fn();
+    mocks.generateObjectSafe.mockResolvedValue(null);
+
+    await parseSearchQuery('rust 项目', undefined, { onUserLlmFailure });
+
+    expect(onUserLlmFailure).not.toHaveBeenCalled();
+  });
+
   it('默认（不传）→ 仍走运营方 Key，第三参为空（老路径行为不变）', async () => {
     mocks.generateObjectSafe.mockResolvedValue(null);
 
@@ -191,6 +210,17 @@ describe('parseSearchQuery — 解析结果缓存', () => {
 
     await expect(parseSearchQuery('今天 go 里 agent 相关的')).resolves.toEqual(cached);
     expect(mocks.generateObjectSafe).not.toHaveBeenCalled();
+  });
+
+  it('命中缓存 → 不触发用户 Key 失败回调（这次没用到 Key）', async () => {
+    const cached = llmQuery();
+    mocks.readCachedQuery.mockResolvedValue(cached);
+    const onUserLlmFailure = vi.fn();
+    const config = { baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-flash', apiKey: 'sk-x-123456789' };
+
+    await parseSearchQuery('rust 项目', { kind: 'user', config }, { onUserLlmFailure });
+
+    expect(onUserLlmFailure).not.toHaveBeenCalled();
   });
 
   it('未命中 → 调一次模型，并把规范化后的结果写回缓存', async () => {

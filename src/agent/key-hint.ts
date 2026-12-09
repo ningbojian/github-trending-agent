@@ -14,19 +14,22 @@ import { kvCache } from '../db/schema.js';
  */
 export const KEY_HINT_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** 用户自己的 Key 调不通（额度/失效）的提示冷却：一天最多一次。 */
+export const KEY_FAIL_HINT_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
 export function keyHintKey(wecomUserid: string): string {
   return `key-hint:v1:${wecomUserid}`;
 }
 
-/**
- * 返回 true 表示这次可以提示（并记下冷却）。
- * 存储异常时返回 false：提示是锦上添花，不能因为它让搜索失败或反复刷屏。
- */
-export async function takeKeyHint(
-  wecomUserid: string,
-  now: Date = new Date(),
+export function keyFailHintKey(wecomUserid: string): string {
+  return `key-fail-hint:v1:${wecomUserid}`;
+}
+
+async function takeHint(
+  key: string,
+  cooldownMs: number,
+  now: Date,
 ): Promise<boolean> {
-  const key = keyHintKey(wecomUserid);
   try {
     const rows = await db()
       .select({ expiresAt: kvCache.expiresAt })
@@ -36,7 +39,7 @@ export async function takeKeyHint(
     if (row && new Date(row.expiresAt).getTime() > now.getTime()) return false;
 
     const value = { at: now.toISOString() };
-    const expiresAt = new Date(now.getTime() + KEY_HINT_COOLDOWN_MS);
+    const expiresAt = new Date(now.getTime() + cooldownMs);
     await db()
       .insert(kvCache)
       .values({ key, value, expiresAt })
@@ -49,4 +52,25 @@ export async function takeKeyHint(
     );
     return false;
   }
+}
+
+/**
+ * 返回 true 表示这次可以提示（并记下冷却）。
+ * 存储异常时返回 false：提示是锦上添花，不能因为它让搜索失败或反复刷屏。
+ */
+export async function takeKeyHint(
+  wecomUserid: string,
+  now: Date = new Date(),
+): Promise<boolean> {
+  return takeHint(keyHintKey(wecomUserid), KEY_HINT_COOLDOWN_MS, now);
+}
+
+/**
+ * 「你的 Key 没调通」提示的冷却（24 小时），与「没配 Key」的 7 天提示分开计。
+ */
+export async function takeKeyFailHint(
+  wecomUserid: string,
+  now: Date = new Date(),
+): Promise<boolean> {
+  return takeHint(keyFailHintKey(wecomUserid), KEY_FAIL_HINT_COOLDOWN_MS, now);
 }

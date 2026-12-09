@@ -89,6 +89,22 @@ vi.mock('../src/agent/last-repo', () => ({
   rememberRepo: lastRepoMock.rememberRepo,
 }));
 
+// 每日互动上限单独测（tests/llm-budget.test.ts）；这里控制「今天还能不能用 Key」。
+const budgetMock = vi.hoisted(() => ({
+  consumeLlmBudget: vi.fn(),
+  claimLlmBudgetNotice: vi.fn(),
+}));
+vi.mock('../src/agent/llm-budget', () => ({
+  consumeLlmBudget: budgetMock.consumeLlmBudget,
+  claimLlmBudgetNotice: budgetMock.claimLlmBudgetNotice,
+  llmBudgetNotice: (limit: number) => `BUDGET_NOTICE(${limit})`,
+}));
+
+// 用户侧自然语言设置由 tests/user-intent.test.ts 覆盖；这里默认「不是设置意图」。
+vi.mock('../src/wecom/user-intent', () => ({
+  handleUserSettingsIntent: vi.fn(async () => false),
+}));
+
 // 工具链路整体替换：本文件只验证「什么时候进、进了之后不再走检索」，
 // 工具内部行为由 tests/agent-route.test.ts 覆盖。
 vi.mock('../src/wecom/agent-route', () => ({
@@ -215,6 +231,10 @@ beforeEach(() => {
   lastRepoMock.readLastRepo.mockResolvedValue(null);
   lastRepoMock.rememberRepo.mockReset();
   lastRepoMock.rememberRepo.mockResolvedValue(undefined);
+  budgetMock.consumeLlmBudget.mockReset();
+  budgetMock.consumeLlmBudget.mockResolvedValue({ allowed: true, used: 1, limit: 50 });
+  budgetMock.claimLlmBudgetNotice.mockReset();
+  budgetMock.claimLlmBudgetNotice.mockResolvedValue(true);
   dbMock.failExecute = false;
   dbMock.insertValues = [];
 });
@@ -734,6 +754,63 @@ describe('handleSearch Token 归属', () => {
 });
 
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// 每日互动上限：超限不报错，退回免费规则；每天只提示一次。
+// ---------------------------------------------------------------------------
+describe('handleSearch 每日互动上限（用户 Key）', () => {
+  it('预算内 → 照常用用户 Key', async () => {
+    llmMock.generateObjectSafe.mockResolvedValue(makeQuery());
+    searchMock.searchTrending.mockResolvedValue([makeItem({ fullName: 'a/b' })]);
+
+    await handleSearch(makeMsg({ content: 'python 热榜' }));
+
+    expect(budgetMock.consumeLlmBudget).toHaveBeenCalledWith('alice');
+    expect(llmMock.generateObjectSafe.mock.calls[0]?.[2]).toEqual(USER_LLM);
+    const replies = apiMock.sendWeComText.mock.calls.map((call) => String(call[1]));
+    expect(replies.some((reply) => reply.includes('BUDGET_NOTICE'))).toBe(false);
+  });
+
+  it('超限 → 退回免费规则（不调模型）、发一次提示，且不再追加「配 Key」软提示', async () => {
+    budgetMock.consumeLlmBudget.mockResolvedValue({ allowed: false, used: 51, limit: 50 });
+    agentRouteMock.tryAgentReply.mockResolvedValue(false);
+    searchMock.searchTrending.mockResolvedValue([makeItem({ fullName: 'a/b' })]);
+
+    await handleSearch(makeMsg({ content: '深挖 astral-sh/ruff' }));
+
+    expect(llmMock.generateObjectSafe).not.toHaveBeenCalled();
+    expect(agentRouteMock.tryAgentReply.mock.calls[0]?.[1]).toMatchObject({
+      choice: { kind: 'none' },
+    });
+    const replies = apiMock.sendWeComText.mock.calls.map((call) => String(call[1]));
+    expect(replies).toContain('BUDGET_NOTICE(50)');
+    // 用户有 Key，只是今天额度用完了：不能再说「用自己的 AI Key」。
+    expect(replies.some((reply) => reply.includes(KEY_HINT_PREFIX))).toBe(false);
+    // 列表本身照常返回——限的是花费，不是服务。
+    expect(replies.some((reply) => reply.includes('1. b'))).toBe(true);
+  });
+
+  it('超限提示每天只发一次（claim 为 false 时不重复）', async () => {
+    budgetMock.consumeLlmBudget.mockResolvedValue({ allowed: false, used: 52, limit: 50 });
+    budgetMock.claimLlmBudgetNotice.mockResolvedValue(false);
+    searchMock.searchTrending.mockResolvedValue([makeItem({ fullName: 'a/b' })]);
+
+    await handleSearch(makeMsg({ content: 'python' }));
+
+    const replies = apiMock.sendWeComText.mock.calls.map((call) => String(call[1]));
+    expect(replies.some((reply) => reply.includes('BUDGET_NOTICE'))).toBe(false);
+    expect(replies.some((reply) => reply.includes('1. b'))).toBe(true);
+  });
+
+  it('没配 Key → 不查预算（本来就不调模型）', async () => {
+    userLlmMock.loadUserLlm.mockResolvedValue(null);
+    searchMock.searchTrending.mockResolvedValue([makeItem({ fullName: 'a/b' })]);
+
+    await handleSearch(makeMsg({ content: 'python' }));
+
+    expect(budgetMock.consumeLlmBudget).not.toHaveBeenCalled();
+  });
+});
+
 // ---------------------------------------------------------------------------
 // 工具前置：规则命中才交给 tryAgentReply；它放弃时原链路必须照常工作。
 // ---------------------------------------------------------------------------

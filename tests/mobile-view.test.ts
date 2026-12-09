@@ -894,7 +894,7 @@ describe('移动端面板', () => {
       active: false, digestCount: 8, opportunityCount: 3, pushTime: '09:00', intervalDays: 1, tracked: 0,
       trackedItems: [], topics: [], languages: [], keywords: [],
       taste: { likes: 0, dislikes: 0, favorites: 0, topics: [], languages: [], suppressed: [] },
-      setKeyToken: 'sk-token', llm: { custom: false, model: null },
+      setKeyToken: 'sk-token', llm: { custom: false, model: null, dailyLimit: 50 },
     });
     const html = await renderMobilePanelAsync('u1', 'tok', 'account', 'https://ghtrending.cyou');
     expect(html).toContain('还没攒够——收藏或点红心');

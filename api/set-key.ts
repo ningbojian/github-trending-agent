@@ -130,7 +130,7 @@ function mobileFormPage(options: {
     body: `<div class="info">
       ${error}
       <div class="form-title">配置我的 AI Key</div>
-      <div class="form-note">任意 OpenAI 兼容接口。Key 加密存储，不写入聊天和日志；保存前会试连一次。</div>
+      <div class="form-note">任意 OpenAI 兼容接口。Key 加密存储，不写入聊天和日志；保存前会试连一次。保存后默认每天最多 50 次互动，可在面板「我的 → AI 模型」里调整——上限只限花费，不防 Key 泄露。</div>
       <div class="chips">${chips}</div>
       <form method="post" action="${escapeHtml(action)}">
         <label>接口地址（Base URL）<input name="baseUrl" value="${escapeHtml(options.baseUrl)}" placeholder="https://api.deepseek.com/v1" inputmode="url" autocomplete="off"></label>

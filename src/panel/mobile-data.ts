@@ -6,6 +6,10 @@ import { readDailySnapshotCache, type DigestSnapshotItem } from '../agent/digest
 import { listTracked } from '../agent/tracking-service.js';
 import { readSubscription } from '../agent/subscription-store.js';
 import { normalizePreferences } from '../agent/preferences.js';
+import {
+  LLM_DAILY_LIMIT_PREF_KEY,
+  normalizeLlmDailyLimit,
+} from '../agent/llm-budget.js';
 import { signSetKeyToken } from '../agent/setkey-token.js';
 import { loadUserLlm } from '../agent/user-llm.js';
 import {
@@ -526,7 +530,7 @@ export interface MobileAccount {
   /** 设置模型页的一次性 token（15 分钟、只能用一次），面板拼 H5 内页链接用。 */
   setKeyToken: string;
   /** AI Key 现状：换 Key 前先告诉用户「现在用的是哪套」。 */
-  llm: { custom: boolean; model: string | null };
+  llm: { custom: boolean; model: string | null; dailyLimit: number };
 }
 
 /**
@@ -573,6 +577,10 @@ export async function mobileAccount(userid: string): Promise<MobileAccount> {
       suppressed: [...(signals?.suppressed ?? [])].sort(),
     },
     setKeyToken: signSetKeyToken(userid),
-    llm: { custom: llm !== null, model: llm?.model ?? null },
+    llm: {
+      custom: llm !== null,
+      model: llm?.model ?? null,
+      dailyLimit: normalizeLlmDailyLimit(sub?.preferences[LLM_DAILY_LIMIT_PREF_KEY]),
+    },
   };
 }

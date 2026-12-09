@@ -3,6 +3,11 @@ import { productionBaseUrl } from '../http/base-url.js';
 import { buildClickLink } from '../panel/click.js';
 import { recordIntentMiss, shouldLogMiss } from '../agent/intent-log.js';
 import { takeKeyFailHint, takeKeyHint } from '../agent/key-hint.js';
+import {
+  claimLlmBudgetNotice,
+  consumeLlmBudget,
+  llmBudgetNotice,
+} from '../agent/llm-budget.js';
 import { readLastRepo, rememberRepo } from '../agent/last-repo.js';
 import type { LlmChoice } from '../agent/llm.js';
 import { parseSearchQuery } from '../agent/parse-query.js';
@@ -17,6 +22,7 @@ import { NEWS_MAX_ARTICLES, buildNewsArticles, deriveShort } from './news.js';
 import { saveRecentResults } from '../agent/digest.js';
 import { ABOUT_REPLY, OFF_TOPIC_REPLY } from './onboarding.js';
 import { routeToTools, findRepoRef } from './tool-route.js';
+import { handleUserSettingsIntent } from './user-intent.js';
 import { formatEntryLine, MAX_TEXT_BYTES } from './text.js';
 import type { InboundMessage } from './router.js';
 
@@ -231,16 +237,44 @@ export async function handleSearch(msg: InboundMessage): Promise<void> {
     }
 
     const userLlm = await loadUserLlm(msg.fromUserName);
-    const choice: LlmChoice = userLlm
+    let choice: LlmChoice = userLlm
       ? { kind: 'user', config: userLlm }
       : { kind: 'none' };
     note('llm-choice', userLlm ? `user:${userLlm.model}` : 'none');
+    // 用户 Key 的每日互动上限（成本护栏，见 llm-budget.ts）：超了不报错，
+    // 退回免费规则 + 共享缓存；每天只提示一次，且不再追加「配 Key」的软提示。
+    let budgetExhausted = false;
+    if (userLlm !== null) {
+      const budget = await consumeLlmBudget(msg.fromUserName);
+      if (!budget.allowed) {
+        budgetExhausted = true;
+        choice = { kind: 'none' };
+        note('llm-budget', `${budget.used}/${budget.limit}`);
+        try {
+          if (await claimLlmBudgetNotice(msg.fromUserName)) {
+            await sendWeComText(msg.fromUserName, llmBudgetNotice(budget.limit));
+          }
+        } catch (err) {
+          console.warn('llm budget notice failed:', err);
+        }
+      }
+    }
 
     // 规则前置：只有「点名仓库 / 深挖 / 靠不靠谱 / 改订阅」这类消息才进工具链路。
     // 普通搜索必须留在这条零模型、读共享缓存的路径上——进了工具就要烧 token，
     // 而「今天有什么」的回答质量并不会因为模型多跑一轮而变好。
     // 短期记忆：上一条提到的仓库，给「这个项目靠不靠谱」这类追问补位。
     const lastRepo = await readLastRepo(msg.fromUserName);
+    // 用户侧自然语言设置（与管理员模型链同形）：只对配了自己 Key 的用户、
+    // 且消息带设置词时问一次模型；命中就复用命令 handler，没命中/失败照常搜索。
+    try {
+      if (await handleUserSettingsIntent(msg, choice, { lastRepo })) {
+        note('reply', 'settings-intent');
+        return;
+      }
+    } catch (err) {
+      console.warn('user settings intent failed:', err);
+    }
     const toolRoute = routeToTools(msg.content, { lastRepo });
     // 任何消息里点名了仓库都记 30 分钟——下一句不带仓库名也接得上。
     const mentioned = findRepoRef(msg.content);
@@ -366,7 +400,7 @@ export async function handleSearch(msg: InboundMessage): Promise<void> {
             `只放了前 ${shown.length} 条；还有 ${items.length - shown.length} 条，说得更具体一点可以缩小范围。`,
           );
         }
-        if (wantsModel && choice.kind === 'none') {
+        if (wantsModel && choice.kind === 'none' && !budgetExhausted) {
           if (await takeKeyHint(msg.fromUserName)) {
             await sendWeComText(msg.fromUserName, keyHintLine(msg.fromUserName));
             note('key-hint', 'shown');
@@ -388,7 +422,7 @@ export async function handleSearch(msg: InboundMessage): Promise<void> {
       // 没有匹配项时退回总榜，但必须说清楚——否则用户会以为「又把日报发了一遍」。
       reply = `没找到「${query.keywords.join('、')}」相关的项目，先看本周总榜：\n\n${reply}`;
     }
-    if (wantsModel && choice.kind === 'none') {
+    if (wantsModel && choice.kind === 'none' && !budgetExhausted) {
       const withHint = await appendKeyHint(msg.fromUserName, reply);
       if (withHint !== reply) note('key-hint', 'shown');
       reply = withHint;

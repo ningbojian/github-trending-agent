@@ -1208,7 +1208,20 @@ function accountView(userid: string, token: string): Promise<string> {
     <div class="info">
       <div class="form-title">AI 模型</div>
       <div class="info-row"><span>现在用的是</span><span>${llmNow}</span></div>
-      <div class="form-note">不填也能用；填自己的 Key，回答更自由。</div>
+      <div class="info-row"><span>每日互动上限</span><span>${a.llm.custom ? `${a.llm.dailyLimit} 次` : '不适用'}</span></div>
+      <div class="form-note">${
+        a.llm.custom
+          ? '上限只限制花费，不防 Key 泄露；超了当天自动回到免费规则，次日 0 点恢复。'
+          : '不配 Key 也能用：规则解析 + 共享缓存，不调用模型、不产生费用，也没有次数限制。填了自己的 Key 才有每日上限（默认 50 次）。'
+      }</div>
+      ${
+        a.llm.custom
+          ? `<form data-action="save-llm-limit">
+        <label>每天最多互动 <input name="dailyLimit" type="number" min="1" max="500" value="${a.llm.dailyLimit}" required> 次</label>
+        <button type="submit">保存上限</button>
+      </form>`
+          : ''
+      }
       <a class="wide link" href="${escapeHtml(setKeyHref)}">配置 / 更换我的 AI Key →</a>
       ${a.llm.custom ? '<button type="button" class="wide danger" data-action="clear-llm">删除我的 Key</button>' : ''}
     </div>

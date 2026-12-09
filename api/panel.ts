@@ -18,6 +18,12 @@ import { signSetKeyToken, verifySetKeyToken } from '../src/agent/setkey-token.js
 import { mobileDocument } from '../src/panel/mobile-shell.js';
 import { ensureRepoMeta, FAVORITES_PAGE_SIZE } from '../src/panel/mobile-data.js';
 import { mergePreferences } from '../src/agent/subscription-store.js';
+import {
+  LLM_DAILY_LIMIT_PREF_KEY,
+  MAX_LLM_DAILY_LIMIT,
+  MIN_LLM_DAILY_LIMIT,
+  normalizeLlmDailyLimit,
+} from '../src/agent/llm-budget.js';
 import { shanghaiToday } from '../src/agent/time.js';
 import {
   addTrackedRepo,
@@ -1979,6 +1985,27 @@ export default async function handler(
             }
           }
           await bumpPanelDirty(userid);
+          return;
+        }
+        if (action === 'save-llm-limit') {
+          // 只改上限，不动 Key：用户不必为了调次数重新输入一遍 Key。
+          const raw = Number(fields.dailyLimit);
+          if (
+            !Number.isInteger(raw) ||
+            raw < MIN_LLM_DAILY_LIMIT ||
+            raw > MAX_LLM_DAILY_LIMIT
+          ) {
+            json(
+              400,
+              false,
+              `上限需为 ${MIN_LLM_DAILY_LIMIT}–${MAX_LLM_DAILY_LIMIT} 的整数`,
+            );
+            return;
+          }
+          await mergePreferences(userid, {
+            [LLM_DAILY_LIMIT_PREF_KEY]: normalizeLlmDailyLimit(raw),
+          });
+          json(200, true, `每日互动上限已设为 ${raw} 次。只限花费，不防 Key 泄露。`);
           return;
         }
         if (action === 'clear-llm') {

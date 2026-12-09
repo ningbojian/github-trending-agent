@@ -169,14 +169,26 @@ describe('normalizeBaseUrl', () => {
 });
 
 describe('PRESETS', () => {
-  it('预置常见厂商，且每个地址都是 https', () => {
-    expect(PRESETS.length).toBeGreaterThanOrEqual(4);
+  it('推荐清单保持短小，且每个地址都是 https', () => {
+    expect(PRESETS.length).toBeGreaterThanOrEqual(3);
+    expect(PRESETS.length).toBeLessThanOrEqual(6);
     for (const preset of PRESETS) {
       expect(preset.baseUrl.startsWith('https://')).toBe(true);
+      expect(preset.signupUrl.startsWith('https://')).toBe(true);
       expect(preset.model.length).toBeGreaterThan(0);
       expect(preset.label.length).toBeGreaterThan(0);
+      expect(preset.priceNote.length).toBeGreaterThan(0);
+      expect(['free', 'cheap', 'metered']).toContain(preset.tier);
+      expect(['domestic', 'overseas']).toContain(preset.region);
     }
-    expect(PRESETS.map((p) => p.key)).toContain('deepseek');
+    // 免费 + 国内、便宜 + 国内、免费 + 境外，三种典型选择都要有。
+    const keys = PRESETS.map((p) => p.key);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(keys).toContain('zhipu');
+    expect(keys).toContain('deepseek');
+    expect(keys).toContain('openrouter');
+    expect(PRESETS.filter((p) => p.region === 'domestic').length).toBeGreaterThan(0);
+    expect(PRESETS.filter((p) => p.region === 'overseas').length).toBeGreaterThan(0);
   });
 });
 

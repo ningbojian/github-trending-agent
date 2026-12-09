@@ -303,6 +303,19 @@ export const MOBILE_CSS = `
   .chips .chip{padding:5px 12px;margin:0;border:2px solid var(--ink);background:#fff;color:var(--ink);
     font-size:11px;font-family:inherit;line-height:1.3;cursor:pointer;box-shadow:2px 2px 0 var(--ink);text-decoration:none;}
   .chips .chip.on{background:var(--ink);color:#fff;}
+  /* 设置模型页的推荐卡：按「能不能直连」分组，成本只给档位徽章。
+     价格写死会过期，报错价对信任的伤害比不报价大。 */
+  .preset-group{font-size:11px;color:var(--muted);margin:12px 0 5px;}
+  .preset{border:2px solid var(--ink);background:#fff;padding:9px 10px;margin:0 0 8px;box-shadow:3px 3px 0 var(--ink);}
+  .preset-head{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;}
+  .preset-badge{padding:1px 7px;border:2px solid var(--ink);font-size:10px;line-height:1.5;background:#fff;color:var(--ink);}
+  .preset-badge.tier-free{background:var(--ink);color:#fff;}
+  .preset-note{font-size:11px;color:var(--muted);line-height:1.5;margin-top:4px;}
+  .preset-acts{display:flex;align-items:center;gap:8px;margin-top:8px;}
+  .preset-acts a{display:inline-block;padding:5px 10px;border:2px solid var(--ink);font-size:11px;line-height:1.3;
+    text-decoration:none;color:var(--ink);background:#fff;box-shadow:2px 2px 0 var(--ink);}
+  .preset-acts a.preset-use{background:var(--ink);color:#fff;}
+  .preset-acts a:active{transform:translate(2px,2px);box-shadow:none;}
   /* 设置模型页：和面板同一张纸 */
   .backlink{display:inline-block;margin:12px 12px 0;font-size:12px;color:var(--ink);text-decoration:none;border-bottom:2px solid var(--ink);}
   .notice{margin:12px;padding:16px;background:#fff;border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);font-size:13px;}

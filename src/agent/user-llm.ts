@@ -24,44 +24,67 @@ export interface UserLlmConfig {
   apiKey: string;
 }
 
+/** 成本档位：只给粗档位，不写死具体价格——价格会变，写错比不写更伤信任。 */
+export type PresetTier = 'free' | 'cheap' | 'metered';
+
 export interface LlmPreset {
   key: string;
   label: string;
   baseUrl: string;
   model: string;
+  /** 清单上的成本徽章。 */
+  tier: PresetTier;
+  /** 一句话说清收费方式和限额；口径以官网为准。 */
+  priceNote: string;
+  /** 去这里注册并创建 Key。 */
+  signupUrl: string;
+  /** domestic = 国内直连；overseas = 需要能访问境外网络。 */
+  region: 'domestic' | 'overseas';
 }
 
-/** 表单下拉的一键回填项（用户仍可手改任意字段）。 */
+export const TIER_LABELS: Record<PresetTier, string> = {
+  free: '免费',
+  cheap: '便宜',
+  metered: '按量',
+};
+
+/**
+ * 设置模型页的推荐清单（一键回填地址与模型名，Key 仍由用户自己去官网获取）。
+ *
+ * 刻意保持短：每个模型名都必须是确认可用的，选错了会「试连失败」——
+ * 用户不会怪厂商，只会觉得我们的产品坏了。宁缺毋滥；任意其他 OpenAI
+ * 兼容接口仍可在表单里手动填写。
+ */
 export const PRESETS: LlmPreset[] = [
-  {
-    key: 'deepseek',
-    label: 'DeepSeek',
-    baseUrl: 'https://api.deepseek.com/v1',
-    model: 'deepseek-chat',
-  },
-  {
-    key: 'moonshot',
-    label: 'Moonshot / Kimi',
-    baseUrl: 'https://api.moonshot.cn/v1',
-    model: 'moonshot-v1-8k',
-  },
   {
     key: 'zhipu',
     label: '智谱 GLM',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
-    model: 'glm-4-flash',
+    model: 'glm-4.7-flash',
+    tier: 'free',
+    priceNote: 'GLM-4.7-Flash 免费档，有速率限制，以官网为准',
+    signupUrl: 'https://open.bigmodel.cn/',
+    region: 'domestic',
   },
   {
-    key: 'siliconflow',
-    label: '硅基流动',
-    baseUrl: 'https://api.siliconflow.cn/v1',
-    model: 'Qwen/Qwen2.5-7B-Instruct',
+    key: 'deepseek',
+    label: 'DeepSeek',
+    baseUrl: 'https://api.deepseek.com/v1',
+    model: 'deepseek-flash',
+    tier: 'cheap',
+    priceNote: '按量计费，个人互动通常每天几分钱',
+    signupUrl: 'https://platform.deepseek.com/',
+    region: 'domestic',
   },
   {
-    key: 'openai',
-    label: 'OpenAI',
-    baseUrl: 'https://api.openai.com/v1',
-    model: 'gpt-4o-mini',
+    key: 'openrouter',
+    label: 'OpenRouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    model: 'google/gemma-4-31b-it:free',
+    tier: 'free',
+    priceNote: '免费档每天约 50 次；免费模型可能记录请求内容',
+    signupUrl: 'https://openrouter.ai/keys',
+    region: 'overseas',
   },
 ];
 
@@ -145,7 +168,7 @@ export function validateUserLlmInput(input: {
     return { ok: false, error: '接口地址需以 https:// 开头' };
   }
   if (!model) {
-    return { ok: false, error: '请填写模型名，例如 deepseek-chat' };
+    return { ok: false, error: '请填写模型名，例如 deepseek-flash' };
   }
   if (!apiKey) {
     return { ok: false, error: '请填写 API Key' };

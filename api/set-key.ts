@@ -134,7 +134,7 @@ function mobileFormPage(options: {
       <div class="chips">${chips}</div>
       <form method="post" action="${escapeHtml(action)}">
         <label>接口地址（Base URL）<input name="baseUrl" value="${escapeHtml(options.baseUrl)}" placeholder="https://api.deepseek.com/v1" inputmode="url" autocomplete="off"></label>
-        <label>模型名<input name="model" value="${escapeHtml(options.model)}" placeholder="deepseek-chat" autocomplete="off"></label>
+        <label>模型名<input name="model" value="${escapeHtml(options.model)}" placeholder="deepseek-flash" autocomplete="off"></label>
         <label>API Key<input name="apiKey" type="password" placeholder="sk-…" autocomplete="new-password"></label>
         <button type="submit" class="wide">保存并试连</button>
       </form>

@@ -4,7 +4,7 @@ import { DIRECTIONS } from '../agent/directions.js';
 import { normalizePreferences } from '../agent/preferences.js';
 import { readSubscription } from '../agent/subscription-store.js';
 import { shanghaiToday } from '../agent/time.js';
-import { PRESETS } from '../agent/user-llm.js';
+import { PRESETS, TIER_LABELS, type LlmPreset } from '../agent/user-llm.js';
 import { escapeHtml } from '../http/html.js';
 import { buildAuthorizeUrl } from '../github/oauth.js';
 import { loadBindingAuth } from '../github/stars.js';
@@ -1291,16 +1291,36 @@ function accountView(userid: string, token: string): Promise<string> {
 export function setKeyView(token: string, panelToken: string, presetKey = ''): string {
   const action = `/api/set-key?t=${encodeURIComponent(token)}&m=1&b=${encodeURIComponent(panelToken)}`;
   const preset = PRESETS.find((p) => p.key === presetKey);
-  const presets = PRESETS.map(
-    (p) =>
-      `<a class="chip" href="${escapeHtml(
-        `/api/panel?view=mobile-setkey&k=${encodeURIComponent(token)}&t=${encodeURIComponent(panelToken)}&p=${encodeURIComponent(p.key)}`,
-      )}">${escapeHtml(p.label)}</a>`,
-  ).join('');
+  // 推荐卡：点「用这个」只回填地址和模型名；Key 永远由用户自己去官网拿。
+  // 两家外链一律 target=_blank + noopener noreferrer，不把面板地址带给外站。
+  const card = (p: LlmPreset): string => {
+    const useHref = `/api/panel?view=mobile-setkey&k=${encodeURIComponent(token)}&t=${encodeURIComponent(
+      panelToken,
+    )}&p=${encodeURIComponent(p.key)}`;
+    return `<div class="preset">
+      <div class="preset-head"><strong>${escapeHtml(p.label)}</strong><span class="preset-badge tier-${p.tier}">${escapeHtml(
+        TIER_LABELS[p.tier],
+      )}</span></div>
+      <div class="preset-note">${escapeHtml(p.priceNote)}</div>
+      <div class="preset-acts">
+        <a class="preset-use" href="${escapeHtml(useHref)}">用这个</a>
+        <a href="${escapeHtml(p.signupUrl)}" target="_blank" rel="noopener noreferrer">去官网拿 Key →</a>
+      </div>
+    </div>`;
+  };
+  const group = (title: string, region: LlmPreset['region']): string => {
+    const items = PRESETS.filter((p) => p.region === region);
+    return items.length === 0
+      ? ''
+      : `<div class="preset-group">${title}</div>${items.map(card).join('')}`;
+  };
   const body = `<div class="info">
     <div class="form-title">配置我的 AI Key</div>
-    <div class="form-note">任意 OpenAI 兼容接口。Key 加密存储，不写入聊天和日志；保存前会试连一次。</div>
-    <div class="chips">${presets}</div>
+    <div class="form-note">Key 只用于你自己的互动：加密存储，不写进聊天和日志，也不会经过我们的代理转发。保存前会试连一次，连不通不落库。</div>
+    <div class="form-note">不知道选哪个：中文免费选智谱；想更稳选 DeepSeek（按量，很便宜）；能访问境外网络可以试 OpenRouter 免费档。</div>
+    ${group('国内直连', 'domestic')}
+    ${group('需要境外网络', 'overseas')}
+    <div class="form-note">点「用这个」会自动填好下面两项；Key 需要你去官网注册后自己生成，再粘进来。其他 OpenAI 兼容接口也能直接填。</div>
     <form method="post" action="${escapeHtml(action)}">
       <label>接口地址（Base URL）<input name="baseUrl" value="${escapeHtml(preset?.baseUrl ?? '')}" placeholder="https://api.deepseek.com/v1" inputmode="url" autocomplete="off"></label>
       <label>模型名<input name="model" value="${escapeHtml(preset?.model ?? '')}" placeholder="deepseek-chat" autocomplete="off"></label>

@@ -907,9 +907,30 @@ describe('移动端面板', () => {
     expect(html).toContain('← 返回我的');
     expect(html).toContain('action="/api/set-key?t=sk-token&amp;m=1&amp;b=panel-token"');
     expect(html).toContain('name="apiKey"');
-    for (const label of ['DeepSeek', 'OpenAI']) {
-      expect(html).toContain(label); // 预设一键带出地址与模型名
+    for (const label of ['智谱 GLM', 'DeepSeek', 'OpenRouter']) {
+      expect(html).toContain(label); // 推荐卡一键带出地址与模型名
     }
+  });
+
+  it('推荐卡按网络可达性分组，带成本档位与官网链接', () => {
+    const html = setKeyView('sk-token', 'panel-token');
+    expect(html).toContain('<div class="preset-group">国内直连</div>');
+    expect(html).toContain('<div class="preset-group">需要境外网络</div>');
+    expect(html).toContain('tier-free');
+    expect(html).toContain('免费');
+    expect(html).toContain('https://openrouter.ai/keys');
+    // 外链新开页且不带来源，避免把面板地址送给厂商。
+    expect(html).toContain('target="_blank"');
+    expect(html).toContain('rel="noopener noreferrer"');
+    // 「用这个」只回填地址与模型名，Key 绝不进 URL。
+    expect(html).toContain('p=zhipu');
+    expect(html).not.toContain('apiKey=');
+  });
+
+  it('预设回填带出对应厂商的地址与模型名', () => {
+    const html = setKeyView('sk-token', 'panel-token', 'zhipu');
+    expect(html).toContain('value="https://open.bigmodel.cn/api/paas/v4"');
+    expect(html).toContain('value="glm-4.7-flash"');
   });
 
   it('机会卡解释「为什么推给你」，不再挂语言/主题标签', async () => {

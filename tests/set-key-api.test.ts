@@ -167,7 +167,7 @@ describe('GET /api/set-key', () => {
     const out = await call({ method: 'GET', query: { t: TOKEN, p: 'deepseek' } });
     expect(out.status).toBe(200);
     expect(out.body).toContain('value="https://api.deepseek.com/v1"');
-    expect(out.body).toContain('value="deepseek-chat"');
+    expect(out.body).toContain('value="deepseek-flash"');
   });
 
   it('token 已用过（jti 已消费）→ 400，不再给表单', async () => {

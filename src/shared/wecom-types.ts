@@ -26,4 +26,6 @@ export interface InboundMessage {
   msgId: string;
   /** 事件类型（MsgType=event 时有值，如 enter_agent）；普通消息为空串。 */
   event?: string;
+  /** 模板卡片按钮的 EventKey（template_card_event 时有值）；其它消息为空串。 */
+  eventKey?: string;
 }

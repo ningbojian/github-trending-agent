@@ -292,6 +292,7 @@ describe('POST /api/wecom-callback — 解密 + 异步分发时序', () => {
       content: 'python 热榜',
       msgId: '1001',
       event: '',
+      eventKey: '',
     });
     expect(res.statusCode).toBe(200);
   });

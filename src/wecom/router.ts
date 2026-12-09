@@ -21,6 +21,7 @@ import {
   handleMyModel,
   handleSetModel,
 } from './llm-settings.js';
+import { handleAdminChainIntent, handleChainCardEvent, isChainAdmin } from './model-chain.js';
 import {
   ensureSubscriber,
   handleConfirmUnsubscribe,
@@ -333,6 +334,9 @@ async function routeMessageInner(msg: InboundMessage): Promise<void> {
   if (msg.msgType === 'event') {
     if (msg.event === 'enter_agent') {
       await handleEnterAgent(msg);
+    } else if (msg.event === 'template_card_event') {
+      // 管理员点了服务端模型卡片上的按钮：动作全在 EventKey 里，无需待办状态。
+      await handleChainCardEvent(msg);
     }
     return;
   }
@@ -393,6 +397,24 @@ async function routeMessageInner(msg: InboundMessage): Promise<void> {
   if (MORE_DIGEST_COMMANDS.has(normalized.content)) {
     note('route', 'more-digest');
     return dispatchSafely(handleMoreDigest, normalized);
+  }
+
+  // 管理员说人话就能调服务端模型：只对「本来会去搜索」的消息问一次意图，
+  // 命中就处理，没命中或理解失败照常搜索。放在待办消费之前——
+  // 否则「换成 deepseek」可能被「机会」反问之类的单槽状态当成回答吞掉。
+  if (
+    decision.kind === 'handler' &&
+    decision.handler === 'search' &&
+    isChainAdmin(msg.fromUserName)
+  ) {
+    try {
+      if (await handleAdminChainIntent(normalized.content, msg.fromUserName)) {
+        note('route', 'model-chain-intent');
+        return;
+      }
+    } catch (err) {
+      console.warn('admin chain intent failed:', err);
+    }
   }
 
   // 多轮状态只消费「整条消息就是待办要的那个答复」：系统刚问过「要我记住吗」

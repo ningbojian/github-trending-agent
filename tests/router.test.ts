@@ -78,6 +78,19 @@ vi.mock('../src/wecom/pending', () => ({
   handleKeywordReply: pendingMock.handleKeywordReply,
 }));
 
+// 服务端模型：卡片事件与管理员自然语言意图都在 model-chain 里，这里换成探针。
+const chainMock = vi.hoisted(() => ({
+  isChainAdmin: vi.fn(),
+  handleAdminChainIntent: vi.fn(),
+  handleChainCardEvent: vi.fn(),
+}));
+
+vi.mock('../src/wecom/model-chain', () => ({
+  isChainAdmin: chainMock.isChainAdmin,
+  handleAdminChainIntent: chainMock.handleAdminChainIntent,
+  handleChainCardEvent: chainMock.handleChainCardEvent,
+}));
+
 vi.mock('../src/agent/association-command', () => ({
   handleAssociation: vi.fn(),
   handleInterestReply: pendingMock.handleInterestReply,
@@ -135,6 +148,12 @@ beforeEach(() => {
   pendingMock.askSubscribeKeyword.mockResolvedValue(undefined);
   pendingMock.handleKeywordReply.mockReset();
   pendingMock.handleKeywordReply.mockResolvedValue(undefined);
+  chainMock.isChainAdmin.mockReset();
+  chainMock.isChainAdmin.mockReturnValue(false);
+  chainMock.handleAdminChainIntent.mockReset();
+  chainMock.handleAdminChainIntent.mockResolvedValue(false);
+  chainMock.handleChainCardEvent.mockReset();
+  chainMock.handleChainCardEvent.mockResolvedValue(undefined);
   traceMock.notes.length = 0;
   resetHandlers();
   registerHandlers({
@@ -234,6 +253,56 @@ describe('routeMessage 分发', () => {
     );
     expect(searchHandler).not.toHaveBeenCalled();
     expect(subscribeFlowMock.ensureSubscriber).not.toHaveBeenCalled();
+  });
+
+  it('模板卡片事件 → 交给 model-chain，不走文本路由', async () => {
+    await routeMessage(
+      makeMsg({
+        msgType: 'event',
+        event: 'template_card_event',
+        content: '',
+        eventKey: 'chain:status',
+      }),
+    );
+
+    expect(chainMock.handleChainCardEvent).toHaveBeenCalledTimes(1);
+    expect(chainMock.handleChainCardEvent.mock.calls[0]?.[0]?.eventKey).toBe(
+      'chain:status',
+    );
+    expect(searchHandler).not.toHaveBeenCalled();
+    expect(subscribeFlowMock.ensureSubscriber).not.toHaveBeenCalled();
+  });
+
+  it('管理员自然语言命中模型意图 → 不再搜索', async () => {
+    chainMock.isChainAdmin.mockReturnValue(true);
+    chainMock.handleAdminChainIntent.mockResolvedValue(true);
+
+    await routeMessage(makeMsg({ content: '主模型换成 deepseek' }));
+
+    expect(chainMock.handleAdminChainIntent).toHaveBeenCalledWith(
+      '主模型换成 deepseek',
+      'alice',
+    );
+    expect(searchHandler).not.toHaveBeenCalled();
+    expect(traceMock.notes).toContainEqual(['route', 'model-chain-intent']);
+  });
+
+  it('管理员随口搜索、意图未命中 → 照常搜索', async () => {
+    chainMock.isChainAdmin.mockReturnValue(true);
+    chainMock.handleAdminChainIntent.mockResolvedValue(false);
+
+    await routeMessage(makeMsg({ content: 'rust 框架' }));
+
+    expect(chainMock.handleAdminChainIntent).toHaveBeenCalledTimes(1);
+    expect(searchHandler).toHaveBeenCalledTimes(1);
+  });
+
+  it('非管理员不走意图理解，省一次模型调用', async () => {
+    await routeMessage(makeMsg({ content: 'rust 框架' }));
+
+    expect(chainMock.isChainAdmin).toHaveBeenCalledWith('alice');
+    expect(chainMock.handleAdminChainIntent).not.toHaveBeenCalled();
+    expect(searchHandler).toHaveBeenCalledTimes(1);
   });
 
   it('handler 可被后续注册覆盖（Task 9/12/13 插桩机制）', async () => {
@@ -811,5 +880,20 @@ describe('多轮状态（pending）', () => {
 
     expect(pendingMock.handleInterestReply).not.toHaveBeenCalled();
     expect(helpHandler).toHaveBeenCalledTimes(1);
+  });
+
+  it('管理员的模型指令优先于 interest 单槽，不被反问吞掉', async () => {
+    chainMock.isChainAdmin.mockReturnValue(true);
+    chainMock.handleAdminChainIntent.mockResolvedValue(true);
+    pendingMock.readPending.mockResolvedValue({
+      kind: 'interest',
+      at: '2026-12-03T01:00:00.000Z',
+    });
+
+    await routeMessage(makeMsg({ content: '兜底换成 claude' }));
+
+    expect(chainMock.handleAdminChainIntent).toHaveBeenCalledTimes(1);
+    expect(pendingMock.handleInterestReply).not.toHaveBeenCalled();
+    expect(searchHandler).not.toHaveBeenCalled();
   });
 });

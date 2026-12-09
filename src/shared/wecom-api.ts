@@ -268,3 +268,57 @@ export async function sendWeComTextCard(
     },
   });
 }
+
+/** 模板卡片上的一个按钮：点击后企微把 key 作为 EventKey 回调给我们。 */
+export interface WeComCardButton {
+  /** 按钮文案（企微上限 10 个字）。 */
+  text: string;
+  /** 回调 EventKey，建议带命名空间前缀。 */
+  key: string;
+  /** 1 蓝 / 2 灰 / 3 红，默认蓝。 */
+  style?: 1 | 2 | 3;
+}
+
+export interface WeComButtonCard {
+  title: string;
+  desc?: string;
+  /** 引用区一行小字，例如当前状态。 */
+  quoteText?: string;
+  sourceDesc?: string;
+  buttons: WeComCardButton[];
+}
+
+/**
+ * 以模板卡片（template_card / button_interaction）推送。
+ *
+ * 为什么用它：管理员不该被要求记命令或回编号——按钮点一下就是一次
+ * `template_card_event` 回调，EventKey 带动作，系统自己处理。
+ * 按钮最多 6 个（企微上限），这里裁掉多余项，避免整条消息被拒。
+ * 发送失败由调用方回退成普通文本，不在这里兜。
+ */
+export async function sendWeComButtonCard(
+  userId: string,
+  card: WeComButtonCard,
+): Promise<void> {
+  const templateCard: Record<string, unknown> = {
+    card_type: 'button_interaction',
+    source: { desc: card.sourceDesc ?? 'Pulse 运维' },
+    main_title: card.desc
+      ? { title: card.title, desc: card.desc }
+      : { title: card.title },
+    button_list: card.buttons.slice(0, 6).map((button) => ({
+      style: button.style ?? 1,
+      text: button.text,
+      key: button.key,
+    })),
+  };
+  if (card.quoteText) {
+    templateCard.quote_area = { type: 1, quote_text: card.quoteText };
+  }
+  await postMessage(userId, {
+    touser: userId,
+    msgtype: 'template_card',
+    agentid: Number(env.WECOM_AGENT_ID),
+    template_card: templateCard,
+  });
+}

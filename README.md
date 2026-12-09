@@ -142,24 +142,25 @@
 
 ### 大模型：13 个内置提供商 + 任意 OpenAI 兼容网关
 
-只配三个必填项即可：
+只配三个必填项即可（默认全免费：智谱 GLM Flash 两个免费档）：
 
 ```bash
-LLM_PROVIDER=opencode        # 见下表
-LLM_API_KEY=...              # OpenCode Go 的 key
-LLM_MODEL=deepseek-v4.1-flash
-# LLM_BASE_URL=              # 订阅 Go 时留空；按量付费设为 https://opencode.ai/inference/openai/v1
+LLM_PROVIDER=zhipu          # 见下表
+LLM_API_KEY=...             # 智谱免费 Key（与控制台同一个 Key 填到 ZHIPU_API_KEY）
+LLM_MODEL=glm-4.7-flash
+# 未设置 LLM_PROFILE 且 ZHIPU_API_KEY 有值时，服务端自动用 zhipu-flash → zhipu-lite；
+# 想换付费模型再设 LLM_PROFILE（如 deepseek-chat,opencode-go）。
 ```
 
 | `LLM_PROVIDER` | 内置 endpoint | 常见模型示例 |
 | --- | --- | --- |
-| `anthropic` | Anthropic 官方 | `claude-sonnet-4-5` |
+| `anthropic` | Anthropic 官方 | `claude-sonnet-4-6` |
 | `openai` | `https://api.openai.com/v1` | `gpt-4o-mini` |
-| `deepseek` | DeepSeek 官方 | `deepseek-chat` |
+| `deepseek` | DeepSeek 官方 | `deepseek-flash` |
 | `ali` | 阿里云百炼（`@ai-sdk/alibaba`） | `qwen-plus` |
 | `mimo` | `https://api.xiaomimimo.com/anthropic` | `mimo-v2.6-flash` |
 | `opencode` | OpenCode Go 订阅 `https://opencode.ai/inference/go/openai/v1`（chat/completions） | `deepseek-v4.1-flash`、`glm-5.3-flash` |
-| `zhipu` | 智谱 `https://open.bigmodel.cn/api/paas/v4` | `glm-4.6` |
+| `zhipu` | 智谱 `https://open.bigmodel.cn/api/paas/v4` | `glm-4.7-flash`（免费）、`glm-4.5-flash`（免费） |
 | `moonshot` | Kimi `https://api.moonshot.cn/v1` | `kimi-k2-0905-preview` |
 | `doubao` | 火山方舟 `https://ark.cn-beijing.volces.com/api/v3` | `doubao-seed-1-6`（或推理接入点 ID） |
 | `siliconflow` | `https://api.siliconflow.cn/v1` | `Qwen/Qwen3-32B` |
@@ -169,7 +170,8 @@ LLM_MODEL=deepseek-v4.1-flash
 | `custom` | 由 `LLM_BASE_URL` 指定（**必填**） | 任何 OpenAI 兼容网关 |
 
 - 提供商名不区分大小写、前后空格会被裁掉；填了 `LLM_BASE_URL` 会**覆盖**内置 endpoint（换中转/代理时不用改代码）。
-- 本项目生产环境用 `opencode` + `deepseek-v4.1-flash`（OpenCode Go 订阅）。`deepseek` 直连是另一个可选提供商，按量付费单价更高，不建议作为默认配置。
+- **默认免费**：没配 `LLM_PROFILE` 时，只要有 `ZHIPU_API_KEY` 就自动使用 `zhipu-flash → zhipu-lite`（两个免费档），不会烧按量套餐；一个免费 Key 都没有才回退到 `LLM_PROVIDER` 旧路径。付费套餐（DeepSeek / OpenCode Go / Claude）仍在套餐表里，随时可切。
+- 管理员可在企微里直接问「各模型多少钱、上下文多大」，或点状态卡的「价格」按钮；价格与上下文集中写在 `src/agent/llm-profiles.ts` 的套餐表里，调价只改一处。价格表带 `PRICE_AS_OF` 日期，以厂商官网为准。
 - `opencode` 走 [OpenCode Console](https://opencode.ai/console/login) 的 key：订阅 Go（$10/月）时留空 `LLM_BASE_URL`；改用按量付费余额时把它设为 `https://opencode.ai/inference/openai/v1`。该网关只提供 chat/completions，代码固定用 `.chatModel()` 入口。
 - **互动用用户自备 key**（`设置模型` 配置，AES-256-GCM 加密入库）：没配就**只走规则解析**（连共享解析缓存都不读），零模型调用；每日推送与当日快照仍走运营方 key，成本由部署方承担且不随互动量增长。
 - 只用到结构化输出与短文本生成：换便宜模型完全够用；`REPO_SUMMARY_MODE=off` 会关闭**短简介、长简介与「适合谁」**的模型生成（已缓存的仍可读）：28 字简介退化为英文 description 截断，长简介/适合谁不生成、H5 与邮件回退到这条简介，企微标题则退回从简介里取一个短语、取不出就只留仓库名。每日快照里的 Abstract（一段 ≤320 字概览）仍会调用一次，所以是「一天一次」而不是零成本。

@@ -33,6 +33,24 @@ describe('parseInboundXml — Event 字段', () => {
 
     expect(msg.msgType).toBe('text');
     expect(msg.event).toBe('');
+    expect(msg.eventKey).toBe('');
+  });
+
+  it('模板卡片按钮回调：EventKey 原样进入消息，交给卡片状态机', () => {
+    const msg = parseInboundXml(
+      '<xml>' +
+        '<ToUserName><![CDATA[ww_corp]]></ToUserName>' +
+        '<FromUserName><![CDATA[admin1]]></FromUserName>' +
+        '<CreateTime>1409659813</CreateTime>' +
+        '<MsgType><![CDATA[event]]></MsgType>' +
+        '<Event><![CDATA[template_card_event]]></Event>' +
+        '<EventKey><![CDATA[chain:set:primary:deepseek-chat]]></EventKey>' +
+        '</xml>',
+    );
+
+    expect(msg.msgType).toBe('event');
+    expect(msg.event).toBe('template_card_event');
+    expect(msg.eventKey).toBe('chain:set:primary:deepseek-chat');
   });
 });
 

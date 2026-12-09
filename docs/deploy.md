@@ -89,8 +89,13 @@ npm run db:audit
 | `NEON_DATABASE_URL` | 必填 | Neon：第 1 步的连接串 |
 | `LLM_PROVIDER` | 必填 | LLM：`anthropic` \| `openai` \| `deepseek` \| `ali` \| `mimo` \| `opencode` \| `zhipu` \| `moonshot` \| `doubao` \| `siliconflow` \| `openrouter` \| `gemini` \| `ollama` \| `custom`（常见厂商的内置 endpoint 见下表；不区分大小写，前后空格会被裁掉） |
 | `LLM_API_KEY` | 必填 | LLM：提供商 API Key（`ollama` 本地部署可填任意非空串） |
-| `LLM_MODEL` | 必填 | LLM：模型 ID（如 `claude-sonnet-4-5`、`glm-4.6`、`kimi-k2-0905-preview`、`doubao-seed-1-6`） |
+| `LLM_MODEL` | 必填 | LLM：模型 ID（如 `glm-4.7-flash`、`deepseek-flash`、`kimi-k2-0905-preview`、`doubao-seed-1-6`） |
 | `LLM_BASE_URL` | **可选** | LLM：覆盖或自定义 OpenAI 兼容 endpoint（如 `https://your-proxy.example.com/v1`）。`LLM_PROVIDER=custom` 时**必填**；其他提供商填了就覆盖内置 endpoint |
+| `LLM_PROFILE` | **可选** | 服务端模型套餐链（见下方「模型套餐」）：`zhipu-flash,zhipu-lite`（逗号/空格分隔，主在前）；单个套餐可写 `zhipu-flash=glm-4.5-flash` 临时换模型。管理员也可在企微用自然语言或卡片写进 `kv_cache` 覆盖本变量，无需重新部署。**不设置时，只要有 `ZHIPU_API_KEY` 就自动走免费链**；一个免费 Key 都没有才沿用 `LLM_PROVIDER` 旧路径 |
+| `ZHIPU_API_KEY` | **可选** | 智谱 Key（套餐 `zhipu-flash` / `zhipu-lite` 用；免费注册，默认链靠它） |
+| `DEEPSEEK_API_KEY` | **可选** | DeepSeek Key（套餐 `deepseek-chat` 用，模型为 `deepseek-flash`） |
+| `OPENCODE_API_KEY` | **可选** | OpenCode Key（套餐 `opencode-go` 用；也可继续复用 `LLM_API_KEY`） |
+| `ANTHROPIC_API_KEY` | **可选** | Anthropic Key（套餐 `anthropic-sonnet` 用） |
 | `REPO_SUMMARY_MODE` | **可选** | 仓库中文简介：缺省/`llm` = 批量调 LLM 生成短简介、长简介与「适合谁」，全局缓存（`repo-zh:<fullName>` / `repo-long:v1:<fullName>` / `repo-fit:v1:<fullName>`，180 天）；设 `off` = 停止新生成（已缓存的仍可读）：28 字简介退化为英文 description 截断，长简介/适合谁不生成，企微标题退回短句或只留仓库名。注意每日快照里的 Abstract 仍会调用一次模型，所以是「每天一次」而不是零 token |
 | `WECOM_CORP_ID` | 必填 | 企业微信：企业 ID（第 3 步记录） |
 | `WECOM_AGENT_ID` | 必填 | 企业微信：自建应用 AgentId，**纯数字字符串** |
@@ -120,13 +125,13 @@ npm run db:audit
 
 | `LLM_PROVIDER` | 内置 endpoint | 常见 `LLM_MODEL` 示例 |
 | --- | --- | --- |
-| `anthropic` | Anthropic 官方 | `claude-sonnet-4-5` |
+| `anthropic` | Anthropic 官方 | `claude-sonnet-4-6` |
 | `openai` | `https://api.openai.com/v1` | `gpt-4o-mini` |
-| `deepseek` | DeepSeek 官方 | `deepseek-chat` |
+| `deepseek` | DeepSeek 官方 | `deepseek-flash` |
 | `ali` | 阿里云百炼（`@ai-sdk/alibaba`） | `qwen-plus` |
 | `mimo` | `https://api.xiaomimimo.com/anthropic` | `mimo-v2.6-flash` |
 | `opencode` | OpenCode Go 订阅 `https://opencode.ai/inference/go/openai/v1`（chat/completions） | `deepseek-v4.1-flash`、`glm-5.3-flash`、`kimi-k3` |
-| `zhipu` | `https://open.bigmodel.cn/api/paas/v4` | `glm-4.6` |
+| `zhipu` | `https://open.bigmodel.cn/api/paas/v4` | `glm-4.7-flash`（免费）、`glm-4.5-flash`（免费） |
 | `moonshot` | `https://api.moonshot.cn/v1` | `kimi-k2-0905-preview` |
 | `doubao` | `https://ark.cn-beijing.volces.com/api/v3` | `doubao-seed-1-6`（或推理接入点 ID） |
 | `siliconflow` | `https://api.siliconflow.cn/v1` | `Qwen/Qwen3-32B` |
@@ -138,6 +143,21 @@ npm run db:audit
 > 只用到结构化输出（`generateObject`）与短文本生成：换成便宜模型即可，`REPO_SUMMARY_MODE=off` 更能把简介成本降到零。模型是否支持 JSON 输出由厂商决定，首次切换后看 Vercel 日志里是否出现 `[llm] provider=… model=…`（有输出即调用成功）。
 
 > **OpenCode Go**：在 <https://opencode.ai/console/login> 订阅 Go（$10/月，仅限单成员 workspace）并创建 API Key，填 `LLM_PROVIDER=opencode`、`LLM_MODEL=deepseek-v4.1-flash`、`LLM_BASE_URL` **留空**。改用按量付费余额时只把 `LLM_BASE_URL` 设为 `https://opencode.ai/inference/openai/v1`。该网关只提供 OpenAI 兼容 chat/completions，代码里固定走 `.chat()`；若模型报区域限制，到 Console → Settings › Privacy 把 Regions 设为 `Global`。
+
+**模型套餐（`LLM_PROFILE` / 企微卡片与自然语言）**
+
+`src/agent/llm-profiles.ts` 是一张声明表：每个套餐写明协议、endpoint、模型和 Key 环境变量。绝大多数厂商是 OpenAI 兼容协议，共用一个 `chat/completions` 适配器；新增厂商通常只加一行。
+
+- **默认免费**：不设 `LLM_PROFILE` 时，只要有 `ZHIPU_API_KEY` 就自动使用 `zhipu-flash → zhipu-lite` 两个免费档，不会烧按量套餐；一个免费 Key 都没有才回退到 `LLM_PROVIDER` 旧路径。
+- 常态切换：改 `LLM_PROFILE`（如 `zhipu-flash,zhipu-lite`，主在前）。主套餐 429/5xx/超时自动换下一个，全部失败才回退到规则逻辑。
+- 免部署切换（`WECOM_ADMIN_USERID` 必须配置，只认管理员本人）：
+  - 直接说人话即可，例如「现在用的什么模型」「主模型换成 deepseek」「兜底用 claude」「恢复默认」「各模型多少钱」。机器人用大模型理解意图，命中才处理，其它消息照常走搜索。
+  - 也可以点卡片：状态卡上有「换主模型 / 换兜底 / 价格 / 恢复默认」，选择卡每个套餐一个按钮；「价格」和问价会回一张文本表（模型、上下文、价格、当前链）。按钮回调走 `template_card_event` 的 `EventKey`，服务端不保存「刚才问过什么」的多轮状态。
+  - 零模型兜底：所有模型都不可用时，管理员发「模型 / 套餐 / 价格 / 上下文」这类短消息会直接收到设置卡或问价表，不依赖意图模型——避免模型全挂时失去切换入口。
+  选择写进 `kv_cache` 的 `llm:chain:v1`，各实例最多 60 秒内生效。
+- 缺 Key 的套餐在运行时会自动跳过并打 warning；`LLM_PROVIDER` / `LLM_API_KEY` / `LLM_MODEL` 仍然必填（zod），只在没有套餐时作为兼容回退。
+- 价格与上下文集中在 `src/agent/llm-profiles.ts` 的套餐表（`contextK` / `priceNote` / `free`），状态卡的一行与问价表都读同一份数据；调价只改表并更新 `PRICE_AS_OF`，以厂商官网为准。
+- 真机验收：模板卡片在「微工作台」（个人微信侧）可能不显示，需在企业微信客户端里点一次按钮，确认能收到回调并回发新状态卡。
 
 4. 部署（Production）。记下**生产域名**（形如 `github-trending-agent.vercel.app`）——它就是第 5 步 Actions secret `VERCEL_URL` 的值。
 

@@ -279,6 +279,65 @@ describe('postMessage 重试（网络异常 / HTTP 5xx 重试一次；业务 err
   });
 });
 
+describe('sendWeComButtonCard — 模板卡片（button_interaction）', () => {
+  it('按企微协议组装：按钮最多 6 个，EventKey 原样下发', async () => {
+    const { sendWeComButtonCard } = await loadApiWithEnv();
+    const fetchMock = stubFetchOk();
+
+    await sendWeComButtonCard('alice', {
+      title: '服务端模型',
+      desc: '当前：智谱 glm-4.7-flash',
+      quoteText: '点按钮切换',
+      buttons: Array.from({ length: 8 }, (_, i) => ({
+        text: `b${i}`,
+        key: `chain:set:primary:p${i}`,
+      })),
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const payload = JSON.parse(
+      String((fetchMock.mock.calls[0]?.[1] as RequestInit).body),
+    ) as Record<string, any>;
+    expect(payload.msgtype).toBe('template_card');
+    expect(payload.touser).toBe('alice');
+    expect(payload.template_card.card_type).toBe('button_interaction');
+    expect(payload.template_card.source.desc).toBe('Pulse 运维');
+    expect(payload.template_card.main_title).toEqual({
+      title: '服务端模型',
+      desc: '当前：智谱 glm-4.7-flash',
+    });
+    expect(payload.template_card.quote_area).toEqual({
+      type: 1,
+      quote_text: '点按钮切换',
+    });
+    expect(payload.template_card.button_list).toHaveLength(6);
+    expect(payload.template_card.button_list[0]).toEqual({
+      style: 1,
+      text: 'b0',
+      key: 'chain:set:primary:p0',
+    });
+  });
+
+  it('没有 desc/quote 时不发空字段；style 可覆盖', async () => {
+    const { sendWeComButtonCard } = await loadApiWithEnv();
+    const fetchMock = stubFetchOk();
+
+    await sendWeComButtonCard('alice', {
+      title: '换主模型',
+      sourceDesc: '自定义来源',
+      buttons: [{ text: '智谱', key: 'chain:set:primary:zhipu-flash', style: 2 }],
+    });
+
+    const payload = JSON.parse(
+      String((fetchMock.mock.calls[0]?.[1] as RequestInit).body),
+    ) as Record<string, any>;
+    expect(payload.template_card.source.desc).toBe('自定义来源');
+    expect(payload.template_card.main_title).toEqual({ title: '换主模型' });
+    expect(payload.template_card.quote_area).toBeUndefined();
+    expect(payload.template_card.button_list[0].style).toBe(2);
+  });
+});
+
 describe('getWeComAccessTokenForSecret — 通讯录同步 Secret', () => {
   it('用传入的 secret 取 token，并写到独立缓存键', async () => {
     dbState.selectRows = [];

@@ -8,6 +8,13 @@ import type { ZodSchema } from 'zod';
 import { env } from '../config.js';
 import { noteUsage } from '../obs/trace.js';
 import { recordLlmFailure } from './llm-failure.js';
+import {
+  LLM_PROFILES,
+  activeChain,
+  ensureChainLoaded,
+  type ChainEntry,
+  type LlmProfile,
+} from './llm-profiles.js';
 
 /** env.LLM_PROVIDER 的合法取值。 */
 const LLM_PROVIDERS = [
@@ -138,6 +145,106 @@ export function extraLlmHeaders(baseUrl: string): Record<string, string> {
   return {};
 }
 
+/** 一次调用尝试：日志里用 provider/model，构造失败则整条跳过。 */
+interface LlmAttempt {
+  provider: string;
+  model: string;
+  languageModel: LanguageModel;
+}
+
+/** 按 keyEnvs 顺序取第一个非空的 Key；都没配返回 null。 */
+function profileApiKey(profile: LlmProfile): string | null {
+  const bag = env as unknown as Record<string, string | undefined>;
+  for (const name of profile.keyEnvs) {
+    let value: string | undefined;
+    try {
+      value = bag[name];
+    } catch {
+      // env 是懒加载 Proxy：某个变量非法时读取会抛；换下一个候选。
+      continue;
+    }
+    if (typeof value === 'string' && value.trim() !== '') return value.trim();
+  }
+  return null;
+}
+
+/**
+ * 按套餐表实例化模型。
+ *
+ * 统一走 OpenAI 兼容的 chatModel（与 opencode 分支同一个理由：不能变成
+ * OpenAI 专有的 json_schema Structured Outputs，否则 GLM/DeepSeek 直接 400）。
+ */
+function buildProfileModel(
+  profile: LlmProfile,
+  apiKey: string,
+  modelId: string,
+): LanguageModel {
+  if (profile.api === 'anthropic') {
+    return createAnthropic({ apiKey, baseURL: profile.baseUrl })(modelId);
+  }
+  const headers = extraLlmHeaders(profile.baseUrl);
+  if (headers['x-opencode-session'] !== undefined) {
+    headers['x-opencode-session'] = 'ghtrending-digest';
+  }
+  return createOpenAICompatible({
+    name: profile.id,
+    baseURL: profile.baseUrl,
+    apiKey,
+    headers,
+  }).chatModel(modelId);
+}
+
+/**
+ * 当前应尝试的模型序列：套餐链在前，旧的 env 配置作为最后的兼容退路。
+ *
+ * 空数组表示「一个都建不起来」（未知提供商、缺 Key 等），调用方直接返回
+ * null——与旧实现「llm() 抛错 → 安全函数返回 null」的行为一致。
+ */
+function operatorAttempts(): LlmAttempt[] {
+  const chain: ChainEntry[] = activeChain();
+  if (chain.length === 0) {
+    try {
+      const { provider, model } = llmLabel();
+      return [{ provider, model, languageModel: llm() }];
+    } catch (err) {
+      const { provider, model } = llmLabel();
+      const message = redactKey(err instanceof Error ? err.message : String(err));
+      console.error(`[llm] provider=${provider} model=${model} failed:`, message);
+      return [];
+    }
+  }
+
+  const attempts: LlmAttempt[] = [];
+  for (const entry of chain) {
+    const profile = LLM_PROFILES[entry.id];
+    if (profile === undefined) {
+      console.warn(`[llm] unknown profile "${entry.id}" skipped`);
+      continue;
+    }
+    const apiKey = profileApiKey(profile);
+    if (apiKey === null) {
+      console.warn(
+        `[llm] profile "${entry.id}" skipped: missing ${profile.keyEnvs.join(' / ')}`,
+      );
+      continue;
+    }
+    const modelId = entry.model?.trim() || profile.model;
+    try {
+      attempts.push({
+        provider: entry.id,
+        model: modelId,
+        languageModel: buildProfileModel(profile, apiKey, modelId),
+      });
+    } catch (err) {
+      console.error(
+        `[llm] profile=${entry.id} model=${modelId} build failed:`,
+        redactKey(err instanceof Error ? err.message : String(err), apiKey),
+      );
+    }
+  }
+  return attempts;
+}
+
 /** 用户自备 Key 的配置（与 agent/user-llm 的 UserLlmConfig 结构一致）。 */
 export interface LlmOverride {
   baseUrl: string;
@@ -225,6 +332,10 @@ export interface GenerateOptions {
  * 刻意关掉 SDK 的重试（默认 2 次）并加硬超时：这条链路上本就有一条
  * 「失败立刻走规则解析」的免费退路，重试只会把一次 3 秒的失败拖成十几秒，
  * 而用户那头看到的是「正在处理」迟迟不结束。
+ *
+ * 套餐链（见 llm-profiles.ts）里的备选就是「换一家再试一次」：每次尝试
+ * 各自受 timeoutMs 约束，失败继续下一个；全部失败才记录并返回 null。
+ * 用户自备 Key（override）仍然是单次调用，不进链。
  */
 export async function generateObjectSafe<T>(
   schema: ZodSchema<T>,
@@ -233,41 +344,77 @@ export async function generateObjectSafe<T>(
   options: GenerateOptions = {},
 ): Promise<T | null> {
   // override 模式下不读运营方 env：用户的 Key 与 env 配置好坏无关。
-  const { provider, model } = override
-    ? { provider: 'user', model: override.model }
-    : llmLabel();
-  try {
-    const result = await generateObject({
-      model: override ? llmFor(override) : llm(),
-      schema,
-      prompt,
-      maxRetries: 0,
-      abortSignal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+  let attempts: LlmAttempt[];
+  if (override !== undefined) {
+    attempts = [
+      { provider: 'user', model: override.model, languageModel: llmFor(override) },
+    ];
+  } else {
+    // 冷启动先读一次库：管理员刚切的套餐要立刻生效，不能先用 env 旧值跑一轮。
+    await ensureChainLoaded().catch(() => {});
+    attempts = operatorAttempts();
+  }
+
+  if (attempts.length === 0) {
+    const { provider, model } = llmLabel();
+    await recordLlmFailure({
+      provider,
+      model,
+      message: '没有可用的模型套餐：检查 LLM_PROFILE / LLM_PROVIDER 与对应的 API Key',
     });
-    const usage = result.usage as
-      | {
-          inputTokens?: number;
-          outputTokens?: number;
-          promptTokens?: number;
-          completionTokens?: number;
-        }
-      | undefined;
-    const inputTokens = usage?.inputTokens ?? usage?.promptTokens;
-    const outputTokens = usage?.outputTokens ?? usage?.completionTokens;
-    noteUsage(inputTokens, outputTokens);
-    console.log(
-      `[llm] provider=${provider} model=${model} ` +
-        `input_tokens=${inputTokens ?? '?'} output_tokens=${outputTokens ?? '?'}`,
-    );
-    // SDK 已按 schema 校验；此处再 parse 一次以兜底（并保证返回类型为 T）。
-    return schema.parse(result.object);
-  } catch (err) {
-    // 不打印内容，只打印原因：配置错（未知提供商、缺 baseURL）与鉴权/网络失败
-    // 都不能静默——否则线上只会「一直没有中文简介」，无从排查。
-    // 原因里可能带出用户自己的 Key（如 401 回显 Authorization），一律脱敏。
-    const message = redactKey(err instanceof Error ? err.message : String(err), override?.apiKey);
-    console.error(`[llm] provider=${provider} model=${model} failed:`, message);
-    await recordLlmFailure({ provider, model, message });
     return null;
   }
+
+  let lastMessage = '';
+  for (let index = 0; index < attempts.length; index += 1) {
+    const attempt = attempts[index];
+    try {
+      const result = await generateObject({
+        model: attempt.languageModel,
+        schema,
+        prompt,
+        maxRetries: 0,
+        abortSignal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+      });
+      const usage = result.usage as
+        | {
+            inputTokens?: number;
+            outputTokens?: number;
+            promptTokens?: number;
+            completionTokens?: number;
+          }
+        | undefined;
+      const inputTokens = usage?.inputTokens ?? usage?.promptTokens;
+      const outputTokens = usage?.outputTokens ?? usage?.completionTokens;
+      noteUsage(inputTokens, outputTokens);
+      console.log(
+        `[llm] provider=${attempt.provider} model=${attempt.model} ` +
+          `input_tokens=${inputTokens ?? '?'} output_tokens=${outputTokens ?? '?'}`,
+      );
+      // SDK 已按 schema 校验；此处再 parse 一次以兜底（并保证返回类型为 T）。
+      return schema.parse(result.object);
+    } catch (err) {
+      // 不打印内容，只打印原因：配置错（未知提供商、缺 baseURL）与鉴权/网络失败
+      // 都不能静默——否则线上只会「一直没有中文简介」，无从排查。
+      // 原因里可能带出用户自己的 Key（如 401 回显 Authorization），一律脱敏。
+      lastMessage = redactKey(
+        err instanceof Error ? err.message : String(err),
+        override?.apiKey,
+      );
+      const hasNext = index < attempts.length - 1;
+      console.error(
+        `[llm] provider=${attempt.provider} model=${attempt.model} failed` +
+          `${hasNext ? '（换下一个套餐）' : ''}:`,
+        lastMessage,
+      );
+    }
+  }
+
+  const last = attempts[attempts.length - 1];
+  await recordLlmFailure({
+    provider: last.provider,
+    model: last.model,
+    message: lastMessage,
+  });
+  return null;
 }

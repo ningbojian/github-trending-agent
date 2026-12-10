@@ -13,7 +13,7 @@ import { resolveBaseUrl } from '../src/email/tokens.js';
 import { invalidateDueState } from '../src/agent/due-state-cache.js';
 import { readBodyFields, readBodyFieldsAll } from '../src/http/body.js';
 import { escapeHtml, sendHtml, type HtmlResponse } from '../src/http/html.js';
-import { renderAppPage, renderMessagePage } from '../src/ui/page.js';
+import { renderAppPage, renderMessagePage } from '../src/panel/pixel-page.js';
 import { SCRAPER_LANGUAGES } from '../src/config.js';
 import { DIRECTIONS } from '../src/agent/directions.js';
 

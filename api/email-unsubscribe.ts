@@ -4,7 +4,7 @@ import { emailSubscribers } from '../src/db/schema.js';
 import { resolveBaseUrl } from '../src/email/tokens.js';
 import { invalidateDueState } from '../src/agent/due-state-cache.js';
 import { escapeHtml, sendHtml, type HtmlResponse } from '../src/http/html.js';
-import { renderMessagePage } from '../src/ui/page.js';
+import { renderMessagePage } from '../src/panel/pixel-page.js';
 
 /**
  * 邮箱退订（GET ?t=… 与 RFC 8058 一键退订 POST）。

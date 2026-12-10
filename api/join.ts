@@ -2,7 +2,7 @@ import { emailConfigured } from '../src/email/send.js';
 import { readBodyFields } from '../src/http/body.js';
 import { productionBaseUrl } from '../src/http/base-url.js';
 import { escapeHtml, sendHtml, type HtmlResponse } from '../src/http/html.js';
-import { renderMessagePage } from '../src/ui/page.js';
+import { renderMessagePage } from '../src/panel/pixel-page.js';
 import {
   renderLandingPage,
   renderVerifyPage,
@@ -46,7 +46,7 @@ import { getJoinQrUrl } from '../src/wecom/join-qr.js';
  * （GET 展示、POST 发送/校验），没有 token / token 失效时渲染普通加入内容——
  * 用户不需要在两个页面之间跳。
  *
- * 视觉：统一走 src/ui/page.ts 的页壳与 .p-* 原语，不再写内联样式；
+ * 视觉：统一走 src/panel/pixel-page.ts 的像素页壳与 .p-* 原语，不再写内联样式；
  * 两张卡都是扁平 .p-card，避免「白卡套白卡」。
  */
 

@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import { db } from '../src/db/client.js';
 import { kvCache, subscribers } from '../src/db/schema.js';
 import { escapeHtml } from '../src/http/html.js';
-import { renderMessagePage } from '../src/ui/page.js';
+import { renderMessagePage } from '../src/panel/pixel-page.js';
 import {
   encryptSecret,
   exchangeCode,

@@ -3,7 +3,7 @@ import { env } from '../src/config.js';
 import { db } from '../src/db/client.js';
 import { agentRuns, toolCalls } from '../src/db/schema.js';
 import { escapeHtml, sendHtml } from '../src/http/html.js';
-import { renderAppPage, renderMessagePage } from '../src/ui/page.js';
+import { renderAppPage, renderMessagePage } from '../src/panel/pixel-page.js';
 import {
   metricsSince,
   resolveDays,
@@ -192,6 +192,7 @@ export default async function handler(
         title: '度量看板',
         subtitle: `最近 ${days} 天`,
         body: renderMetrics(summary),
+        wide: true,
       }),
     );
     return;

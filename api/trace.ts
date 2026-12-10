@@ -3,7 +3,7 @@ import { env } from '../src/config.js';
 import { db } from '../src/db/client.js';
 import { agentRuns, kvCache } from '../src/db/schema.js';
 import { escapeHtml, sendHtml } from '../src/http/html.js';
-import { renderAppPage, renderMessagePage } from '../src/ui/page.js';
+import { renderAppPage, renderMessagePage } from '../src/panel/pixel-page.js';
 
 /**
  * 运行日志页（只读）：回答「刚才那条消息走了哪条路、慢在哪一段」。
@@ -317,6 +317,6 @@ ${
   sendHtml(
     res,
     200,
-    renderAppPage({ title: '运行日志', subtitle: '每条消息走了哪条路', body }),
+    renderAppPage({ title: '运行日志', subtitle: '每条消息走了哪条路', body, wide: true }),
   );
 }

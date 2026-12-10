@@ -63,8 +63,8 @@ export const BRAND = {
     "ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace",
   maxWidth: 640,
   /**
-   * 深色玻璃主题：所有网页（面板、join、订阅、邮箱设置、metrics、trace、OAuth）
-   * 共用这一套。邮件仍是浅色——邮件客户端不支持半透明与毛玻璃，另有一套模板。
+   * 深色玻璃主题（历史遗留）：H5 面板与公开页已统一走浅色像素皮，
+   * 邮箱/metrics/trace 也已迁移；目前仅通用页壳 `renderPage` 保留这套配色。
    */
   dark: {
     /** 页面底色：深墨夜景。 */

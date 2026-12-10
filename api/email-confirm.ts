@@ -8,7 +8,7 @@ import { renderDigestEmail } from '../src/email/render.js';
 import { sendEmail } from '../src/email/send.js';
 import { resolveBaseUrl } from '../src/email/tokens.js';
 import { escapeHtml, sendHtml, type HtmlResponse } from '../src/http/html.js';
-import { renderMessagePage, type MessageTone } from '../src/ui/page.js';
+import { renderMessagePage, type MessageTone } from '../src/panel/pixel-page.js';
 
 /**
  * 邮箱确认端点（GET /api/email-confirm?t=…）。

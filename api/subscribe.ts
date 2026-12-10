@@ -6,7 +6,7 @@ import { emailConfigured, sendEmail } from '../src/email/send.js';
 import { resolveBaseUrl, randomToken } from '../src/email/tokens.js';
 import { readBodyFields } from '../src/http/body.js';
 import { escapeHtml, sendHtml, type HtmlResponse } from '../src/http/html.js';
-import { renderAppPage, renderMessagePage, type MessageTone } from '../src/ui/page.js';
+import { renderMessagePage, type MessageTone } from '../src/panel/pixel-page.js';
 import { renderSubscribeForm } from '../src/panel/landing-view.js';
 import { shanghaiToday } from '../src/agent/time.js';
 import { invalidateDueState } from '../src/agent/due-state-cache.js';

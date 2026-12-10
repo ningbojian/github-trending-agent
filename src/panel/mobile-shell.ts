@@ -320,6 +320,49 @@ export const MOBILE_CSS = `
   .backlink{display:inline-block;margin:12px 12px 0;font-size:12px;color:var(--ink);text-decoration:none;border-bottom:2px solid var(--ink);}
   .notice{margin:12px;padding:16px;background:#fff;border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);font-size:13px;}
   .notice h1{font-size:15px;margin:0 0 8px;}
+  /* 今日塔罗：机会页顶部一块，压到约 290px，下面的机会列表仍是主角。
+     牌背是服务端拼的像素 SVG；翻开后同一张卡换成奶白牌面。 */
+  .tarot-box{margin:12px 12px 0;background:#fff;border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:10px 10px 8px;}
+  .tarot-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px;}
+  .tarot-title{font-size:13px;font-weight:600;}
+  .tarot-sub{font-size:10px;color:var(--muted);}
+  .tarot-row{display:flex;justify-content:center;gap:10px;}
+  .tc{width:66px;height:99px;padding:0;position:relative;border:2px solid var(--ink);background:#F2C94C;
+    box-shadow:3px 3px 0 var(--ink);cursor:pointer;font-family:inherit;-webkit-tap-highlight-color:transparent;}
+  .tc:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink);}
+  .tc:disabled{opacity:.75;}
+  .tc-back,.tc-face{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;}
+  .tc-back svg{display:block;width:100%;height:100%;}
+  .tc-face{display:none;background:#FFF3CC;color:#7A4A16;padding:4px;}
+  .tc.on .tc-back{display:none;}
+  .tc.on .tc-face{display:flex;}
+  .tc-num{font-style:normal;font-family:Georgia,serif;font-size:11px;color:#8a6d1f;}
+  .tc-name{font-size:15px;line-height:1.15;font-weight:700;}
+  .tc-orient{font-style:normal;font-size:9px;color:#8a6d1f;}
+  .tarot-read{display:none;border-top:1px dashed #ddd;margin-top:9px;padding-top:8px;}
+  .tarot-read.on{display:block;}
+  .tr-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;}
+  .tr-name{font-size:10px;color:var(--muted);}
+  .tr-share{padding:2px 7px;background:#fff;color:var(--muted);border:2px solid var(--ink);
+    font-family:inherit;font-size:10px;line-height:1.4;cursor:pointer;box-shadow:2px 2px 0 var(--ink);}
+  .tr-share:active{transform:translate(2px,2px);box-shadow:none;}
+  .tr-q{margin:5px 0 6px;font-size:15px;line-height:1.5;font-weight:600;}
+  .tr-tags{display:flex;gap:6px;flex-wrap:wrap;}
+  .tr-good,.tr-bad{font-size:11px;line-height:1.5;padding:1px 7px;border:2px solid var(--ink);background:#EAF3DE;color:#2f5d2f;}
+  .tr-bad{background:#FCEBEB;color:#c0392b;}
+  .tarot-note{font-size:10px;color:var(--muted);margin-top:7px;text-align:center;}
+  /* 我的页集卡：22 格排成 11×2，锁着的是棕色菱形，不占整屏 */
+  .book-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:9px;}
+  .book-head .form-title{margin:0;}
+  .book-count{font-size:11px;color:var(--muted);}
+  .book-grid{display:grid;grid-template-columns:repeat(11,1fr);gap:3px;}
+  .mini{aspect-ratio:2/3;border:2px solid var(--ink);position:relative;overflow:hidden;}
+  .mini.locked{background:#F2C94C;}
+  .mini.locked svg{position:absolute;inset:0;margin:auto;width:18px;height:18px;}
+  .mini.got{background:#fdf3d0;display:flex;align-items:center;justify-content:center;
+    font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:6.5px;font-weight:700;color:#8a6d1f;}
+  .book-names{margin-top:9px;font-size:11px;color:var(--muted);line-height:1.65;}
+  .book-note{margin-top:3px;font-size:11px;color:var(--muted);line-height:1.6;}
   ${GHCAT_CSS}
 `;
 

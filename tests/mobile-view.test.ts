@@ -70,6 +70,38 @@ vi.mock('../src/panel/opportunity-shuffle.js', () => ({
   readShuffleGate: vi.fn(async () => ({ ok: true, waitSec: 0, left: hoisted.shuffleLeft, reason: 'ok' })),
   takeShuffle: vi.fn(async () => ({ ok: true, waitSec: 0, left: hoisted.shuffleLeft, reason: 'ok' })),
 }));
+// 塔罗按固定牌面注入：页面渲染不碰数据库；牌库本身在 tests/tarot-draw.test.ts 里测。
+vi.mock('../src/tarot/draw', () => ({
+  TAROT_SLOTS: 3,
+  ensureDailyDraw: vi.fn(async () => ({
+    date: '2026-12-10',
+    cards: [
+      {
+        id: 17,
+        reversed: false,
+        question: '今天有没有一个人帮了你一个小忙，你没说谢谢？',
+        good: '补一句谢谢',
+        bad: '理所当然',
+      },
+      {
+        id: 3,
+        reversed: true,
+        question: '今天有没有一件事，你放下了自己的事？',
+        good: '先做自己的',
+        bad: '有求必应',
+      },
+      {
+        id: 4,
+        reversed: false,
+        question: '今天有没有一个 App，你给了位置但不知道它拿去干嘛？',
+        good: '查一次权限',
+        bad: '点同意',
+      },
+    ],
+    flipped: [0],
+  })),
+  readTarotCollection: vi.fn(async () => ({ ids: [17, 3] })),
+}));
 vi.mock('../src/panel/mobile-data', () => ({
   TRENDING_PAGE_SIZE: 10,
   favoriteNames: vi.fn(async () => new Set<string>()),
@@ -150,6 +182,54 @@ describe('移动端面板', () => {
     expect(html).not.toContain('class="status"');
     expect(html).not.toContain('▮▮▮');
     expect(html).not.toContain('机会 · 脉冲');
+  });
+
+  it('机会页顶部是今日塔罗：三张牌，翻开的一张显示牌面与阅读', async () => {
+    hoisted.claims = new Set(['o/r']);
+    hoisted.archives = [{ date: shanghaiToday(), candidates: [CAND] }];
+    const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
+    expect(html).toContain('今日塔罗');
+    expect(html).toContain('data-tarot-slot="0"');
+    expect(html).toContain('data-tarot-slot="2"');
+    // 固定夹具里第一张（星星）已翻开；另两张还是牌背
+    expect(html).toContain('星星 · 正位');
+    expect(html).toContain('补一句谢谢');
+    expect(html).toContain('存成分享图');
+    // 分享图二维码指向公开入口，不指向个人 token 链接
+    expect(html).toContain('data-qr-path=');
+    expect(html).toContain('/api/join?from=tarot');
+    // 三个隐藏视角不写进页面
+    expect(html).not.toContain('今天的世界');
+    expect(html).not.toContain('视角');
+    expect(html).not.toContain('逆位');
+    // 塔罗是顶部第一块，但机会仍在同一页
+    expect(html.indexOf('今日塔罗')).toBeLessThan(html.indexOf('class="daylabel"'));
+  });
+
+  it('我的页顶部是 22 格集卡，机会页不再被集卡占版面', async () => {
+    const account = await renderMobilePanelAsync('u1', 'tok', 'account', 'https://ghtrending.cyou');
+    expect(account).toContain('我的塔罗');
+    expect(account).toContain('已解锁 2 / 22');
+    expect(account).toContain('已收集：星星、女皇');
+    expect((account.match(/mini got/g) ?? []).length).toBe(2);
+    expect((account.match(/mini locked/g) ?? []).length).toBe(20);
+    expect(account.indexOf('我的塔罗')).toBeLessThan(account.indexOf('订阅状态'));
+
+    const opportunity = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
+    expect(opportunity).not.toContain('id="tarot-book"');
+    expect(opportunity).not.toContain('我的塔罗');
+  });
+
+  it('塔罗脚本语法合法（翻牌与分享图都在）', async () => {
+    hoisted.claims = new Set(['o/r']);
+    hoisted.archives = [{ date: shanghaiToday(), candidates: [CAND] }];
+    const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
+    const scripts = html.match(/<script>[\s\S]*?<\/script>/g) ?? [];
+    const mine = scripts.filter((s) => s.includes('action=tarot-flip'));
+    expect(mine.length).toBe(1);
+    expect(() => new Function(mine[0]!.replace(/<\/?script>/g, ''))).not.toThrow();
+    expect(mine[0]).toContain('data-tarot-share');
+    expect(mine[0]).toContain('navigator.canShare');
   });
 
   it('分享卡片不再只有一个 Pulse：有说明、有公开图标', () => {

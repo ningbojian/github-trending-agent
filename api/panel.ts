@@ -758,6 +758,49 @@ export default async function handler(
           json(200, true, '已删除你的 AI Key，互动回到默认模式。');
           return;
         }
+        if (action === 'tarot-flip') {
+          // 翻牌只记账，不重抽：同一位重复点是幂等的，刷新后仍从 KV 读回。
+          // 返回牌面 HTML 与阅读块，前端就地换面，不整页刷新。
+          const slot = Number(fields.slot);
+          const { flipTarotCard, TAROT_SLOTS } = await import('../src/tarot/draw.js');
+          const result = await flipTarotCard(userid, slot);
+          if (result === null) {
+            json(400, false, '没有这张牌。');
+            return;
+          }
+          const { TAROT_BY_ID } = await import('../src/tarot/deck.js');
+          const { tarotFaceHtml, tarotReadingHtml } = await import(
+            '../src/panel/tarot-view.js'
+          );
+          const card = result.day.cards[slot];
+          const meta = TAROT_BY_ID.get(card.id);
+          const flipped = result.day.flipped.length;
+          const collected = result.collection.ids.length;
+          const note =
+            flipped < TAROT_SLOTS
+              ? `翻开就收进「我的」 · 今天还有 ${TAROT_SLOTS - flipped} 张`
+              : collected >= 22
+                ? '今天三张都翻开了 · 22 张已集齐'
+                : `今天三张都翻开了 · 已解锁 ${collected} / 22`;
+          json(200, true, '', {
+            slot,
+            card: {
+              id: card.id,
+              numeral: meta?.numeral ?? '',
+              name: meta?.name ?? '',
+              reversed: card.reversed,
+              question: card.question,
+              good: card.good,
+              bad: card.bad,
+            },
+            faceHtml: tarotFaceHtml(card),
+            html: tarotReadingHtml(slot, card, true),
+            note,
+            fresh: result.fresh,
+            collected,
+          });
+          return;
+        }
         json(400, false, '不支持的操作。');
       } catch (err) {
         console.error('[mobile action] failed:', err instanceof Error ? err.message : err);

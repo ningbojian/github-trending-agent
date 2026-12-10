@@ -526,12 +526,13 @@ export async function buildDigestNewsFromSnapshot(
 
   // 末尾固定 H5 面板入口卡（位置固定是产品决定，用户要「知道去哪找」）。
   // 入口卡的 url 走面板 token 短链，不记 repo 点击。
+  // 不写牌面/结果：塔罗是进面板翻的，摘要里剧透就没有翻牌那一下了。
   if (personal && articles.length < NEWS_MAX_ARTICLES) {
     articles = [
       ...articles,
       {
-        title: '打开完整面板 → 看全部机会与历史',
-        description: '每天的机会 · 热榜 · 收藏，都在里面',
+        title: '打开完整面板 · 抽塔罗',
+        description: '今天的三张塔罗 · 热榜 · 收藏，都在里面',
         url: personal.panelUrl,
       },
     ].slice(0, NEWS_MAX_ARTICLES);

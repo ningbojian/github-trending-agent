@@ -20,6 +20,13 @@ import { readSentDigests, type SentDigest } from '../agent/sent-digest.js';
 import { readGrowth, type GrowthState } from './growth.js';
 import { readShuffleGate } from './opportunity-shuffle.js';
 import { buildClickLink } from './click.js';
+import { ensureDailyDraw, readTarotCollection } from '../tarot/draw.js';
+import {
+  tarotBlock,
+  tarotCollectionBlock,
+  tarotJoinQr,
+  tarotScript,
+} from './tarot-view.js';
 import {
   favoriteNames,
   ensureRepoMeta,
@@ -600,6 +607,11 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
   // 窗口和归档 TTL (14 天) 对齐：读 7 天等于白丢一半奖品池，
   // 而成长条最高档要 12 天，池子比成长条还短就自相矛盾了。
   const archives = await readAssociationArchives(userid, ASSOCIATION_ARCHIVE_DAYS);
+  // 每日塔罗：确定性抽牌，读档优先；读不到也会现抽一副，不挡页面。
+  const [tarotDay, tarotCol] = await Promise.all([
+    ensureDailyDraw(userid),
+    readTarotCollection(userid),
+  ]);
   const allNames = archives.flatMap((a) => a.candidates.map((c) => c.fullName));
   const today = shanghaiToday();
   const [claimed, todayClaims, growth] = await Promise.all([
@@ -771,11 +783,24 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
     // 池子翻完了：说清楚是「领完了」而不是「没有机会」，并指回去哪儿再要
     body = `<div class="daynote">这批领完了，明天再来。</div>${body}`;
   }
-  return dock + body + (dock === '' ? '' : opportunityScript(
-    token,
-    firstUnclaimed?.fullName ?? '',
-    firstUnclaimed ? lockOpportunity(userid, firstUnclaimed.fullName) : '',
-  ));
+  // 塔罗在机会列表之前、金币之上：每天进来先翻牌，但整块只有约 290px，
+  // 机会列表依旧是这一页的主体。
+  const tarot = tarotBlock({
+    day: tarotDay,
+    qr: tarotJoinQr(ctx.baseUrl),
+    collected: tarotCol.ids.length,
+  });
+  return (
+    tarot +
+    dock +
+    body +
+    tarotScript(token) +
+    (dock === '' ? '' : opportunityScript(
+      token,
+      firstUnclaimed?.fullName ?? '',
+      firstUnclaimed ? lockOpportunity(userid, firstUnclaimed.fullName) : '',
+    ))
+  );
 }
 
 /**
@@ -1073,7 +1098,8 @@ async function favoritesView(userid: string, ctx: CardCtx, page = 1): Promise<st
 }
 
 function accountView(userid: string, token: string): Promise<string> {
-  return mobileAccount(userid).then((a) => {
+  // 集卡放「我的」顶部：22 格在机会页太占地方，而这里是用户主动来看进度的地方。
+  return Promise.all([mobileAccount(userid), readTarotCollection(userid)]).then(([a, tarotCol]) => {
     const countOptions = Array.from({ length: 8 }, (_, i) => i + 1)
       .map(
         (n) =>
@@ -1145,7 +1171,8 @@ function accountView(userid: string, token: string): Promise<string> {
       )
       .join('');
 
-    return `<div class="info">
+    return `${tarotCollectionBlock(tarotCol)}
+    <div class="info">
       <div class="info-row"><span>订阅状态</span><span>${a.active ? '已订阅' : '已暂停'}</span></div>
       <div class="info-row"><span>跟踪仓库</span><span>${a.tracked}</span></div>
     </div>

@@ -47,6 +47,29 @@ const archiveMock = vi.hoisted(() => ({
     > => [],
   ),
 }));
+// 塔罗翻牌：面板动作测试只关心端点边界，抽牌逻辑在 tests/tarot-draw.test.ts。
+const tarotMock = vi.hoisted(() => ({
+  flipTarotCard: vi.fn(
+    async (
+      _userid: string,
+      _slot: number,
+    ): Promise<null | {
+      day: {
+        date: string;
+        cards: Array<{
+          id: number;
+          reversed: boolean;
+          question: string;
+          good: string;
+          bad: string;
+        }>;
+        flipped: number[];
+      };
+      collection: { ids: number[] };
+      fresh: boolean;
+    }> => null,
+  ),
+}));
 
 vi.mock('../src/config', () => ({
   env: { TOKEN_ENCRYPT_KEY: 'panel-test-key' },
@@ -125,6 +148,21 @@ vi.mock('../src/agent/association-archive', async (importOriginal) => {
   return {
     ...actual,
     readAssociationArchives: archiveMock.readAssociationArchives,
+  };
+});
+
+vi.mock('../src/tarot/draw', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/tarot/draw')>();
+  return {
+    ...actual,
+    // 页面渲染需要：固定一副牌，避免碰真实存储
+    ensureDailyDraw: async () => ({
+      date: '2026-12-10',
+      cards: actual.drawForUser('fixture', '2026-12-10').cards,
+      flipped: [],
+    }),
+    readTarotCollection: async () => ({ ids: [] }),
+    flipTarotCard: tarotMock.flipTarotCard,
   };
 });
 
@@ -585,6 +623,70 @@ describe('api/panel 视图', () => {
       topics: ['agent'],
     });
     expect(dbMock.deleteCalls).toHaveLength(0);
+  });
+
+  it('H5 翻塔罗 → 回牌面与阅读块，前端就地换面', async () => {
+    const card = {
+      id: 17,
+      reversed: false,
+      question: '今天有没有一个人帮了你一个小忙，你没说谢谢？',
+      good: '补一句谢谢',
+      bad: '理所当然',
+    };
+    tarotMock.flipTarotCard.mockResolvedValueOnce({
+      day: {
+        date: '2026-12-10',
+        cards: [card, { ...card, id: 3 }, { ...card, id: 4 }],
+        flipped: [0],
+      },
+      collection: { ids: [17] },
+      fresh: true,
+    });
+    const { state, res } = response();
+    await handler(
+      {
+        method: 'POST',
+        query: { t: token(), view: 'mobile', action: 'tarot-flip' },
+        body: { slot: '0' },
+      },
+      res,
+    );
+    expect(state.status).toBe(200);
+    expect(tarotMock.flipTarotCard).toHaveBeenCalledWith('alice', 0);
+    const payload = JSON.parse(state.body) as {
+      ok: boolean;
+      card: { name: string };
+      faceHtml: string;
+      html: string;
+      note: string;
+      collected: number;
+      fresh: boolean;
+    };
+    expect(payload.ok).toBe(true);
+    expect(payload.card.name).toBe('星星');
+    expect(payload.faceHtml).toContain('星星');
+    expect(payload.faceHtml).toContain('正位');
+    expect(payload.html).toContain('宜 · 补一句谢谢');
+    expect(payload.html).toContain('data-tarot-share');
+    expect(payload.note).toContain('今天还有 2 张');
+    expect(payload.fresh).toBe(true);
+    expect(payload.collected).toBe(1);
+  });
+
+  it('H5 翻塔罗：槽位越界 → 400，不写任何东西', async () => {
+    const { state, res } = response();
+    await handler(
+      {
+        method: 'POST',
+        query: { t: token(), view: 'mobile', action: 'tarot-flip' },
+        body: { slot: '9' },
+      },
+      res,
+    );
+    expect(state.status).toBe(400);
+    const payload = JSON.parse(state.body) as { ok: boolean; message: string };
+    expect(payload.ok).toBe(false);
+    expect(payload.message).toContain('没有这张牌');
   });
 
 });

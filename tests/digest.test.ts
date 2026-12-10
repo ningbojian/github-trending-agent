@@ -1,6 +1,6 @@
 import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import handler, {
   type CronRequest,
   type CronResponse,
@@ -375,6 +375,11 @@ function whereFragment(sqlText: string): string {
 }
 
 beforeEach(() => {
+  // 只冻结 Date：默认订阅用 pushTime 00:00，而它会被 normalizePreferences
+  // 归一到最早可选项 09:00；如果测试在凌晨跑，时间门会把所有「无 now」用例
+  // 都挡掉。固定在中午，用例与运行时刻无关（门控用例自己传 now，不受影响）。
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-10T04:00:00Z'));
   vi.clearAllMocks();
   dbMock.executeQueries.length = 0;
   dbMock.executeRows.length = 0;
@@ -399,6 +404,10 @@ beforeEach(() => {
   starMock.loadStarredNames.mockResolvedValue(null);
   historyMock.readPushHistory.mockResolvedValue(null);
   historyMock.recordPush.mockResolvedValue(undefined);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 // ---------------------------------------------------------------------------

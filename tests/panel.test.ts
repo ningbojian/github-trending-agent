@@ -33,34 +33,6 @@ const starsMock = vi.hoisted(() => ({
   clearGithubBinding: vi.fn(async () => undefined),
   importGithubStars: vi.fn(async () => 0),
 }));
-const profileMock = vi.hoisted(() => ({
-  readProfile: vi.fn(async () => ({
-    facts: ['我主要做 Agent 开发'],
-    updatedAt: '2026-10-29T00:00:00.000Z',
-  })),
-  rememberFact: vi.fn(async () => 'added' as const),
-  forgetFacts: vi.fn(async () => ['我主要做 Agent 开发']),
-  forgetAll: vi.fn(async () => true),
-  PROFILE_MAX_FACTS: 20,
-  PROFILE_MAX_FACT_CHARS: 100,
-}));
-const weeklyMock = vi.hoisted(() => ({
-  readWeekStats: vi.fn(async () => ({
-    pushed: 6,
-    favorited: 3,
-    liked: 1,
-    disliked: 0,
-    more: ['rust', 'agent'],
-    less: [] as string[],
-  })),
-}));
-const weatherMock = vi.hoisted(() => ({
-  getWeatherForRequest: vi.fn(async () => ({
-    condition: 'sun' as const,
-    temperature: 26,
-    city: '北京',
-  })),
-}));
 const tasteMock = vi.hoisted(() => ({
   setRepoFeedback: vi.fn(async () => undefined),
   clearFeedback: vi.fn(async () => undefined),
@@ -172,44 +144,6 @@ vi.mock('../src/agent/user-llm', () => ({
   clearUserLlm: userLlmMock.clearUserLlm,
 }));
 
-vi.mock('../src/agent/profile', () => ({
-  readProfile: profileMock.readProfile,
-  rememberFact: profileMock.rememberFact,
-  forgetFacts: profileMock.forgetFacts,
-  forgetAll: profileMock.forgetAll,
-  PROFILE_MAX_FACTS: profileMock.PROFILE_MAX_FACTS,
-  PROFILE_MAX_FACT_CHARS: profileMock.PROFILE_MAX_FACT_CHARS,
-}));
-
-vi.mock('../src/agent/weekly-review', () => ({
-  readWeekStats: weeklyMock.readWeekStats,
-}));
-
-vi.mock('../src/weather/service', () => ({
-  getWeatherForRequest: weatherMock.getWeatherForRequest,
-}));
-
-// 面板天气在 handler 里统一取一次；测试固定返回晴天，避免额外的 DB 读取。
-const panelWeatherMock = vi.hoisted(() => ({
-  weatherForPanel: vi.fn(async () => ({
-    condition: 'sun' as const,
-    temperature: 26,
-    city: '北京',
-  })),
-}));
-
-vi.mock('../src/panel/weather', () => ({
-  weatherForPanel: panelWeatherMock.weatherForPanel,
-}));
-
-// 今日洞察只读快照缓存；测试默认没有快照，避免额外的队列消费。
-const snapshotMock = vi.hoisted(() => ({
-  readDailySnapshotCache: vi.fn(async (): Promise<unknown> => null),
-}));
-vi.mock('../src/agent/digest-snapshot', () => ({
-  readDailySnapshotCache: snapshotMock.readDailySnapshotCache,
-}));
-
 // 短缓存单独测（tests/panel-cache.test.ts）；面板行为测试里一律当未命中。
 vi.mock('../src/panel/cache', () => ({
   readPanelDirty: async () => '',
@@ -269,7 +203,6 @@ function token(): string {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  snapshotMock.readDailySnapshotCache.mockResolvedValue(null);
   dbMock.selectQueue.length = 0;
   dbMock.updateCalls.length = 0;
   dbMock.deleteCalls.length = 0;
@@ -438,130 +371,20 @@ describe('api/panel 视图', () => {
     expect(bare.state.headers.Location).toContain('tab=opportunity');
   });
 
-  it('301 只对 GET 生效：旧表单的 POST 仍按原路径执行', async () => {
-    dbMock.selectQueue.push([{ preferences: {}, active: true }]);
-    const { state, res } = response();
-    await handler(
-      { method: 'POST', query: { t: token(), view: 'settings' }, body: { action: 'resubscribe' } },
-      res,
-    );
-    expect(state.status).not.toBe(301);
-    expect(prefsMock.mergePreferences).toHaveBeenCalled();
-  });
-
-  it('设置越界 → 400 且不写库', async () => {
-    dbMock.selectQueue.push([
-      { preferences: { languages: [], keywords: [] }, active: true },
-    ]);
+  it('旧表单的 POST → 303 回对应 H5 Tab，不再执行桌面动作', async () => {
     const { state, res } = response();
     await handler(
       {
         method: 'POST',
         query: { t: token(), view: 'settings' },
-        body: {
-          pushTime: '25:99',
-          digestCount: '8',
-          intervalDays: '1',
-          languages: '',
-          keywords: '',
-        },
+        body: { action: 'resubscribe' },
       },
       res,
     );
-    expect(state.status).toBe(400);
-    expect(state.body).toContain('推送时间');
-    expect(state.body).toContain('name="weatherCity"');
-    expect(state.body).toContain('机会（联想仓库）明天按新口味生成');
-    expect(state.body).toContain('热榜的方向 / 语言 / 关键词筛选即时生效');
+    expect(state.status).toBe(303);
+    expect(state.headers.Location).toContain('view=mobile');
+    expect(state.headers.Location).toContain('tab=account');
     expect(prefsMock.mergePreferences).not.toHaveBeenCalled();
-  });
-
-  it('跟踪动作成功 → 200 并带确认', async () => {
-    const { state, res } = response();
-    await handler(
-      {
-        method: 'POST',
-        query: { t: token(), view: 'tracking' },
-        body: { action: 'track', repo: 'a/b' },
-      },
-      res,
-    );
-    expect(state.status).toBe(200);
-    expect(state.body).toContain('跟上了');
-    expect(trackingMock.addTrackedRepo).toHaveBeenCalledWith('alice', 'a/b');
-  });
-
-  it('暂停推送 → 走 mergePreferences(active:false)', async () => {
-    dbMock.selectQueue.push([
-      { preferences: { languages: [], keywords: [] }, active: true },
-    ]);
-    dbMock.selectQueue.push([]); // archives
-    const { state, res } = response();
-    await handler(
-      {
-        method: 'POST',
-        query: { t: token(), view: 'overview' },
-        body: { action: 'unsubscribe' },
-      },
-      res,
-    );
-    expect(state.status).toBe(200);
-    expect(prefsMock.mergePreferences).toHaveBeenCalledWith(
-      'alice',
-      {},
-      { active: false },
-    );
-    expect(state.body).toContain('先安静几天');
-  });
-
-  it('删除 AI Key → 调用 clearUserLlm', async () => {
-    dbMock.selectQueue.push([{ preferences: {}, active: true }]);
-    const { state, res } = response();
-    await handler(
-      {
-        method: 'POST',
-        query: { t: token(), view: 'settings' },
-        body: { action: 'clear-llm' },
-      },
-      res,
-    );
-    expect(userLlmMock.clearUserLlm).toHaveBeenCalledWith('alice');
-    expect(state.body).toContain('已删除你的 AI Key');
-  });
-
-  it('解除 GitHub 绑定 → 调用 clearGithubBinding', async () => {
-    dbMock.selectQueue.push([{ preferences: {}, active: true }]);
-    const { state, res } = response();
-    await handler(
-      {
-        method: 'POST',
-        query: { t: token(), view: 'settings' },
-        body: { action: 'unbind-github' },
-      },
-      res,
-    );
-    expect(starsMock.clearGithubBinding).toHaveBeenCalledWith('alice');
-    expect(state.body).toContain('已解除 GitHub 绑定');
-  });
-
-  it('同步 GitHub 收藏 → importGithubStars', async () => {
-    starsMock.importGithubStars.mockResolvedValueOnce(3);
-    dbMock.selectQueue.push([]); // renderFavorites 的收藏列表
-    const { state, res } = response();
-    await handler(
-      {
-        method: 'POST',
-        query: { t: token(), view: 'favorites' },
-        body: { action: 'sync-stars' },
-      },
-      res,
-    );
-    expect(starsMock.importGithubStars).toHaveBeenCalledWith(
-      'alice',
-      'gho_test',
-      'alice-gh',
-    );
-    expect(state.body).toContain('同步了 3 个收藏');
   });
 
   it('H5 未绑定 GitHub 时点收藏 → 直接返回授权链接，让前端当场跳转', async () => {
@@ -764,74 +587,6 @@ describe('api/panel 视图', () => {
     expect(dbMock.deleteCalls).toHaveLength(0);
   });
 
-  it('收藏动作 → 校验 owner/repo 后调用 favoriteRepo', async () => {
-    dbMock.selectQueue.push([]); // renderFavorites 的收藏列表
-    const { state, res } = response();
-    await handler(
-      {
-        method: 'POST',
-        query: { t: token(), view: 'favorites' },
-        body: { action: 'favorite', fullName: 'vercel/next.js' },
-      },
-      res,
-    );
-    expect(starsMock.favoriteRepo).toHaveBeenCalledWith(
-      'alice',
-      'gho_test',
-      'vercel/next.js',
-    );
-    expect(state.body).toContain('收好了');
-    expect(state.body).toContain('vercel/next.js');
-  });
-
-  it('收藏动作的非法仓库名 → 不触达 stars 写路径', async () => {
-    dbMock.selectQueue.push([]);
-    const { state, res } = response();
-    await handler(
-      {
-        method: 'POST',
-        query: { t: token(), view: 'favorites' },
-        body: { action: 'favorite', fullName: '../../evil' },
-      },
-      res,
-    );
-    expect(starsMock.favoriteRepo).not.toHaveBeenCalled();
-    expect(state.body).toContain('仓库名不对');
-  });
-
-  it('取消收藏动作 → unfavoriteRepo', async () => {
-    dbMock.selectQueue.push([]);
-    const { state, res } = response();
-    await handler(
-      {
-        method: 'POST',
-        query: { t: token(), view: 'favorites' },
-        body: { action: 'unfavorite', fullName: 'vercel/next.js' },
-      },
-      res,
-    );
-    expect(starsMock.unfavoriteRepo).toHaveBeenCalledWith(
-      'alice',
-      'gho_test',
-      'vercel/next.js',
-    );
-    expect(state.body).toContain('取消了');
-    expect(state.body).toContain('vercel/next.js');
-  });
-
-  it('记忆写入仍走原动作（页面已下线，动作保留给微信侧）', async () => {
-    const added = response();
-    await handler(
-      {
-        method: 'POST',
-        query: { t: token(), view: 'memory' },
-        body: { action: 'remember', fact: '我在做 Agent' },
-      },
-      added.res,
-    );
-    expect(profileMock.rememberFact).toHaveBeenCalledWith('alice', '我在做 Agent');
-    expect(added.state.body).toContain('记住了');
-  });
 });
 
 describe('命令路由', () => {

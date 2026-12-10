@@ -2,7 +2,6 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { BRAND } from '../src/brand';
-import { PANEL_STYLES } from '../src/panel/styles';
 import { BASE_STYLES } from '../src/ui/styles';
 
 /**
@@ -21,16 +20,13 @@ describe('BASE_STYLES', () => {
     expect(BASE_STYLES).not.toContain(`--p-text:${BRAND.colors.text}`);
   });
 
-  it('keeps primary actions at 44px and the panel nav compact', () => {
+  it('keeps primary actions at 44px', () => {
     expect(BASE_STYLES).toMatch(/\.p-btn\{[^}]*min-height:44px/);
-    expect(PANEL_STYLES).toMatch(/\.panel-nav a\{[^}]*min-height:38px/);
     expect(BASE_STYLES).toMatch(/\.p-input,[^{]*\{[^}]*min-height:44px/);
   });
 
   it('scales the brand icon into its container on every page', () => {
     expect(BASE_STYLES).toMatch(/\.p-header-icon svg\{[^}]*width:100%;height:100%/);
-    // 尺寸已全站统一，面板不再单独覆盖品牌头。
-    expect(PANEL_STYLES).not.toContain('.panel-header .p-header-icon');
   });
 
   it('measures heights with border-box, so min-height is the real height', () => {
@@ -49,10 +45,6 @@ describe('BASE_STYLES', () => {
     expect(BASE_STYLES).toContain('outline:3px solid var(--p-accent)');
   });
 
-  it('keeps the panel hero clear of the mascot and drops the trailing gap', () => {
-    expect(PANEL_STYLES).toContain('.panel .p-hero-card{padding-right:76px;}');
-    expect(PANEL_STYLES).toContain('.panel .p-card:last-child{margin-bottom:0;}');
-  });
 
   it('keeps the two join QR codes side by side on a 390px phone', () => {
     // 132+132+12=276 > 卡片内宽 274，窄屏必须缩到 124 才不会掉成上下两行。
@@ -85,9 +77,6 @@ describe('BASE_STYLES', () => {
     expect(BASE_STYLES).not.toMatch(/\.p-repo-btn:hover\{[^}]*color:var\(--p-accent\)/);
   });
 
-  it('is the prefix of the panel styles', () => {
-    expect(PANEL_STYLES.startsWith(BASE_STYLES)).toBe(true);
-  });
 
   it('does not reintroduce the old palette outside brand.ts', () => {
     const oldHex = ['#57606a', '#dbe3ec', '#d0d7de'];

@@ -33,6 +33,7 @@ import {
 import {
   favoriteNames,
   ensureRepoMeta,
+  enrichSentDigests,
   backfillFavoriteMeta,
   mobileAccount,
   mobileArchiveSummaries,
@@ -559,13 +560,22 @@ function trendingReason(repo: MobileRepo): string {
 }
 
 async function trendingView(userid: string, ctx: CardCtx, page = 1): Promise<string> {
-  const [{ items, date, fresh }, sent, obs, reads] = await Promise.all([
+  const [{ items, date, fresh }, sentRaw, obs, reads] = await Promise.all([
     mobileTrending(),
     readSentDigests(userid, 7),
     mobileObservation(),
     mobileWeeklyReads(),
   ]);
-  const past = sentDigestBlock(sent, shanghaiToday(), ctx);
+  // 往期存根早期只记了名字；用 repo-zh 缓存补上「当时推的仓库是做什么的」。
+  const sent = await enrichSentDigests(sentRaw);
+  if (sent.translate.length > 0) {
+    try {
+      waitUntil(translateArchiveSummaries(sent.translate));
+    } catch {
+      // 非 Vercel 环境（测试、本地脚本）没有 waitUntil，忽略
+    }
+  }
+  const past = sentDigestBlock(sent.digests, shanghaiToday(), ctx);
   const observation = observationBlock(obs);
   const reading = readingBlock(reads);
   if (items.length === 0) {

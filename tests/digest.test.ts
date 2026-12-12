@@ -785,10 +785,10 @@ describe('buildDigestWithEntries — entries 与消息展示一致', () => {
       makeSub({ preferences: { languages: [], keywords: [], digestCount: 3 } }),
       new Date('2026-10-22T16:30:00Z'),
     ));
-    expect(entries).toEqual([
-      { fullName: 'o/r1' },
-      { fullName: 'o/r2' },
-      { fullName: 'o/r3' },
+    expect(entries.map((entry) => entry.fullName)).toEqual([
+      'o/r1',
+      'o/r2',
+      'o/r3',
     ]);
   });
 
@@ -818,7 +818,9 @@ describe('buildDigestWithEntries — entries 与消息展示一致', () => {
     expect(content).toContain('（内容过长，已截断）');
     expect(entries.length).toBeGreaterThan(0);
     expect(entries.length).toBeLessThan(8);
-    expect(entries[0]).toEqual({ fullName: 'owner0/repo-with-a-rather-long-name-0' });
+    expect(entries[0]).toMatchObject({
+      fullName: 'owner0/repo-with-a-rather-long-name-0',
+    });
     // 每个 entries 条目都必须真实出现在消息里；被丢弃的最后一条不得出现。
     for (const entry of entries) {
       expect(content).toContain(entry.fullName);
@@ -900,7 +902,13 @@ describe('buildDigestFromSnapshot — 快照优先', () => {
     expect(content).toContain('s/one');
     expect(content).toContain('s/one 的中文简介。');
     expect(content).not.toContain('s/two');
-    expect(entries).toEqual([{ fullName: 's/one' }]);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({
+      fullName: 's/one',
+      description: 's/one 的中文简介。',
+      stars: 100,
+      language: 'rust',
+    });
   });
 
   it('keeps the 1900-byte truncation and reports only the shown entries', async () => {
@@ -957,6 +965,23 @@ describe('buildDigestNewsFromSnapshot — news 卡片', () => {
     );
     expect(articles[0].picurl).toBe('https://opengraph.githubassets.com/1/s/0');
     expect(articles[1].picurl).toBeUndefined();
+  });
+
+  it('存根带上当时的中文简介与星数：往期简报才说得清「在做什么」', async () => {
+    const items = [makeSnapshotItem('s/0', { stars: 4321, language: 'go' })];
+
+    const { entries } = await buildDigestNewsFromSnapshot(
+      makeSub(),
+      { date: '2026-10-28', dataDate: null, abstract: null, items },
+    );
+
+    expect(entries[0]).toMatchObject({
+      fullName: 's/0',
+      description: 's/0 的中文简介。',
+      stars: 4321,
+      htmlUrl: 'https://github.com/s/0',
+      language: 'go',
+    });
   });
 
   it('accept 在截取之前生效：不合格条目不占名额、也不被补位', async () => {

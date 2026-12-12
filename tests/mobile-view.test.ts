@@ -117,6 +117,12 @@ vi.mock('../src/panel/mobile-data', () => ({
     page: 1,
     pages: 1,
   })),
+  enrichSentDigests: vi.fn(
+    async (digests: Array<{ date: string; items: Array<Record<string, unknown>> }>) => ({
+      digests,
+      translate: [],
+    }),
+  ),
   backfillFavoriteMeta: vi.fn(
     async (_names: string[], _token?: string) =>
       new Map<

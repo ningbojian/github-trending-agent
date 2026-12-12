@@ -20,6 +20,7 @@ import {
 } from '../agent/taste.js';
 import { loadRepoSummaries } from '../agent/repo-summary.js';
 import { loadStorySummaries, storyCacheKey } from '../agent/story-summary.js';
+import type { SentDigest } from '../agent/sent-digest.js';
 import { shanghaiToday } from '../agent/time.js';
 
 /** H5 四个 Tab 的数据来源。所有读取异常都降级为空，面板永不因数据挂掉。 */
@@ -346,6 +347,83 @@ export async function translateArchiveSummaries(
       err instanceof Error ? err.message : err,
     );
   }
+}
+
+export interface SentDigestEnrichment {
+  digests: SentDigest[];
+  /** 旧记录缺中文简介、但 repos 里有英文描述：交给后台翻一次，下次打开就是中文。 */
+  translate: Array<{ fullName: string; description: string }>;
+}
+
+/**
+ * 往期简报补简介：早期只存了 fullName（description=null、stars=0），
+ * 渲染出来只剩「名字 + 星数」。推送时这些仓库几乎都进过 `repo-zh` 全局缓存，
+ * 所以先零成本读缓存；没命中的用 repos 行兜底（英文先显示），并排队后台补翻。
+ */
+export async function enrichSentDigests(
+  digests: SentDigest[],
+): Promise<SentDigestEnrichment> {
+  const names = new Map<string, string>();
+  for (const digest of digests) {
+    for (const item of digest.items) {
+      if (item.description !== null && item.stars > 0) continue;
+      names.set(item.fullName.toLowerCase(), item.fullName);
+    }
+  }
+  if (names.size === 0) return { digests, translate: [] };
+
+  const wanted = [...names.values()];
+  const zh = await readZhSummaries(wanted);
+  const meta = new Map<
+    string,
+    { description: string | null; stars: number; language: string | null }
+  >();
+  try {
+    const rows = await db()
+      .select({
+        fullName: repos.fullName,
+        description: repos.description,
+        stars: repos.stars,
+        language: repos.language,
+      })
+      .from(repos)
+      .where(inArray(repos.fullName, wanted));
+    for (const row of rows) {
+      meta.set(row.fullName.toLowerCase(), {
+        description: row.description,
+        stars: row.stars,
+        language: row.language,
+      });
+    }
+  } catch {
+    // 元数据查不到就只靠中文缓存；往期能显示多少算多少，不能拖垮页面
+  }
+
+  const translate: SentDigestEnrichment['translate'] = [];
+  const queued = new Set<string>();
+  const enriched = digests.map((digest) => ({
+    ...digest,
+    items: digest.items.map((item) => {
+      const key = item.fullName.toLowerCase();
+      const row = meta.get(key);
+      const zhDesc = zh.get(key);
+      const description = item.description ?? zhDesc ?? row?.description ?? null;
+      const stars = item.stars > 0 ? item.stars : (row?.stars ?? 0);
+      const language = item.language ?? row?.language ?? null;
+      if (
+        item.description === null &&
+        zhDesc === undefined &&
+        row?.description &&
+        !queued.has(key)
+      ) {
+        queued.add(key);
+        translate.push({ fullName: item.fullName, description: row.description });
+      }
+      return { ...item, description, stars, language };
+    }),
+  }));
+  // 一轮页面最多补 24 条：这是展示增强，别让一次打开触发几十次模型调用。
+  return { digests: enriched, translate: translate.slice(0, 24) };
 }
 
 /**

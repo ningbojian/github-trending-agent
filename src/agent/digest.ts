@@ -117,6 +117,21 @@ interface DigestEntry {
   htmlUrl: string;
 }
 
+/**
+ * 一条实际送达的简报存根（面板「往期简报」用）。
+ *
+ * 早期只存 fullName，往期里就只剩「名字 + 星数」，用户不知道当时推的仓库
+ * 是做什么的。这里把推送时那句中文简介、星数、语言一起留下，
+ * `recordSentDigest` 按原样落 KV。
+ */
+export interface DigestSentEntry {
+  fullName: string;
+  description: string | null;
+  stars: number;
+  htmlUrl: string;
+  language: string | null;
+}
+
 function byteLength(text: string): number {
   return Buffer.byteLength(text, 'utf8');
 }
@@ -306,7 +321,7 @@ export async function buildDigestWithEntries(
   },
   now: Date = new Date(),
   accept?: (entry: DigestEntry) => boolean,
-): Promise<{ content: string; entries: { fullName: string }[] }> {
+): Promise<{ content: string; entries: DigestSentEntry[] }> {
   const { languages, keywords, digestCount } = normalizePreferences(
     sub.preferences,
   );
@@ -327,7 +342,13 @@ export async function buildDigestWithEntries(
     content: text,
     entries: shownEntries
       .slice(0, keptCount)
-      .map((entry) => ({ fullName: entry.fullName })),
+      .map((entry) => ({
+        fullName: entry.fullName,
+        description: summaries.get(entry.fullName) ?? entry.description,
+        stars: entry.stars,
+        htmlUrl: entry.htmlUrl,
+        language: entry.language,
+      })),
   };
 }
 
@@ -349,7 +370,7 @@ export async function buildDigestFromSnapshot(
   snapshot: DigestSnapshot,
   accept?: (item: DigestSnapshotItem) => boolean,
   personalized = false,
-): Promise<{ content: string; entries: { fullName: string }[] }> {
+): Promise<{ content: string; entries: DigestSentEntry[] }> {
   const { languages, keywords, topics, digestCount } = normalizePreferences(
     sub.preferences,
   );
@@ -376,7 +397,13 @@ export async function buildDigestFromSnapshot(
     content: text,
     entries: selected
       .slice(0, keptCount)
-      .map((entry) => ({ fullName: entry.fullName })),
+      .map((entry) => ({
+        fullName: entry.fullName,
+        description: entry.summary ?? entry.cardDescription ?? entry.description,
+        stars: entry.stars,
+        htmlUrl: entry.htmlUrl,
+        language: entry.language,
+      })),
   };
 }
 
@@ -568,7 +595,13 @@ export async function buildDigestNewsFromSnapshot(
 
   return {
     articles,
-    entries: selected.map((item) => ({ fullName: item.fullName })),
+    entries: selected.map((item) => ({
+      fullName: item.fullName,
+      description: item.summary ?? item.cardDescription ?? item.description,
+      stars: item.stars,
+      htmlUrl: byName.get(item.fullName)?.htmlUrl ?? `https://github.com/${item.fullName}`,
+      language: item.language,
+    })),
   };
 }
 
@@ -608,7 +641,11 @@ export async function saveRecentResults(
   // 从根上消除这个中间态（迁移 0007）。
   await database
     .insert(searchCaches)
-    .values({ wecomUserid, results: items })
+    // 缓存只存「收藏 N」要用的标识；简介/星数留给 sent-digest 存根，别撑大这行。
+    .values({
+      wecomUserid,
+      results: items.map((item) => ({ fullName: item.fullName })),
+    })
     .onConflictDoUpdate({
       target: searchCaches.wecomUserid,
       set: {

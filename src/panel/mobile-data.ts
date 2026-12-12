@@ -410,6 +410,150 @@ export async function ensureRepoMeta(fullName: string, token?: string): Promise<
     });
 }
 
+export interface FavoriteRepoMeta {
+  fullName: string;
+  description: string | null;
+  language: string | null;
+  stars: number;
+}
+
+/** GitHub GraphQL 一次批量取元数据的上限：收藏一页 20 个。 */
+const FAVORITE_META_BATCH = 20;
+
+/**
+ * 历史收藏的星数补拉：绑定 GitHub 时导入的 star 只有名字，repos 里没有行，
+ * 收藏页就只剩名字（stars=0）。一次 GraphQL 查询把这一页的仓库元数据全拿回来，
+ * 首屏就能显示星标，同时写回 repos，下次零成本。
+ *
+ * GraphQL 读公开仓库只需要任意有效 token：优先用户自己的绑定 token，
+ * 没有/过期时退回运营方 GITHUB_TOKEN。任何失败都返回空 Map——收藏页照常渲染。
+ */
+export async function backfillFavoriteMeta(
+  fullNames: string[],
+  token?: string,
+): Promise<Map<string, FavoriteRepoMeta>> {
+  const result = new Map<string, FavoriteRepoMeta>();
+  const authToken = token ?? env.GITHUB_TOKEN;
+  if (!authToken || fullNames.length === 0) return result;
+
+  const unique = new Map<string, { fullName: string; owner: string; name: string }>();
+  for (const fullName of fullNames) {
+    const [owner, name] = fullName.split('/');
+    if (!owner || !name) continue;
+    unique.set(fullName.toLowerCase(), { fullName, owner, name });
+  }
+  const entries = [...unique.values()].slice(0, FAVORITE_META_BATCH);
+  if (entries.length === 0) return result;
+
+  const defs: string[] = [];
+  const fields: string[] = [];
+  const variables: Record<string, string> = {};
+  entries.forEach((entry, index) => {
+    defs.push(`$o${index}: String!`, `$n${index}: String!`);
+    variables[`o${index}`] = entry.owner;
+    variables[`n${index}`] = entry.name;
+    fields.push(
+      `r${index}: repository(owner: $o${index}, name: $n${index}) { nameWithOwner description stargazerCount primaryLanguage { name } url }`,
+    );
+  });
+
+  let data: Record<string, unknown>;
+  try {
+    const response = await fetch('https://api.github.com/graphql', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${authToken}`,
+        accept: 'application/vnd.github+json',
+        'content-type': 'application/json',
+        'user-agent': 'ghtrending-agent/1.0',
+      },
+      body: JSON.stringify({
+        query: `query(${defs.join(', ')}) { ${fields.join(' ')} }`,
+        variables,
+      }),
+      signal: AbortSignal.timeout(BACKFILL_TIMEOUT_MS),
+    });
+    if (!response.ok) return result;
+    const payload = (await response.json()) as { data?: Record<string, unknown> };
+    data = payload.data ?? {};
+  } catch {
+    return result;
+  }
+
+  const inserts: Array<{
+    fullName: string;
+    name: string;
+    owner: string;
+    description: string | null;
+    language: string | null;
+    topics: string[];
+    stars: number;
+    htmlUrl: string;
+  }> = [];
+  const seen = new Set<string>();
+  for (const [alias, raw] of Object.entries(data)) {
+    const index = Number(alias.slice(1));
+    const entry = entries[index];
+    if (!entry || typeof raw !== 'object' || raw === null) continue;
+    const repo = raw as {
+      nameWithOwner?: unknown;
+      description?: unknown;
+      stargazerCount?: unknown;
+      primaryLanguage?: { name?: unknown } | null;
+      url?: unknown;
+    };
+    if (typeof repo.nameWithOwner !== 'string' || typeof repo.stargazerCount !== 'number') {
+      continue;
+    }
+    const meta: FavoriteRepoMeta = {
+      fullName: repo.nameWithOwner,
+      description: typeof repo.description === 'string' ? repo.description : null,
+      language:
+        typeof repo.primaryLanguage?.name === 'string' ? repo.primaryLanguage.name : null,
+      stars: repo.stargazerCount,
+    };
+    // 调用方按收藏行里的原始大小写查；同时写入 GitHub 的规范名，下一轮 join 能命中。
+    result.set(entry.fullName.toLowerCase(), meta);
+    result.set(meta.fullName.toLowerCase(), meta);
+    if (seen.has(meta.fullName.toLowerCase())) continue;
+    seen.add(meta.fullName.toLowerCase());
+    const [owner, name] = meta.fullName.split('/');
+    inserts.push({
+      fullName: meta.fullName,
+      name: name ?? entry.name,
+      owner: owner ?? entry.owner,
+      description: meta.description,
+      language: meta.language,
+      topics: [],
+      stars: meta.stars,
+      htmlUrl: typeof repo.url === 'string' ? repo.url : `https://github.com/${meta.fullName}`,
+    });
+  }
+
+  if (inserts.length > 0) {
+    try {
+      await db()
+        .insert(repos)
+        .values(inserts)
+        .onConflictDoUpdate({
+          target: repos.fullName,
+          set: {
+            description: sql`coalesce(${repos.description}, excluded.description)`,
+            stars: sql`greatest(${repos.stars}, excluded.stars)`,
+            language: sql`coalesce(${repos.language}, excluded.language)`,
+          },
+        });
+    } catch (err) {
+      // 写库失败不影响这一屏：返回值已经能让卡片显示星数
+      console.warn(
+        '[mobile] favorite meta backfill failed:',
+        err instanceof Error ? err.message : err,
+      );
+    }
+  }
+  return result;
+}
+
 export interface FavoritesPage {
   items: MobileRepo[];
   /** 收藏总数（不是本页条数）。 */
@@ -423,8 +567,9 @@ export interface FavoritesPage {
  * 我的收藏：按收藏时间倒序分页，join repos 拿描述/stars/语言。
  *
  * 收藏行只存 fullName，元数据全靠 join——历史收藏里有不少行在 repos 里根本没有
- * 对应记录（「收藏 N」来自搜索结果，不落 repos），于是卡片上一片空白。
- * 这里三层兜底：中文简介缓存 → repos 行 → 用绑定 token 现拉一次并写库。
+ * 对应记录（「收藏 N」来自搜索结果、绑定 GitHub 时导入的 star 只有名字），
+ * 于是卡片上没有星数。这里先用本地数据兜底：中文简介缓存 → repos 行 →
+ * 当天快照的星数；仍缺的由收藏页用 GraphQL 批量补拉（backfillFavoriteMeta）。
  */
 export async function mobileFavorites(
   userid: string,
@@ -448,7 +593,7 @@ export async function mobileFavorites(
         language: repos.language,
       })
       .from(favorites)
-      .leftJoin(repos, eq(repos.fullName, favorites.fullName))
+      .leftJoin(repos, sql`lower(${repos.fullName}) = lower(${favorites.fullName})`)
       .where(eq(favorites.wecomUserid, userid))
       .orderBy(desc(favorites.createdAt))
       .limit(FAVORITES_PAGE_SIZE)
@@ -463,6 +608,10 @@ export async function mobileFavorites(
       ]),
     );
     const zh = await readZhSummaries(rows.map((row) => row.fullName));
+    // 今天榜单里出现过的仓库自带星数：join 没命中时先用它，少发一次外部请求。
+    const starsFromSnapshot = new Map(
+      (snapshot?.items ?? []).map((i) => [i.fullName.toLowerCase(), i.stars]),
+    );
 
     return {
       items: rows.map((row) => {
@@ -470,7 +619,7 @@ export async function mobileFavorites(
         return {
           fullName: row.fullName,
           description: zhFromSnapshot.get(key) ?? zh.get(key) ?? row.description ?? null,
-          stars: row.stars ?? 0,
+          stars: row.stars ?? starsFromSnapshot.get(key) ?? 0,
           htmlUrl: row.htmlUrl ?? `https://github.com/${row.fullName}`,
           language: row.language ?? null,
         };

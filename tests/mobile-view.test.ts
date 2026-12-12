@@ -117,6 +117,13 @@ vi.mock('../src/panel/mobile-data', () => ({
     page: 1,
     pages: 1,
   })),
+  backfillFavoriteMeta: vi.fn(
+    async (_names: string[], _token?: string) =>
+      new Map<
+        string,
+        { fullName: string; description: string | null; language: string | null; stars: number }
+      >(),
+  ),
   mobileAccount: vi.fn(async () => ({
     active: true, digestCount: 5, opportunityCount: 3, pushTime: '09:00', intervalDays: 1, tracked: 3,
     trackedItems: [{ identifier: 'o/r', displayName: 'o/r' }],
@@ -928,6 +935,67 @@ describe('移动端面板', () => {
     expect(html).not.toContain('class="tags"');
     expect(html).not.toContain('class="tag">Go');
     expect(html).not.toContain('★ 0');
+  });
+
+  it('历史收藏缺星数：进页批量补一次，首屏就显示 ★', async () => {
+    const data = await import('../src/panel/mobile-data');
+    vi.mocked(data.backfillFavoriteMeta).mockClear();
+    vi.mocked(data.mobileFavorites).mockResolvedValueOnce({
+      items: [
+        { fullName: 'old/repo', description: '一个仓库', stars: 0, htmlUrl: 'https://github.com/old/repo', language: 'Go' },
+      ],
+      total: 1,
+      page: 1,
+      pages: 1,
+    });
+    vi.mocked(data.backfillFavoriteMeta).mockResolvedValueOnce(
+      new Map([
+        [
+          'old/repo',
+          {
+            fullName: 'Old/Repo',
+            description: '英文描述',
+            language: 'Go',
+            stars: 12345,
+          },
+        ],
+      ]),
+    );
+
+    const html = await renderMobilePanelAsync('u1', 'tok', 'favorites', 'https://ghtrending.cyou');
+
+    expect(html).toContain('★ 12,345');
+    // 优先用用户自己的绑定 token；没有/过期才退回运营方 token
+    expect(data.backfillFavoriteMeta).toHaveBeenCalledWith(['old/repo'], 'gho_test');
+  });
+
+  it('补拉确认是 0 星：也显示 ★ 0，而不是当作未知藏起来', async () => {
+    const data = await import('../src/panel/mobile-data');
+    vi.mocked(data.mobileFavorites).mockResolvedValueOnce({
+      items: [
+        { fullName: 'zero/repo', description: '一个仓库', stars: 0, htmlUrl: 'https://github.com/zero/repo', language: 'Go' },
+      ],
+      total: 1,
+      page: 1,
+      pages: 1,
+    });
+    vi.mocked(data.backfillFavoriteMeta).mockResolvedValueOnce(
+      new Map([
+        [
+          'zero/repo',
+          {
+            fullName: 'zero/repo',
+            description: null,
+            language: null,
+            stars: 0,
+          },
+        ],
+      ]),
+    );
+
+    const html = await renderMobilePanelAsync('u1', 'tok', 'favorites', 'https://ghtrending.cyou');
+
+    expect(html).toContain('★ 0');
   });
 
   it('只有一页就不摆分页条', async () => {

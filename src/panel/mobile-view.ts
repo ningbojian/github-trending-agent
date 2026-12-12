@@ -33,6 +33,7 @@ import {
 import {
   favoriteNames,
   ensureRepoMeta,
+  backfillFavoriteMeta,
   mobileAccount,
   mobileArchiveSummaries,
   mobileFavorites,
@@ -99,6 +100,8 @@ interface CardOpts {
   feedback?: boolean;
   /** 不感兴趣时是否允许收起；默认 true。 */
   collapsible?: boolean;
+  /** 星数已确认（包括真实的 0 星）：收藏页补拉成功后连 ★ 0 也显示。 */
+  showZeroStars?: boolean;
 }
 
 /**
@@ -177,7 +180,7 @@ function repoCard(
     ? `<div class="fit-line"><span class="tag fit">适合：${escapeHtml(fit)}</span></div>`
     : '';
   const starMeta =
-    repo.stars > 0
+    repo.stars > 0 || opts.showZeroStars === true
       ? `<div class="meta"><span>★ ${repo.stars.toLocaleString()}</span></div>`
       : '';
   const topline = `<div class="topline">${name}${starMeta}</div>`;
@@ -640,9 +643,30 @@ async function favoritesView(userid: string, ctx: CardCtx, page = 1): Promise<st
     return `<div class="empty">还没有收藏。<br>点卡片上的「收藏」，会同步到你 GitHub 的 star。
       <br><a href="/api/panel?view=mobile&tab=trending&t=${encodeURIComponent(ctx.token)}">去热榜挑一个 →</a></div>`;
   }
-  // 存量兜底：这次照常用已有数据渲染（不等待），后台补库，下次进页面就有描述了。
-  // 收藏时已抓过新收藏，这里救的是历史行——它们来自搜索/简报，repos 里没有对应记录。
-  const missing = items.filter((item) => !item.description).slice(0, 6);
+  // 历史收藏补星：绑定 GitHub 时导入的 star 只存了仓库名，repos 里没有对应行，
+  // 卡片上就没有 ★。进页时用一次 GraphQL 批量补齐这一页，首屏直接显示星标；
+  // 拿不到（无 token / 请求失败）也照常渲染，后台再用 REST 补一次。
+  let favoriteMeta: Awaited<ReturnType<typeof backfillFavoriteMeta>> = new Map();
+  const needStars = items.filter((item) => item.stars <= 0);
+  if (needStars.length > 0) {
+    const auth = await loadBindingAuth(userid).catch(() => ({ kind: 'unbound' as const }));
+    favoriteMeta = await backfillFavoriteMeta(
+      needStars.map((item) => item.fullName),
+      auth.kind === 'ok' ? auth.token : undefined,
+    );
+  }
+  const shownItems = items.map((item) => {
+    const meta = favoriteMeta.get(item.fullName.toLowerCase());
+    if (meta === undefined) return item;
+    return {
+      ...item,
+      description: item.description ?? meta.description,
+      stars: item.stars > 0 ? item.stars : meta.stars,
+      language: item.language ?? meta.language,
+    };
+  });
+  // 批量接口也失败时，仍留一条异步兜底；下次进页面就有星数。
+  const missing = shownItems.filter((item) => item.stars <= 0).slice(0, 6);
   if (missing.length > 0) {
     try {
       waitUntil(Promise.allSettled(missing.map((m) => ensureRepoMeta(m.fullName))));
@@ -653,7 +677,7 @@ async function favoritesView(userid: string, ctx: CardCtx, page = 1): Promise<st
   // 这一页全是已收藏的，按钮一律「取消收藏」
   const favCtx: CardCtx = {
     ...ctx,
-    favorited: new Set(items.map((item) => item.fullName.toLowerCase())),
+    favorited: new Set(shownItems.map((item) => item.fullName.toLowerCase())),
   };
   // 数字单独包一层给前端就地改：取消收藏后卡片立刻消失，标题里的数字也得跟上，
   // 否则「卡片没了、还写着 3 个」，用户不知道该信哪个。
@@ -662,8 +686,12 @@ async function favoritesView(userid: string, ctx: CardCtx, page = 1): Promise<st
       ? `我的收藏 · <span id="fav-total">${total}</span> 个 · 第 <span id="fav-page">${current}</span>/<span id="fav-pages">${pages}</span> 页`
       : `我的收藏 · <span id="fav-total">${total}</span>`;
   return `<div class="daylabel" id="fav-head">${head}</div>
-    <div class="list">${items
-      .map((r) => repoCard(r, items.map((x) => x.fullName), favCtx))
+    <div class="list">${shownItems
+      .map((r) =>
+        repoCard(r, shownItems.map((x) => x.fullName), favCtx, {
+          showZeroStars: favoriteMeta.has(r.fullName.toLowerCase()),
+        }),
+      )
       .join('')}</div>
     ${panelPager(current, pages, ctx.token, 'favorites')}`;
 }

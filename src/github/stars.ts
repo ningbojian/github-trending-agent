@@ -1,7 +1,7 @@
 import { and, asc, eq, sql } from 'drizzle-orm';
 import { loadRecentResults } from '../db/recent-results.js';
 import { db } from '../db/client.js';
-import { favorites, subscribers } from '../db/schema.js';
+import { favorites, repos, subscribers } from '../db/schema.js';
 import { sendWeComText } from '../shared/wecom-api.js';
 import { NUMBER_TOKEN_PATTERN, parseCnNumber } from '../shared/cn-number.js';
 import type { InboundMessage } from '../shared/wecom-types.js';
@@ -265,11 +265,53 @@ export async function loadGithubStars(
 /** 绑定后一次性导入的 star 上限（最近 100 个）。 */
 export const STAR_IMPORT_LIMIT = 100;
 
+/** GitHub /user/starred 返回的仓库对象里，我们落库需要的字段。 */
+interface ImportedStarRepo {
+  fullName: string;
+  name: string;
+  owner: string;
+  description: string | null;
+  language: string | null;
+  topics: string[];
+  stars: number;
+  htmlUrl: string;
+}
+
+function parseStarredRepo(row: unknown): ImportedStarRepo | null {
+  if (typeof row !== 'object' || row === null) return null;
+  const raw = row as Record<string, unknown>;
+  const fullName = typeof raw.full_name === 'string' ? raw.full_name : '';
+  const [owner, name] = fullName.split('/');
+  if (!owner || !name) return null;
+  return {
+    fullName,
+    name: typeof raw.name === 'string' ? raw.name : name,
+    owner:
+      typeof raw.owner === 'object' &&
+      raw.owner !== null &&
+      typeof (raw.owner as { login?: unknown }).login === 'string'
+        ? String((raw.owner as { login: string }).login)
+        : owner,
+    description: typeof raw.description === 'string' ? raw.description : null,
+    language: typeof raw.language === 'string' ? raw.language : null,
+    topics: Array.isArray(raw.topics)
+      ? raw.topics.filter((t): t is string => typeof t === 'string')
+      : [],
+    stars: typeof raw.stargazers_count === 'number' ? raw.stargazers_count : 0,
+    htmlUrl:
+      typeof raw.html_url === 'string'
+        ? raw.html_url
+        : `https://github.com/${fullName}`,
+  };
+}
+
 /**
  * 把 GitHub 上已有的 star 导入本地收藏（绑定回调 / 面板手动同步）。
  *
  * - 只导入最近 STAR_IMPORT_LIMIT 个：几百个 star 全塞进面板列表没有意义；
  * - 已存在的收藏不降级：冲突时只把 starredOnGithub 置真；
+ * - star 列表响应本身就带 stars/description/language：顺手落 repos，
+ *   收藏页不必再为这些仓库逐个发请求（历史导入的缺星问题也由此而来）；
  * - 任何失败返回 0，不抛错——同步是增强，不能阻断绑定流程。
  */
 export async function importGithubStars(
@@ -292,23 +334,20 @@ export async function importGithubStars(
       return 0;
     }
     const raw: unknown = await res.json();
-    const names = Array.isArray(raw)
-      ? raw
-          .filter(
-            (row): row is { full_name?: unknown } =>
-              typeof row === 'object' && row !== null,
-          )
-          .map((row) => String(row.full_name ?? ''))
-          .filter((name) => name.length > 0)
+    const parsed = Array.isArray(raw)
+      ? raw.map(parseStarredRepo).filter((repo): repo is ImportedStarRepo => repo !== null)
       : [];
-    if (names.length === 0) return 0;
+    // 同一批里大小写不同的重复仓库只留一条：多行 INSERT ... ON CONFLICT
+    // 命中同一主键会直接报错，收藏导入不能因此整个失败。
+    const starred = [...new Map(parsed.map((repo) => [repo.fullName.toLowerCase(), repo])).values()];
+    if (starred.length === 0) return 0;
 
     await db()
       .insert(favorites)
       .values(
-        names.map((fullName) => ({
+        starred.map((repo) => ({
           wecomUserid,
-          fullName,
+          fullName: repo.fullName,
           starredOnGithub: true,
         })),
       )
@@ -316,7 +355,25 @@ export async function importGithubStars(
         target: [favorites.wecomUserid, favorites.fullName],
         set: { starredOnGithub: true },
       });
-    return names.length;
+
+    // 元数据是增强：写失败不能把「收藏导入成功」变成 0。
+    try {
+      await db()
+        .insert(repos)
+        .values(starred)
+        .onConflictDoUpdate({
+          target: repos.fullName,
+          set: {
+            description: sql`coalesce(${repos.description}, excluded.description)`,
+            stars: sql`greatest(${repos.stars}, excluded.stars)`,
+            language: sql`coalesce(${repos.language}, excluded.language)`,
+            topics: sql`case when cardinality(${repos.topics}) = 0 then excluded.topics else ${repos.topics} end`,
+          },
+        });
+    } catch (err) {
+      console.warn(`importGithubStars metadata ${login}: ${String(err)}`);
+    }
+    return starred.length;
   } catch (err) {
     console.warn(`importGithubStars ${login}: ${String(err)}`);
     return 0;

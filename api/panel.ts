@@ -56,11 +56,11 @@ import {
 } from '../src/panel/click.js';
 /**
  * H5 控制面板：聊天里做不了、做起来别扭的事才放这里——订阅与推送设置、
- * 口味反馈、收藏、机会换一批/领取、AI Key 上限。
+ * 口味反馈、收藏、机会换一批、塔罗翻牌、AI Key 上限。
  *
  * 数据纪律：所有写操作与聊天命令共用同一套服务层（mergePreferences、
  * tracking-service、stars 的 favoriteRepo/unfavoriteRepo、机会的
- * shuffle/claim、llm-budget），面板只是换了个输入方式，不另写一套业务规则。
+ * shuffle、tarot-flip、llm-budget），面板只是换了个输入方式，不另写一套业务规则。
  *
  * 安全：所有动态内容经 escapeHtml；写操作只接受 POST + 签名 token；
  * token 带版本号，重置后旧链接立即失效。
@@ -423,45 +423,10 @@ export default async function handler(
 
   // 移动端面板：独立样式 + 机会时间流，不复用旧面板缓存/主题。
   if (view === 'mobile') {
-    // 顶金币领机会：POST 领取（幂等），只接受服务端锁定的项目名。
-    // 重放请求/重复领取返回 ok:false，不重复计数——防用户刷机会。
-    if (method === 'POST' && queryParam(req, 'action') === 'claim') {
-      const fields = readBodyFields(req.body);
-      const fullName = fields.repo?.trim() ?? '';
-      const lock = fields.lock?.trim() ?? '';
-      const { claimOpportunity, verifyLock } = await import('../src/panel/opportunity-claim.js');
-      // 只认服务端签发的锁定凭证：改项目名/换日期/伪造 lock 一律 400
-      const ok =
-        /^[\w.-]+\/[\w.-]+$/.test(fullName) && verifyLock(userid, fullName, lock);
-      if (!ok) {
-        res.status(400);
-        res.setHeader('content-type', 'application/json; charset=utf-8');
-        res.send(JSON.stringify({ ok: false }));
-        return;
-      }
-      const result = await claimOpportunity(userid, fullName);
-      if (result === 'failed') {
-        // 写库失败不能回 ok：前端会据此重试；回了 ok 却没落库，
-        // 下一次渲染奖品又会被藏起来——用户看到的就是「领了个寂寞」。
-        res.status(503);
-        res.setHeader('content-type', 'application/json; charset=utf-8');
-        res.send(JSON.stringify({ ok: false }));
-        return;
-      }
-      // 领完立刻回成长状态：前端拿它把金币收起、成长条展开（同一次请求内完成切换，
-      // 不用刷新——刷新会黑一下，那一下正好把升级动画吃掉）。
-      const { readGrowth } = await import('../src/panel/growth.js');
-      const growth = await readGrowth(userid);
-      res.status(200);
-      res.setHeader('content-type', 'application/json; charset=utf-8');
-      res.send(JSON.stringify({ ok: true, fresh: result === 'fresh', growth }));
-      return;
-    }
-
     // 「我的」页交互：H5 内直接改设置/记忆/订阅，不跳旧面板。
     // 复用与旧面板相同的服务层函数，返回 JSON 供前端就地提示。
     const action = queryParam(req, 'action');
-    if (method === 'POST' && action !== '' && action !== 'claim') {
+    if (method === 'POST' && action !== '') {
       const fields = readBodyFields(req.body);
       const fieldsAll = readBodyFieldsAll(req.body);
       const json = (
@@ -627,16 +592,9 @@ export default async function handler(
             return;
           }
           const { readAssociationArchives } = await import('../src/agent/association-archive.js');
-          const { readRecentClaims } = await import('../src/panel/opportunity-claim.js');
           const { buildAssociations } = await import('../src/agent/association.js');
-          const [archives, claimed] = await Promise.all([
-            readAssociationArchives(userid).catch(() => []),
-            readRecentClaims(userid).catch(() => new Set<string>()),
-          ]);
-          const exclude = [
-            ...archives.flatMap((a) => a.candidates.map((c) => c.fullName)),
-            ...claimed,
-          ];
+          const archives = await readAssociationArchives(userid).catch(() => []);
+          const exclude = archives.flatMap((a) => a.candidates.map((c) => c.fullName));
           const todayArchive = archives.find((a) => a.date === shanghaiToday())?.candidates;
           const picked = await buildAssociations(userid, {
             limit: 3,
@@ -758,6 +716,31 @@ export default async function handler(
           json(200, true, '已删除你的 AI Key，互动回到默认模式。');
           return;
         }
+        if (action === 'growth-ping') {
+          // H5 页面 JS 加载后 ping：打开简报就算今天来过。
+          // 返回成长卡最新数据，页面可原地更新，避免当天第一次打开还显示昨天的天数。
+          const { bumpGrowth } = await import('../src/panel/growth.js');
+          const growth = await bumpGrowth(userid);
+          const { plantIcon } = await import('../src/panel/pixel-icons.js');
+          json(200, true, '', {
+            growth: {
+              days: growth.days,
+              pct: growth.pct,
+              plant: plantIcon(growth.level, 2),
+              leftHtml:
+                growth.days === 0
+                  ? '打开简报，开始第一天'
+                  : `<b>连续 ${growth.days} 天</b> · ${growth.name}`,
+              right:
+                growth.days === 0
+                  ? '从种子开始'
+                  : growth.nextName === null
+                    ? '已长成'
+                    : `再 ${growth.toNext} 天到${growth.nextName}`,
+            },
+          });
+          return;
+        }
         if (action === 'tarot-flip') {
           // 翻牌只记账，不重抽：同一位重复点是幂等的，刷新后仍从 KV 读回。
           // 返回牌面 HTML 与阅读块，前端就地换面，不整页刷新。
@@ -767,6 +750,11 @@ export default async function handler(
           if (result === null) {
             json(400, false, '没有这张牌。');
             return;
+          }
+          // 成长：翻牌也算今天来过（页面 ping 被挡时的兜底）；同一天幂等。
+          if (result.fresh && result.firstOfDay) {
+            const { bumpGrowth } = await import('../src/panel/growth.js');
+            await bumpGrowth(userid);
           }
           const { TAROT_BY_ID } = await import('../src/tarot/deck.js');
           const { tarotFaceHtml, tarotReadingHtml } = await import(

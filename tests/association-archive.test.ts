@@ -86,7 +86,7 @@ describe('association archive — 联想历史归档', () => {
     hoisted.rows = [];
   });
 
-  it('金币奖品固定第三张：首写给第三名打 pinned', async () => {
+  it('当天第三张候选固定：首写给第三名打 pinned', async () => {
     hoisted.inserted = [];
     hoisted.rows = [];
     const now = new Date('2026-12-03T04:00:00.000Z');
@@ -98,7 +98,7 @@ describe('association archive — 联想历史归档', () => {
     expect(written.filter((c) => c.pinned)).toHaveLength(1);
   });
 
-  it('换一批追加后奖品不漂移：仍固定在第三张', async () => {
+  it('换一批追加后第三张不漂移：仍固定在第三张', async () => {
     hoisted.inserted = [];
     const now = new Date('2026-12-03T04:00:00.000Z');
     const existing = ['a', 'b', 'c', 'd'].map((n) => ({ ...CAND, fullName: `o/${n}` }));

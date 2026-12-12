@@ -1,81 +1,111 @@
-import { describe, expect, it, vi } from 'vitest';
-import { GROWTH_STEPS, growthStateOf, streakOf } from '../src/panel/growth.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-// 纯函数测试不该拉起数据库：把读记录那层挡掉
-vi.mock('../src/panel/opportunity-claim.js', () => ({ readClaimDays: vi.fn() }));
+/**
+ * 成长：连续打开简报的天数 → 五档形态。
+ * 和塔罗共用 KV，mock 方式与 tarot-draw 一致：select 弹队列，insert 记写入。
+ */
 
-describe('连续领奖天数', () => {
-  it('从今天往前连续数', () => {
-    expect(streakOf(new Set(['2026-12-04', '2026-12-03', '2026-12-02']), '2026-12-04')).toBe(3);
-  });
+const h = vi.hoisted(() => ({
+  selects: [] as Array<Array<{ value: unknown; expiresAt: Date }>>,
+  inserted: [] as Array<{ key: string; value: unknown; expiresAt: Date }>,
+}));
 
-  it('今天还没领、昨天领了，今天仍算连着', () => {
-    // 上午打开面板时不该显示「连续 0 天」——当天没过完，没断
-    expect(streakOf(new Set(['2026-12-03', '2026-12-02']), '2026-12-04')).toBe(2);
-  });
+vi.mock('../src/db/client', () => ({
+  db: () => ({
+    select: () => ({
+      from: () => ({
+        where: () => ({
+          limit: async () => h.selects.shift() ?? [],
+        }),
+      }),
+    }),
+    insert: () => ({
+      values: (row: { key: string; value: unknown; expiresAt: Date }) => ({
+        onConflictDoUpdate: async () => {
+          h.inserted.push(row);
+        },
+      }),
+    }),
+  }),
+}));
 
-  it('断了一天就归零', () => {
-    expect(streakOf(new Set(['2026-12-01']), '2026-12-04')).toBe(0);
-  });
+import { bumpGrowth, growthStateOf, readGrowth } from '../src/panel/growth.js';
 
-  it('今天和昨天都没有，也是零', () => {
-    expect(streakOf(new Set<string>(), '2026-12-04')).toBe(0);
-  });
+const NOW = new Date('2026-12-10T02:00:00.000Z'); // 北京 2026-12-10 10:00
+const KEY = 'tarot:growth:v1:u1';
+const future = () => new Date(NOW.getTime() + 86_400_000);
 
-  it('跨月能往前数', () => {
-    expect(streakOf(new Set(['2026-12-01', '2026-11-30', '2026-11-29']), '2026-12-01')).toBe(3);
-  });
-
-  it('中间缺一天就从缺口断掉', () => {
-    expect(
-      streakOf(new Set(['2026-12-04', '2026-12-03', '2026-12-01', '2026-11-30']), '2026-12-04'),
-    ).toBe(2);
+describe('成长档位', () => {
+  it('0 / 1 / 2 / 4 / 7 / 12 天分别落在种子到结果', () => {
+    expect(growthStateOf(0)).toMatchObject({
+      level: 1,
+      name: '种子',
+      toNext: 2,
+      nextName: '小苗',
+      pct: 0,
+    });
+    expect(growthStateOf(1)).toMatchObject({ level: 1, name: '种子', toNext: 1 });
+    expect(growthStateOf(2)).toMatchObject({
+      level: 2,
+      name: '小苗',
+      toNext: 2,
+      nextName: '开花',
+    });
+    expect(growthStateOf(3)).toMatchObject({ level: 2, name: '小苗', pct: 50 });
+    expect(growthStateOf(4)).toMatchObject({ level: 3, name: '开花' });
+    expect(growthStateOf(7)).toMatchObject({ level: 4, name: '小树' });
+    expect(growthStateOf(12)).toMatchObject({
+      level: 5,
+      name: '结果',
+      toNext: 0,
+      nextName: null,
+      pct: 100,
+    });
+    expect(growthStateOf(99).level).toBe(5);
   });
 });
 
-describe('天数换算档位', () => {
-  it('五个阈值分别落在五档', () => {
-    expect(growthStateOf(1, true)?.level).toBe(1);
-    expect(growthStateOf(2, true)?.level).toBe(2);
-    expect(growthStateOf(3, true)?.level).toBe(2);
-    expect(growthStateOf(4, true)?.level).toBe(3);
-    expect(growthStateOf(6, true)?.level).toBe(3);
-    expect(growthStateOf(7, true)?.level).toBe(4);
-    expect(growthStateOf(11, true)?.level).toBe(4);
-    expect(growthStateOf(12, true)?.level).toBe(5);
+describe('连续天数', () => {
+  beforeEach(() => {
+    h.selects = [];
+    h.inserted = [];
   });
 
-  it('满级不再给下一档', () => {
-    const g = growthStateOf(14, true);
-    expect(g).not.toBeNull();
-    expect(g!.level).toBe(5);
-    expect(g!.nextName).toBeNull();
-    expect(g!.toNext).toBe(0);
-    expect(g!.pct).toBe(100);
+  it('第一次来过从 1 开始，写进 growth key', async () => {
+    h.selects = [[]];
+    const state = await bumpGrowth('u1', NOW);
+    expect(state.days).toBe(1);
+    expect(h.inserted).toHaveLength(1);
+    expect(h.inserted[0]!.key).toBe(KEY);
+    expect(h.inserted[0]!.value).toEqual({ days: 1, lastDate: '2026-12-10' });
   });
 
-  it('档内进度按区间算，不是按总天数', () => {
-    // 第 4 天长到第 3 档，下一档在 7 天：进度 0%
-    expect(growthStateOf(4, true)!.pct).toBe(0);
-    // 第 6 天：距第 4 天 2 天，区间 3 天（4→7），约 67%
-    expect(growthStateOf(6, true)!.pct).toBe(67);
+  it('同一天重复打开不加天数，也不重复写', async () => {
+    h.selects = [[{ value: { days: 3, lastDate: '2026-12-10' }, expiresAt: future() }]];
+    const state = await bumpGrowth('u1', NOW);
+    expect(state.days).toBe(3);
+    expect(h.inserted).toHaveLength(0);
   });
 
-  it('还没开始不渲染', () => {
-    expect(growthStateOf(0, false)).toBeNull();
-    expect(growthStateOf(-1, false)).toBeNull();
+  it('昨天也来过就 +1；断一天从 1 重来', async () => {
+    h.selects = [[{ value: { days: 5, lastDate: '2026-12-09' }, expiresAt: future() }]];
+    expect((await bumpGrowth('u1', NOW)).days).toBe(6);
+    expect(h.inserted[0]!.value).toEqual({ days: 6, lastDate: '2026-12-10' });
+
+    h.selects = [[{ value: { days: 5, lastDate: '2026-12-08' }, expiresAt: future() }]];
+    h.inserted = [];
+    expect((await bumpGrowth('u1', NOW)).days).toBe(1);
+    expect(h.inserted[0]!.value).toEqual({ days: 1, lastDate: '2026-12-10' });
   });
 
-  it('pct 永远落在 0–100', () => {
-    for (const s of GROWTH_STEPS) {
-      const g = growthStateOf(s.at, true)!;
-      expect(g.pct).toBeGreaterThanOrEqual(0);
-      expect(g.pct).toBeLessThanOrEqual(100);
-    }
-  });
+  it('读取时只按存档天数算；读不到或坏数据都是 0 天', async () => {
+    h.selects = [[{ value: { days: 2, lastDate: '2026-12-09' }, expiresAt: future() }]];
+    expect(await readGrowth('u1', NOW)).toMatchObject({ days: 2, level: 2, name: '小苗' });
 
-  it('把「今天领没领」原样带出去，文案要用', () => {
-    expect(growthStateOf(5, false)!.claimedToday).toBe(false);
-    expect(growthStateOf(5, true)!.claimedToday).toBe(true);
+    h.selects = [[]];
+    expect(await readGrowth('u1', NOW)).toMatchObject({ days: 0, level: 1, name: '种子' });
+
+    h.selects = [[{ value: { days: -1, lastDate: 'x' }, expiresAt: future() }]];
+    expect(await readGrowth('u1', NOW)).toMatchObject({ days: 0 });
   });
 });

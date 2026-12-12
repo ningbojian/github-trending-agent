@@ -2,19 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const hoisted = vi.hoisted(() => ({
   archives: [] as Array<{ date: string; candidates: Array<Record<string, unknown>> }>,
-  claims: new Set<string>(),
-  todayClaims: new Set<string>(),
   sent: [] as Array<{ date: string; items: Array<Record<string, unknown>> }>,
   shuffleLeft: 3,
-  growth: null as null | {
-    days: number;
-    level: number;
-    name: string;
-    toNext: number;
-    nextName: string | null;
-    pct: number;
-    claimedToday: boolean;
-  },
   observation: null as null | { date: string; message: string; fresh: boolean },
   reads: [] as Array<{
     source: 'hackernews' | 'lobsters';
@@ -58,14 +47,6 @@ vi.mock('../src/agent/subscription-store', () => ({
 vi.mock('../src/agent/sent-digest', () => ({
   readSentDigests: vi.fn(async () => hoisted.sent),
 }));
-vi.mock('../src/panel/opportunity-claim', () => ({
-  readRecentClaims: vi.fn(async () => hoisted.claims),
-  readClaims: vi.fn(async () => hoisted.todayClaims),
-  lockOpportunity: vi.fn((userid: string, fullName: string) => `lock-${userid}-${fullName}`),
-}));
-vi.mock('../src/panel/growth.js', () => ({
-  readGrowth: vi.fn(async () => hoisted.growth),
-}));
 vi.mock('../src/panel/opportunity-shuffle.js', () => ({
   readShuffleGate: vi.fn(async () => ({ ok: true, waitSec: 0, left: hoisted.shuffleLeft, reason: 'ok' })),
   takeShuffle: vi.fn(async () => ({ ok: true, waitSec: 0, left: hoisted.shuffleLeft, reason: 'ok' })),
@@ -101,6 +82,17 @@ vi.mock('../src/tarot/draw', () => ({
     flipped: [0],
   })),
   readTarotCollection: vi.fn(async () => ({ ids: [17, 3] })),
+}));
+// 成长也按固定状态注入：「我的」首屏只渲染，不读 KV。
+vi.mock('../src/panel/growth', () => ({
+  readGrowth: vi.fn(async () => ({
+    days: 3,
+    level: 2,
+    name: '小苗',
+    toNext: 1,
+    nextName: '开花',
+    pct: 50,
+  })),
 }));
 vi.mock('../src/panel/mobile-data', () => ({
   TRENDING_PAGE_SIZE: 10,
@@ -156,9 +148,6 @@ describe('移动端面板', () => {
   // 每个用例从干净状态开始：夹具是模块级共享对象，漏掉一个就会串到下一个用例
   beforeEach(() => {
     hoisted.archives = [];
-    hoisted.claims = new Set<string>();
-    hoisted.todayClaims = new Set<string>();
-    hoisted.growth = null;
     hoisted.sent = [];
     hoisted.observation = null;
     hoisted.reads = [];
@@ -185,7 +174,6 @@ describe('移动端面板', () => {
   });
 
   it('机会页顶部是今日塔罗：三张牌，翻开的一张显示牌面与阅读', async () => {
-    hoisted.claims = new Set(['o/r']);
     hoisted.archives = [{ date: shanghaiToday(), candidates: [CAND] }];
     const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
     expect(html).toContain('今日塔罗');
@@ -214,22 +202,41 @@ describe('移动端面板', () => {
     expect(html.indexOf('今日塔罗')).toBeLessThan(html.indexOf('class="daylabel"'));
   });
 
-  it('我的页顶部是 22 格集卡，机会页不再被集卡占版面', async () => {
+  it('我的页顶部是身份 + 成长卡，下面才是 22 格集卡；机会页不占版面', async () => {
     const account = await renderMobilePanelAsync('u1', 'tok', 'account', 'https://ghtrending.cyou');
+    expect(account).toContain('class="acct-hero"');
+    expect(account).toContain('我的 Pulse');
+    expect(account).toContain('连续 3 天');
+    expect(account).toContain('再 1 天到开花');
+    expect(account).toContain('class="growth-bar"');
     expect(account).toContain('我的塔罗');
     expect(account).toContain('已解锁 2 / 22');
     expect(account).toContain('已收集：星星、女皇');
     expect((account.match(/mini got/g) ?? []).length).toBe(2);
     expect((account.match(/mini locked/g) ?? []).length).toBe(20);
-    expect(account.indexOf('我的塔罗')).toBeLessThan(account.indexOf('订阅状态'));
+    expect(account.indexOf('我的 Pulse')).toBeLessThan(account.indexOf('我的塔罗'));
 
     const opportunity = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
     expect(opportunity).not.toContain('id="tarot-book"');
     expect(opportunity).not.toContain('我的塔罗');
   });
 
+  it('还没来过时成长卡提示打开简报，而不是塔罗', async () => {
+    const growth = await import('../src/panel/growth');
+    vi.mocked(growth.readGrowth).mockResolvedValueOnce({
+      days: 0,
+      level: 1,
+      name: '种子',
+      toNext: 2,
+      nextName: '小苗',
+      pct: 0,
+    });
+    const account = await renderMobilePanelAsync('u1', 'tok', 'account', 'https://ghtrending.cyou');
+    expect(account).toContain('打开简报，开始第一天');
+    expect(account).toContain('从种子开始');
+  });
+
   it('塔罗脚本语法合法（翻牌与分享图都在）', async () => {
-    hoisted.claims = new Set(['o/r']);
     hoisted.archives = [{ date: shanghaiToday(), candidates: [CAND] }];
     const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
     const scripts = html.match(/<script>[\s\S]*?<\/script>/g) ?? [];
@@ -248,7 +255,7 @@ describe('移动端面板', () => {
       '<meta property="og:title" content="Pulse · 每天一份中文 GitHub 热榜简报">',
     );
     expect(html).toContain(
-      '<meta property="og:image" content="https://ghtrending.cyou/docs/assets/h5-person-avatar-white-640.png">',
+      '<meta property="og:image" content="https://ghtrending.cyou/api/join?asset=avatar&amp;v=1">',
     );
   });
 
@@ -256,6 +263,9 @@ describe('移动端面板', () => {
     const html = await renderMobilePanelAsync('u1', 'tok', 'account', 'https://ghtrending.cyou');
     expect(html).toContain("title:'Pulse · 每天一份中文 GitHub 热榜简报'");
     expect(html).not.toContain('title:document.title');
+    // 朋友圈封面兜底：正文里放一张真实 <img>，指向函数输出的头像而不是 404 的 /docs/assets
+    expect(html).toContain('class="share-buddy"');
+    expect(html).toContain('src="/api/join?asset=avatar&amp;v=1"');
   });
 
   it('每个 Tab 末尾都有可点击的 GitHub 像素猫', () => {
@@ -266,111 +276,7 @@ describe('移动端面板', () => {
     }
   });
 
-  it('顶金币：最近 7 天归档有未领项目时首屏出现（含跨天兜底）', async () => {
-    hoisted.claims = new Set();
-    // 昨天归档、今天没发过「机会」——也必须出现游戏
-    hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
-    const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
-    expect(html).toContain('id="pane-opp"');
-    expect(html).toContain('id="coinfield"');
-    expect(html).toContain('接住第一个就解锁'); // 奖励不被游戏卡住
-    // 今天还没领：可玩模式、默认展开
-    expect(html).toMatch(/id="pane-opp" data-open="1" data-mode="play"/);
-    expect(html).toContain('action=claim');
-    // 锁定凭证走变量注入，不拼进字符串（防名字里的引号打断脚本）
-    expect(html).toContain("var LOCK='lock-u1-o/r'");
-    expect(html).toContain("var USER='o/r'");
-    expect(html).toContain("body.set('lock',keptLock)");
-    expect(html).toContain("body.set('repo',repo)");
-    expect(html).toContain("claim(USER,LOCK,0)");
-    // 游戏感：像素云、金币自转、吃到粒子
-    expect(html).toContain('coin-cloud');
-    expect(html).toContain('coinSpin');
-    expect(html).toContain('spark');
-    // 分层逻辑：金币在上方轨道 top:6px，小人 bottom:10px，平时不重叠
-    expect(html).toContain('.coin{position:absolute;top:6px');
-    expect(html).toContain('.coin-player{position:absolute;bottom:10px');
-    // 品牌统一：金币游戏和成长条都用鸭舌帽小人（person 9×8），不再用农夫
-    expect(html).toContain('viewBox="0 0 9 8"');
-    expect(html).not.toContain('viewBox="0 0 12 14"');
-    expect(html).toContain('playerJump'); // 只有起跳头部才够到金币
-    // 跳跃最高点判定一次，不主动操作（不起跳）绝不接住
-    expect(html).toContain('setTimeout(checkCatch,210)');
-    expect(html).toContain('if(combo>=TOTAL||jumping) return');
-    expect(html).not.toContain('requestAnimationFrame'); // 不再每帧检测
-    expect(html).toContain("addEventListener('touchstart'");
-    // 连击 3 个，但第 1 个就解锁：奖励不该被游戏卡住
-    expect(html).toContain('TOTAL=3');
-    expect(html).toContain('if(combo===1){');
-    // 解锁后不立刻切走：否则剩下两个金币会跟着面板一起消失
-    expect(html).toContain('setTimeout(flush, 3200)');
-  });
-
-  it('防重入：当天项目已领则游戏消失', async () => {
-    hoisted.claims = new Set(['o/r']);
-    hoisted.archives = [{ date: shanghaiToday(), candidates: [CAND] }];
-    const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
-    expect(html).not.toContain('id="coinfield"'); // 领过就不给游戏 DOM，防无限刷
-    expect(html).not.toContain('id="pane-opp"'); // 没成长记录也没可领项目，整块不渲染
-    expect(html).toContain('o/r'); // 归档卡片仍在
-  });
-
-  it('今天领过：只有一块面板、收成一行，成长卡在里面', async () => {
-    const other = { ...CAND, fullName: 'x/y', htmlUrl: 'https://github.com/x/y' };
-    hoisted.archives = [{ date: shanghaiToday(), candidates: [CAND, other] }];
-    hoisted.claims = new Set(['o/r']);
-    hoisted.todayClaims = new Set(['o/r']);
-    hoisted.growth = {
-      days: 8, level: 4, name: '小树', toNext: 4, nextName: '结果', pct: 33, claimedToday: true,
-    };
-    const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
-    // 首页只有一块：不再有 pane-coin / pane-grow 两个头
-    expect(html).toContain('id="pane-opp"');
-    expect(html).not.toContain('id="pane-coin"');
-    expect(html).not.toContain('id="pane-grow"');
-    expect(html).toMatch(/id="pane-opp" data-open="0" data-mode="grow"/); // 已领过 → 收起
-    expect(html).toContain('data-pane-toggle="opp"');
-    expect(html).toContain('连续 8 天');
-    expect(html).toContain('Lv.4 小树');
-    expect(html).toContain('再 4 天 · 结果');
-    expect(html).toContain('今天 +1');
-    // 五档 svg 预渲进 template，领完就地换，不再请求
-    expect(html).toContain('data-stage="5"');
-  });
-
-  it('今天还没领：同一块面板可玩，头部仍报连续天数', async () => {
-    hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
-    hoisted.claims = new Set<string>();
-    hoisted.todayClaims = new Set<string>();
-    hoisted.growth = {
-      days: 7, level: 4, name: '小树', toNext: 0, nextName: null, pct: 100, claimedToday: false,
-    };
-    const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
-    expect(html).toMatch(/id="pane-opp" data-open="1" data-mode="play"/);
-    expect(html).toContain('连续 7 天');
-    expect(html).toContain('今天还没领');
-    // 成长卡已经在 DOM 里（隐藏着）：领完直接切 data-mode，不刷新
-    expect(html).toContain('id="grow-stage"');
-    expect(html).toContain('class="grow-buddy"');
-    expect(html).toContain('setMode(');
-  });
-
-  it('机会页内联脚本语法合法（字符串脚本 tsc 管不到，自己验一遍）', async () => {
-    hoisted.archives = [{ date: shanghaiToday(), candidates: [CAND] }];
-    const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
-    const scripts = html.match(/<script>[\s\S]*?<\/script>/g) ?? [];
-    const mine = scripts.filter((s) => s.includes('__enterGrowth'));
-    expect(mine.length).toBe(1);
-    // new Function 只解析不执行：有语法错这里就抛了
-    expect(() => new Function(mine[0]!.replace(/<\/?script>/g, ''))).not.toThrow();
-    // 手风琴和切换逻辑都在
-    expect(mine[0]).toContain("pane.setAttribute('data-open'");
-    expect(mine[0]).toContain('function enterGrowth');
-    expect(mine[0]).toContain('plantAnim');
-  });
-
   it('机会页按日期分组，今天的标签是「今天」，无接星星彩蛋', async () => {
-    hoisted.claims = new Set(['o/r']);
     hoisted.archives = [
       { date: shanghaiToday(), candidates: [CAND] },
       // 换一个仓库：跨天去重后，同一仓库不会在两天各出现一次
@@ -384,7 +290,6 @@ describe('移动端面板', () => {
   });
 
   it('无归档时给新用户三步引导，而不是一句空态', async () => {
-    hoisted.claims = new Set();
     hoisted.archives = [];
     const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
     expect(html).toContain('今天先做三件事');
@@ -404,7 +309,6 @@ describe('移动端面板', () => {
   });
 
   it('已选方向时首屏提示明天按方向找，并回显选中态', async () => {
-    hoisted.claims = new Set();
     hoisted.archives = [];
     hoisted.preferences = { topics: ['agent'] };
     const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
@@ -500,7 +404,6 @@ describe('移动端面板', () => {
   });
 
   it('OG 图走像素化端点，展示去 owner 但链接完整', async () => {
-    hoisted.claims = new Set(['o/r']);
     hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
     const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
     expect(html).toContain('/api/panel?view=og-pixel&repo=o%2Fr');
@@ -510,7 +413,6 @@ describe('移动端面板', () => {
   });
 
   it('口味反馈只在机会页：有感兴趣/不感兴趣，热榜收藏没有', async () => {
-    hoisted.claims = new Set(['o/r']);
     hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
     const opportunity = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
     expect(opportunity).toContain('data-action="like"');
@@ -530,7 +432,6 @@ describe('移动端面板', () => {
   });
 
   it('不感兴趣：灰裂心点亮，卡片原地收起但保留展开入口', async () => {
-    hoisted.claims = new Set(['o/r']);
     hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
     hoisted.feedback = new Map([['o/r', 'dislike']]);
     const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
@@ -547,7 +448,6 @@ describe('移动端面板', () => {
   });
 
   it('感兴趣：红实心点亮，卡片保持展开', async () => {
-    hoisted.claims = new Set(['o/r']);
     hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
     hoisted.feedback = new Map([['o/r', 'like']]);
     const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
@@ -557,48 +457,7 @@ describe('移动端面板', () => {
     expect(html).not.toMatch(/heart-btn dislike-btn on/);
   });
 
-  it('顶金币的奖品卡领取前不出现在时间流里，领完后回归', async () => {
-    hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
-    hoisted.feedback = new Map([['o/r', 'dislike']]);
-    let html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
-    // 奖品卡：data-collapsible="false"，即使点了不感兴趣也不收
-    expect(html).toMatch(/class="card" data-feedback="dislike" data-collapsible="false"/);
-    // 还没领：同一仓库不能再出现在下面的列表里（否则奖励提前泄露）
-    expect(html).not.toMatch(/class="card is-collapsed" data-feedback="dislike" data-collapsible="true"/);
-
-    // 领过之后：游戏收成成长卡，奖品回归时间流
-    hoisted.claims = new Set(['o/r']);
-    hoisted.todayClaims = new Set(['o/r']);
-    html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
-    expect(html).toMatch(/class="card is-collapsed" data-feedback="dislike" data-collapsible="true"/);
-  });
-
-  it('固定第三张当金币奖品：锁卡占位，领完回归列表', async () => {
-    const today = shanghaiToday();
-    const cands = ['a', 'b', 'c', 'd'].map((n) => ({
-      ...CAND,
-      fullName: `o/${n}`,
-      pinned: n === 'c',
-    }));
-    hoisted.archives = [{ date: today, candidates: cands }];
-    hoisted.todayClaims = new Set<string>();
-    let html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
-    // 固定标记优先：奖品是第三张，而不是「第一个未领」
-    expect(html).toContain("var USER='o/c'");
-    // 位置占住但不泄露：列表里是一张锁着的卡，且写明今天共几个
-    expect(html).toContain('class="card locked"');
-    expect(html).toContain('今天 · 4 个机会 · 1 个在金币里');
-
-    // 领过之后：锁卡变回普通卡，奖品仍留在列表里
-    hoisted.claims = new Set(['o/c']);
-    hoisted.todayClaims = new Set(['o/c']);
-    html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
-    expect(html).not.toContain('class="card locked"');
-    expect(html).toContain('今天 · 4 个机会');
-  });
-
   it('卡片首行：仓库名 + 星标，推荐理由单独一行，简介当标题', async () => {
-    hoisted.claims = new Set(['o/r']);
     hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
     const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
     expect(html).toContain('class="topline"');
@@ -610,7 +469,6 @@ describe('移动端面板', () => {
   });
 
   it('没有简介时退回「名字当标题」，不重复渲染小名字', async () => {
-    hoisted.claims = new Set(['o/r']);
     hoisted.archives = [
       { date: '2026-12-02', candidates: [{ ...CAND, description: null }] },
     ];
@@ -620,7 +478,6 @@ describe('移动端面板', () => {
   });
 
   it('机会卡正文放仓库描述，推荐理由单独一行', async () => {
-    hoisted.claims = new Set(['o/r']);
     hoisted.archives = [
       {
         date: '2026-12-02',
@@ -635,6 +492,7 @@ describe('移动端面板', () => {
     ];
     const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
     expect(html).toContain('<div class="headline">一个测试仓库</div>');
+    // 旧规则理由太笼统，读到就按候选自己的信息重算
     expect(html).toContain('推荐理由：你在看「claude」 · 42k★');
   });
 
@@ -744,7 +602,6 @@ describe('移动端面板', () => {
 
   it('「换一批」在当日机会之后、历史机会之前', async () => {
     const today = shanghaiToday();
-    hoisted.todayClaims = new Set(['o/other']); // 今天已领过，不做奖品过滤
     hoisted.archives = [
       { date: today, candidates: [{ ...CAND, fullName: 'o/today', description: '今天的机会' }] },
       { date: '2026-12-01', candidates: [{ ...CAND, fullName: 'o/old', description: '历史的机会' }] },
@@ -756,7 +613,6 @@ describe('移动端面板', () => {
   });
 
   it('机会卡优先显示中文简介；只有英文时用中文占位', async () => {
-    hoisted.todayClaims = new Set(['o/other']);
     hoisted.archives = [
       {
         date: '2026-12-02',
@@ -784,7 +640,6 @@ describe('移动端面板', () => {
   });
 
   it('机会/热榜/收藏三个 Tab 的卡片都走点击短链（行为记录）', async () => {
-    hoisted.claims = new Set(['o/r']);
     hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
     for (const tab of ['opportunity', 'trending', 'favorites']) {
       const html = await renderMobilePanelAsync('u1', 'tok', tab, 'https://ghtrending.cyou');
@@ -793,7 +648,6 @@ describe('移动端面板', () => {
   });
 
   it('收藏按钮存在；GitHub 猫走直链不记行为', async () => {
-    hoisted.claims = new Set(['o/r']);
     hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
     const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
     expect(html).toContain('data-action="favorite"');
@@ -803,7 +657,6 @@ describe('移动端面板', () => {
   });
 
   it('收藏按钮是像素星形：未收藏空心、已收藏实心黄星', async () => {
-    hoisted.claims = new Set(['o/r']);
     hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
     const data = await import('../src/panel/mobile-data');
     vi.mocked(data.favoriteNames).mockResolvedValueOnce(new Set(['o/r']));
@@ -817,7 +670,6 @@ describe('移动端面板', () => {
   });
 
   it('收藏按钮两套状态同屏：图标和文案不会各说各的', async () => {
-    hoisted.claims = new Set(['o/r']);
     hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
     const data = await import('../src/panel/mobile-data');
     vi.mocked(data.favoriteNames).mockResolvedValueOnce(new Set(['o/r']));
@@ -832,7 +684,6 @@ describe('移动端面板', () => {
   });
 
   it('取消收藏：收藏页把卡片摘掉，热榜只翻按钮，都不整页刷新', async () => {
-    hoisted.claims = new Set(['o/r']);
     hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
     const data = await import('../src/panel/mobile-data');
     vi.mocked(data.favoriteNames).mockResolvedValueOnce(new Set(['o/r']));
@@ -860,7 +711,6 @@ describe('移动端面板', () => {
   });
 
   it('内联脚本语法可解析（模板串里写 JS 最容易漏括号）', async () => {
-    hoisted.claims = new Set(['o/r']);
     hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
     for (const tab of ['opportunity', 'favorites']) {
       const html = await renderMobilePanelAsync('u1', 'tok', tab, 'https://ghtrending.cyou');
@@ -893,7 +743,6 @@ describe('移动端面板', () => {
 
   it('机会页每天先露 3 张，其余折叠可展开', async () => {
     // 今天已领过：奖品卡不做过滤，6 张全部进列表
-    hoisted.todayClaims = new Set(['o/other']);
     const many = Array.from({ length: 6 }, (_, i) => ({
       ...CAND,
       fullName: `o/r${i}`,
@@ -1028,7 +877,6 @@ describe('移动端面板', () => {
   });
 
   it('机会卡解释「为什么推给你」，不再挂语言/主题标签', async () => {
-    hoisted.claims = new Set(['o/r']);
     hoisted.archives = [{ date: '2026-12-02', candidates: [{ ...CAND, language: 'Rust' }] }];
     const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
     expect(html).toContain('推荐理由：你在看「agent」 · Rust');
@@ -1038,7 +886,6 @@ describe('移动端面板', () => {
   });
 
   it('理由行只出现一次，不因主题与语言同名而重复', async () => {
-    hoisted.claims = new Set(['o/r']);
     hoisted.archives = [
       { date: '2026-12-02', candidates: [{ ...CAND, matchedTheme: 'Rust', language: 'Rust' }] },
     ];
@@ -1119,7 +966,6 @@ describe('移动端面板', () => {
   });
 
   it('机会页有「换一批」，并写明今天还剩几次', async () => {
-    hoisted.claims = new Set(['o/r']);
     hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
     const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
     expect(html).toContain('data-shuffle="1"');
@@ -1128,7 +974,6 @@ describe('移动端面板', () => {
   });
 
   it('换满了按钮变灰，并说明明天再来', async () => {
-    hoisted.claims = new Set(['o/r']);
     hoisted.shuffleLeft = 0;
     hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
     const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');

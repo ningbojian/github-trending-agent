@@ -190,7 +190,7 @@ export function pixelIcon(name: string, size = 22): string {
  * 用「植物长高」而不是「小人换装备」表达连续领奖天数，两个理由：
  * 1. 高度天然可比——5 档株高从 8px 到 48px，一眼看得出谁高谁低；
  *    换装（芯片/终端/机柜）体积差做不出来，缩到 28px 后只剩一团色块。
- * 2. 小人不用动。它是全站的品牌符号（金币游戏、登录页同一个鸭舌帽小人），
+ * 2. 小人不用动。它是全站的品牌符号（登录页、分享图同一个鸭舌帽小人），
  *    旁边多一株植物不改变它，省掉「每个等级都要把小人重画一遍」。
  *
  * 1 格 = 1 像素块，unit 决定渲染缩放（H5 里 unit=2，即 1 格 2px）。
@@ -340,7 +340,7 @@ export function plantIcon(level: number, unit = 2): string {
 
 /**
  * 成长场景：小人站在植物右边，两者踩同一条地线。
- * 用同一个鸭舌帽小人（金币游戏里那只），等级只体现在植物身上。
+ * 用同一个鸭舌帽小人，等级只体现在植物身上。
  */
 export function growthScene(level: number, unit = 2): string {
   const plant = plantMatrix(level);

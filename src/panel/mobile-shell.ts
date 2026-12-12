@@ -37,13 +37,6 @@ export const MOBILE_CSS = `
   .obs-foot{margin-top:8px;padding-top:7px;border-top:1px dashed #ddd6c2;font-size:10px;color:var(--muted);}
   .list{padding:0 12px;}
   .card{background:var(--card);border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:9px;margin-bottom:10px;color:var(--ink);}
-  /* 金币奖品占位：第三张卡位先占住，但不泄露是哪家；揭晓后按正常卡片渲染 */
-  .card.locked{display:flex;align-items:center;gap:9px;background:#fdf3d0;cursor:default;}
-  .card.locked .lk-ico{flex:none;width:34px;height:34px;display:flex;align-items:center;justify-content:center;
-    border:2px dashed var(--muted);background:#fff;}
-  .card.locked .lk-ico svg{shape-rendering:crispEdges;display:block;}
-  .card.locked .lk-txt{flex:1;min-width:0;font-size:11px;line-height:1.5;color:var(--muted);}
-  .card.locked .lk-txt b{display:block;font-size:12.5px;font-weight:600;color:var(--ink);}
   /* 取消收藏后这张卡要从收藏页离开：先淡出 160ms 再摘节点。
      凭空消失会让人怀疑自己点错了行，看得见它走才踏实；摘完再判空态，不整页刷新。 */
   .card.leaving{opacity:0;transform:translateX(10px);transition:opacity .16s ease,transform .16s ease;pointer-events:none;}
@@ -175,108 +168,42 @@ export const MOBILE_CSS = `
   .shuffle-btn:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink);}
   .shuffle-btn:disabled{opacity:.6;}
   .shuffle-note{margin:0 12px 16px;font-size:10px;color:var(--muted);text-align:center;}
-  /* 顶部位：今日机会和成长进度共用一块面板，靠 data-mode 切内容，不再各占一个头 */
-  .dock{margin:12px 0 0;}
-  .dock .pane{margin:0 12px 12px;}
-  .pane{background:#fff;border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);overflow:hidden;}
-  .pane-head{display:flex;align-items:center;gap:9px;width:100%;padding:10px 11px;background:none;
-    border:0;font-family:inherit;color:var(--ink);text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent;}
-  .pane-head:active{background:#f6f4ee;}
-  .ph-ico{flex:none;width:24px;height:24px;display:flex;align-items:center;justify-content:center;line-height:0;}
-  .ph-plant svg{height:20px;width:auto;image-rendering:pixelated;}
-  .ph-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px;}
-  .ph-txt b{font-size:13px;font-weight:600;}
-  .ph-txt em{font-size:10px;color:var(--muted);font-style:normal;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-  .ph-arrow{flex:none;width:0;height:0;border-left:5px solid transparent;border-right:5px solid transparent;
-    border-top:6px solid var(--ink);transition:transform .12s steps(2);}
-  .pane[data-open="0"] .ph-arrow{transform:rotate(-90deg);}
-  .pane-body{padding:0 11px 11px;}
-  .pane[data-open="0"] .pane-body{display:none;}
-  .pane-tip{font-size:11px;color:var(--muted);text-align:center;margin-bottom:8px;}
-
-  /* 顶金币：首屏横条幅，金币游走，小人去吃，吃完翻牌成项目卡 */
-  .coinfield{position:relative;height:88px;background:#cfe8a8;border:2px solid var(--ink);overflow:hidden;touch-action:manipulation;}
-  /* 星露谷场景：草地瓦片（深浅格）+ 泥土带 + 像素云/草丛 */
-  .coinfield::before{content:"";position:absolute;left:0;right:0;bottom:0;height:10px;background:repeating-linear-gradient(90deg,#8b5a2b 0 8px,#a06a35 8px 16px);border-top:2px solid var(--ink);}
-  .coinfield::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(90deg,rgba(255,255,255,.12) 0 12px,transparent 12px 24px);pointer-events:none;}
-  .coin-cloud{position:absolute;width:16px;height:8px;background:#fff;border:2px solid var(--ink);opacity:.9;}
-  .coin-cloud.a{top:8px;left:16%;}.coin-cloud.b{top:16px;left:64%;width:20px;}
-  .coin-bush{position:absolute;bottom:10px;width:12px;height:10px;background:#3f7d3f;border:2px solid #265c26;clip-path:polygon(0 100%,20% 30%,40% 70%,60% 10%,80% 60%,100% 100%);}
-  .coin-bush.a{left:8%;}.coin-bush.b{right:10%;}
-  .coin-player{position:absolute;bottom:10px;left:12px;image-rendering:pixelated;z-index:2;}
-  /* 跳跃：只有起跳后头部才进入金币轨道（金币固定上方，平时两者分层不重叠） */
-  .coin-player.jump{animation:playerJump .42s steps(6) 1;}
-  @keyframes playerJump{0%,100%{transform:translateY(0)}50%{transform:translateY(-36px)}}
-  /* 金币只在上方轨道左右游走，永不穿过下方的小人 */
-  .coin{position:absolute;top:6px;left:100%;z-index:2;image-rendering:pixelated;}
-  .coin.roam{animation:coinRoam 2.8s linear infinite,coinSpin .5s steps(2) infinite;}
-  @keyframes coinRoam{0%{left:100%}50%{left:42%}100%{left:-20px}}
-  @keyframes coinSpin{0%{transform:scaleX(1)}50%{transform:scaleX(.4)}100%{transform:scaleX(1)}}
-  /* 吃到时炸开的像素碎屑 */
-  .spark{position:absolute;width:4px;height:4px;background:#fbbf24;z-index:3;animation:sparkFly .45s ease-out forwards;}
-  @keyframes sparkFly{0%{transform:translate(0,0);opacity:1}100%{transform:translate(var(--dx),var(--dy));opacity:0}}
-  .coin-win{font-size:13px;color:var(--ink);text-align:center;margin-top:8px;font-weight:600;}
-  .reveal{display:none;}
-  .reveal.on{display:block;margin-top:8px;}
-  /* 一块面板两种内容：玩的时候是金币，领完换成成长卡（互斥，不叠加高度） */
-  .slot{display:none;}
-  .pane[data-mode="play"] .slot-play,
-  .pane[data-mode="grow"] .slot-grow{display:block;}
-
-  /* ---- 成长条：小人不动，旁边那株植物长大 ---- */
-  .grow-card{display:flex;gap:11px;align-items:stretch;}
-  .grow-stage{position:relative;flex:none;width:92px;height:72px;border:2px solid var(--ink);overflow:hidden;
-    background:#cfe8a8 repeating-linear-gradient(90deg,rgba(255,255,255,.16) 0 10px,transparent 10px 20px);
-    display:flex;align-items:flex-end;justify-content:center;gap:6px;padding:0 4px 8px;}
-  .grow-stage::after{content:"";position:absolute;left:0;right:0;bottom:0;height:8px;z-index:1;
-    background:repeating-linear-gradient(90deg,#a06a35 0 8px,#b0763c 8px 16px);border-top:2px solid #2f5d2f;}
-  .pw{position:relative;flex:none;width:46px;height:56px;line-height:0;z-index:2;}
-  .pz{position:absolute;bottom:0;left:50%;transform:translateX(-50%);line-height:0;will-change:clip-path;}
-  .pz.old{opacity:0;}
-  .grow-buddy{position:relative;z-index:2;line-height:0;}
-  .tuft{position:absolute;bottom:8px;width:6px;height:6px;background:#3f7d3f;z-index:3;
-    clip-path:polygon(0 100%,25% 20%,50% 100%,75% 30%,100% 100%);}
-  .tuft.x{right:4px;}.tuft.y{left:24px;opacity:.7;}
-  .grow-info{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:4px;}
-  .grow-bar{height:9px;border:2px solid var(--ink);background:#fff;}
-  .grow-bar i{display:block;height:100%;background:var(--green);transition:width .9s steps(9);}
-  .grow-bar.full i{background:#f0b429;}
-  .grow-next{font-size:10px;color:var(--muted);}
-  .grow-today{font-size:10px;color:var(--muted);}
-  .grow-today b{color:#3f7d3f;font-weight:600;}
-
-  /* 升级粒子：1 格 = 1 像素块，全 rect，不用渐变 */
-  .p{position:absolute;z-index:6;pointer-events:none;}
-  .p.dirt{width:4px;height:4px;background:#b0763c;box-shadow:0 0 0 1px #5c3a18;z-index:0;}
-  .p.leaf{width:5px;height:3px;background:#4a8f3c;box-shadow:0 0 0 1px #2f5d2f;}
-  .p.petal{width:4px;height:4px;background:#e2628a;box-shadow:0 0 0 1px #a8405e;}
-  .p.fruit{width:5px;height:5px;background:#d9483b;box-shadow:0 0 0 1px #7d241c;}
-  .p.pollen{width:3px;height:3px;background:#f6b3c4;}
-  .p.gold{width:3px;height:3px;background:#f0b429;box-shadow:0 0 0 1px #a06a35;}
-  @keyframes pop{0%{transform:translate(0,0);opacity:1}55%{transform:translate(var(--dx,0),-14px);opacity:1}
-    100%{transform:translate(var(--dx,0),9px);opacity:0}}
-  @keyframes drift{0%{transform:translate(0,0);opacity:1}100%{transform:translate(var(--dx,0),var(--dy,0));opacity:0}}
-  @keyframes fly{0%{transform:translate(0,0) rotate(0);opacity:1}
-    100%{transform:translate(var(--dx,20px),var(--dy,40px)) rotate(140deg);opacity:0}}
-  @keyframes drop{0%{transform:translate(0,0)}
-    26%{transform:translate(0,var(--fall))}
-    36%{transform:translate(0,calc(var(--fall) - 7px))}
-    48%{transform:translate(0,var(--fall))}
-    56%{transform:translate(0,calc(var(--fall) - 2px))}
-    64%{transform:translate(0,var(--fall))}
-    100%{transform:translate(var(--rx),var(--fall))}}
   @media (prefers-reduced-motion: reduce){
-    .p{display:none;}
-    .grow-bar i{transition:none;}
     .card.leaving{transition:none;}
   }
   /* 我的页：像素风信息卡 */
   .info{margin:12px;background:#fff;border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:14px;}
+  /* 首屏一张身份卡：订阅状态 + 推送摘要 + 成长，避免各占一块把页面拉长 */
+  .acct-hero{margin:12px;background:#fff;border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:12px;}
+  .hero-row{display:flex;align-items:center;gap:10px;}
+  .hero-avatar{width:44px;height:44px;image-rendering:pixelated;border:2px solid var(--ink);background:#fff;flex:none;}
+  .hero-id{flex:1;min-width:0;}
+  .hero-name{display:flex;align-items:center;gap:6px;font-size:14px;font-weight:700;}
+  .hero-badge{font-size:10px;font-weight:600;padding:1px 6px;border:1px solid var(--ink);background:#EAF3DE;color:#2F5D2F;}
+  .hero-badge.off{background:#FCEBEB;color:#7A2E2A;}
+  .hero-sub{margin-top:3px;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .hero-pause{flex:none;margin:0;padding:5px 9px;background:#fff;color:var(--muted);border:2px solid var(--ink);box-shadow:2px 2px 0 var(--ink);font-size:11px;font-weight:600;font-family:inherit;cursor:pointer;}
+  .hero-pause:active{transform:translate(2px,2px);box-shadow:none;}
+  .growth{display:flex;align-items:center;gap:9px;margin-top:10px;padding-top:10px;border-top:1px dashed #ddd;}
+  .growth-plant{flex:none;display:flex;align-items:flex-end;height:26px;}
+  .growth-main{flex:1;min-width:0;}
+  .growth-line{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:11px;color:var(--muted);}
+  .growth-what{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .growth-what b{font-size:12px;color:var(--ink);}
+  .growth-hint{flex:none;font-size:10px;color:var(--muted);}
+  .growth-bar{height:6px;margin-top:5px;background:#EFEAE0;border:1px solid var(--ink);}
+  .growth-bar i{display:block;height:100%;background:var(--ink);}
   .info-row{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px dashed #ddd;font-size:13px;}
   .info-row:last-child{border:0;}
   .info-row span:last-child{font-weight:600;text-align:right;}
   /* 我的页可交互表单 */
   .form-title{font-size:13px;font-weight:600;margin-bottom:10px;}
+  .share-buddy{display:flex;justify-content:center;margin:2px 0 12px;}
+  .share-buddy img{width:72px;height:72px;image-rendering:pixelated;border:2px solid var(--ink);background:#fff;box-shadow:3px 3px 0 var(--ink);}
+  .share-row{display:flex;align-items:center;gap:10px;margin:2px 0;}
+  .share-row .share-buddy{margin:0;flex:none;}
+  .share-copy{font-size:11px;color:var(--muted);line-height:1.55;}
+  .book-fold{margin-top:9px;}
   .form-note{font-size:11px;color:var(--muted);line-height:1.55;margin:2px 0 8px;}
   .info label{display:block;font-size:12px;color:var(--muted);margin:8px 0;}
   .info input{display:block;width:100%;margin-top:4px;padding:7px;border:2px solid var(--ink);font-family:inherit;font-size:13px;background:#fff;color:var(--ink);}

@@ -70,6 +70,21 @@ const tarotMock = vi.hoisted(() => ({
     }> => null,
   ),
 }));
+// 成长 ping：只验证端点返回；档位计算在 tests/growth.test.ts。
+const growthMock = vi.hoisted(() => {
+  const state = {
+    days: 4,
+    level: 3,
+    name: '开花',
+    toNext: 3,
+    nextName: '小树',
+    pct: 0,
+  };
+  return {
+    bumpGrowth: vi.fn(async () => state),
+    readGrowth: vi.fn(async () => state),
+  };
+});
 
 vi.mock('../src/config', () => ({
   env: { TOKEN_ENCRYPT_KEY: 'panel-test-key' },
@@ -165,6 +180,11 @@ vi.mock('../src/tarot/draw', async (importOriginal) => {
     flipTarotCard: tarotMock.flipTarotCard,
   };
 });
+
+vi.mock('../src/panel/growth', () => ({
+  bumpGrowth: growthMock.bumpGrowth,
+  readGrowth: growthMock.readGrowth,
+}));
 
 vi.mock('../src/github/stars', () => ({
   loadBindingAuth: starsMock.loadBindingAuth,
@@ -671,6 +691,29 @@ describe('api/panel 视图', () => {
     expect(payload.note).toContain('今天还有 2 张');
     expect(payload.fresh).toBe(true);
     expect(payload.collected).toBe(1);
+  });
+
+  it('H5 成长 ping：打开页面就算今天来过，并返回成长卡最新数据', async () => {
+    const { state, res } = response();
+    await handler(
+      {
+        method: 'POST',
+        query: { t: token(), view: 'mobile', action: 'growth-ping' },
+        body: {},
+      },
+      res,
+    );
+    expect(state.status).toBe(200);
+    expect(growthMock.bumpGrowth).toHaveBeenCalledWith('alice');
+    const payload = JSON.parse(state.body) as {
+      ok: boolean;
+      growth: { days: number; leftHtml: string; right: string; plant: string; pct: number };
+    };
+    expect(payload.ok).toBe(true);
+    expect(payload.growth.days).toBe(4);
+    expect(payload.growth.leftHtml).toContain('连续 4 天');
+    expect(payload.growth.right).toContain('再 3 天到小树');
+    expect(payload.growth.plant).toContain('<svg');
   });
 
   it('H5 翻塔罗：槽位越界 → 400，不写任何东西', async () => {

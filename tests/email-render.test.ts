@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import type { DigestSnapshotItem } from '../src/agent/digest-snapshot';
 import { BRAND } from '../src/brand';
 import { emailSubject, renderConfirmEmail, renderDigestEmail, renderManageEmail } from '../src/email/render';
-import type { OpportunityItem } from '../src/opportunities/types';
 
 function item(overrides: Partial<DigestSnapshotItem> = {}): DigestSnapshotItem {
   return {
@@ -14,40 +13,6 @@ function item(overrides: Partial<DigestSnapshotItem> = {}): DigestSnapshotItem {
     starsDelta: 567,
     isNew: false,
     htmlUrl: 'https://github.com/owner/repo',
-    ...overrides,
-  };
-}
-
-function opportunity(overrides: Partial<OpportunityItem> = {}): OpportunityItem {
-  return {
-    id: 'contribute:acme/agent#12',
-    kind: 'contribute',
-    repo: 'acme/agent',
-    issueNumber: 12,
-    title: 'Windows 下 CUDA 检测失败',
-    body: '...',
-    url: 'https://github.com/acme/agent/issues/12',
-    language: 'typescript',
-    topics: ['agent'],
-    stars: 500,
-    license: 'MIT',
-    archived: false,
-    pushedAt: '2026-11-10T00:00:00Z',
-    labels: ['good first issue'],
-    comments: 3,
-    reactions: 2,
-    createdAt: '2026-11-01T00:00:00Z',
-    updatedAt: '2026-11-16T00:00:00Z',
-    maintainerEngaged: true,
-    assigned: false,
-    linkedPr: false,
-    repoSummary: '智能体工具库',
-    score: 80,
-    why: '值得修。',
-    firstStep: '复现并认领。',
-    effort: '小',
-    confidence: '高',
-    evidence: [],
     ...overrides,
   };
 }
@@ -69,10 +34,6 @@ describe('emailSubject', () => {
 
   it('falls back to the raw date when the shape is unexpected', () => {
     expect(emailSubject('2026-10')).toBe('Pulse · 今日 GitHub 热榜 · 2026-10');
-  });
-
-  it('有行为的用户标题是「为你精选」，和内容分流一致', () => {
-    expect(emailSubject('2026-10-25', true)).toBe('Pulse · 为你精选 · 10-25');
   });
 });
 
@@ -152,7 +113,7 @@ describe('renderDigestEmail — HTML', () => {
     expect(text).not.toContain(BASE.abstract);
   });
 
-  it('renders compact rank, repo, stars/delta/new and summary', () => {
+  it('renders compact rank, repo, stars/delta and summary', () => {
     const { html } = renderDigestEmail({
       ...BASE,
       items: [
@@ -170,7 +131,7 @@ describe('renderDigestEmail — HTML', () => {
     expect(html).toContain('href="https://github.com/owner/repo"');
     expect(html).toContain('★ 12,345');
     expect(html).toContain('+567');
-    expect(html).toContain('>NEW<');
+    expect(html).not.toContain('>NEW<');
     expect(html).toContain('一个命令行工具。');
     expect(html).not.toContain('+0');
   });
@@ -234,6 +195,15 @@ describe('renderDigestEmail — HTML', () => {
     );
   });
 
+  it('简报提供进入 /api/join 的入口', () => {
+    const { html, text } = renderDigestEmail(BASE);
+    expect(html).toContain('href="https://agent.example.com/api/join"');
+    expect(html).toContain('加入 PULSE');
+    expect(text).toContain(
+      '加入 Pulse（微信里随时提问、看机会）：https://agent.example.com/api/join',
+    );
+  });
+
   it('tolerates a baseUrl with trailing slashes', () => {
     const { html } = renderDigestEmail({
       ...BASE,
@@ -242,6 +212,7 @@ describe('renderDigestEmail — HTML', () => {
     expect(html).toContain(
       'href="https://agent.example.com/api/email-unsubscribe?t=tok%20en%2F1"',
     );
+    expect(html).toContain('href="https://agent.example.com/api/join"');
   });
 
   it('does not truncate: all 20 items are present', () => {
@@ -277,43 +248,22 @@ describe('renderDigestEmail — HTML', () => {
     expect(html).not.toMatch(/url\(\s*['"]?https?:/i);
   });
 
-  it('语言用像素印章：常见语言走短码，未知语言取前 4 位', () => {
+  it('不再显示语言小标签，正文只留简介与适合谁', () => {
     const { html } = renderDigestEmail({
       ...BASE,
       items: [
-        item({ language: 'typescript' }),
+        item({ language: 'typescript', summary: '一个命令行工具。' }),
         item({ fullName: 'b/go', language: 'go' }),
         item({ fullName: 'c/zig', language: 'zig' }),
       ],
     });
-    // 印章文本在 td 内，形如 >TS<；语言缺省时不盖章（列宽收成 4px）。
-    expect(html).toContain('>TS<');
-    expect(html).toContain('>GO<');
-    expect(html).toContain('>ZIG<');
+    expect(html).not.toContain('>TS<');
+    expect(html).not.toContain('>GO<');
+    expect(html).not.toContain('>ZIG<');
+    expect(html).toContain('一个命令行工具。');
   });
 
-  it('转义机会里的所有动态字段（仓库名 / 标题 / 链接）', () => {
-    const { html } = renderDigestEmail({
-      ...BASE,
-      opportunities: [
-        opportunity({
-          repo: 'evil/<b>x</b>',
-          repoSummary: '<img src=x onerror=alert(2)>',
-          title: '<script>alert(1)</script>',
-          url: 'https://github.com/evil/x?a=1&b="2"',
-          issueNumber: 7,
-        }),
-      ],
-    });
-    expect(html).not.toContain('<script>alert(1)</script>');
-    expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
-    expect(html).not.toContain('<img src=x');
-    expect(html).toContain('evil/&lt;b&gt;x&lt;/b&gt;');
-    expect(html).toContain('href="https://github.com/evil/x?a=1&amp;b=&quot;2&quot;"');
-    expect(html).toContain('#7');
-  });
-
-  it('满配也不该触发 Gmail 102KB 截断（20 条热榜 + 3 个机会）', () => {
+  it('满配也不该触发 Gmail 102KB 截断（20 条热榜）', () => {
     const items = Array.from({ length: 20 }, (_, index) =>
       item({
         fullName: `owner/repository-with-a-long-name-${index + 1}`,
@@ -326,15 +276,7 @@ describe('renderDigestEmail — HTML', () => {
         fit: '需要一句话描述的开发者',
       }),
     );
-    const opportunities = Array.from({ length: 3 }, (_, index) =>
-      opportunity({
-        id: `contribute:acme/agent#${index + 1}`,
-        issueNumber: index + 1,
-        repoSummary: '一个用于构建智能体的工具库，支持多种模型与工具调用。',
-        title: '在 Windows 下缓存目录的路径大小写处理不一致，导致重复下载与缓存失效',
-      }),
-    );
-    const { html } = renderDigestEmail({ ...BASE, items, opportunities });
+    const { html } = renderDigestEmail({ ...BASE, items });
     // Gmail 在 102KB 处截断；留 ~20KB 给 quoted-printable 膨胀。
     expect(Buffer.byteLength(html, 'utf8')).toBeLessThan(80 * 1024);
   });
@@ -378,12 +320,12 @@ describe('renderDigestEmail — plain text', () => {
     expect(text).not.toContain('\n旧短简介\n');
   });
 
-  it('marks new entries and falls back to a github.com URL', () => {
+  it('falls back to a github.com URL and no longer adds a new tag', () => {
     const { text } = renderDigestEmail({
       ...BASE,
       items: [item({ isNew: true, htmlUrl: '' })],
     });
-    expect(text).toContain('· 新');
+    expect(text).not.toContain('· 新');
     expect(text).toContain('https://github.com/owner/repo');
   });
 
@@ -466,37 +408,5 @@ describe('邮件里的仓库链接', () => {
     expect(confirm).toContain(`background:${BRAND.repoButton.background}`);
     expect(confirm).toContain(`border:1px solid ${BRAND.repoButton.border}`);
     expect(confirm).toContain(`fill="${BRAND.repoButton.text}"`);
-  });
-
-  it('每天附带的「今日机会」同时出现在 HTML 和纯文本，且在热榜之后', () => {
-    const rendered = renderDigestEmail({ ...BASE, opportunities: [opportunity()] });
-    expect(rendered.subject).toBe('Pulse · 为你精选 · 10-25');
-    expect(rendered.html).toContain('今日机会');
-    expect(rendered.html).toContain('GOOD FIRST');
-    expect(rendered.html).not.toContain('本周机会');
-    expect(rendered.html).toContain('acme/agent');
-    // issue 号从正文移到右侧独立列（像素网格），不能丢。
-    expect(rendered.html).toContain('#12');
-    expect(rendered.html).not.toContain('填坑：');
-    expect(rendered.text).not.toContain('填坑：');
-    // 第一行仓库描述，第二行 issue 问题；不再显示第一步。
-    expect(rendered.html.indexOf('智能体工具库')).toBeLessThan(
-      rendered.html.indexOf('Windows 下 CUDA 检测失败'),
-    );
-    expect(rendered.text.indexOf('智能体工具库')).toBeLessThan(
-      rendered.text.indexOf('Windows 下 CUDA 检测失败'),
-    );
-    expect(rendered.html).not.toContain('第一步');
-    expect(rendered.text).not.toContain('第一步');
-    expect(rendered.html).toContain('https://github.com/acme/agent/issues/12');
-    expect(rendered.text).toContain('今日机会');
-    expect(rendered.text).not.toContain('本周机会');
-    expect(rendered.text).toContain('https://github.com/acme/agent/issues/12');
-    expect(rendered.html.indexOf('owner/repo')).toBeLessThan(
-      rendered.html.indexOf('今日机会'),
-    );
-    expect(rendered.text.indexOf('owner/repo')).toBeLessThan(
-      rendered.text.indexOf('今日机会'),
-    );
   });
 });

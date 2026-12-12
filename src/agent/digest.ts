@@ -546,6 +546,8 @@ export async function buildDigestNewsFromSnapshot(
       summary: item.summary,
       short: item.short,
       cardDescription: item.cardDescription,
+      // 机会不是热榜条目，没有可比的当日增量：标题只留总星。
+      hideDelta: opportunityNames.has(item.fullName.toLowerCase()),
     })),
     { htmlUrlOf: linkOf },
   );

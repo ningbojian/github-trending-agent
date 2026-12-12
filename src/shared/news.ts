@@ -56,6 +56,11 @@ export interface NewsEntry {
    * 共用一个字段会把两者挤成同一句。
    */
   cardDescription?: string;
+  /**
+   * 机会卡不是热榜条目，没有可比的「今日增量」——标题只留总星。
+   * 热榜卡维持 `★总星 (+增量)` 的格式。
+   */
+  hideDelta?: boolean;
 }
 
 import type { NewsArticle } from './wecom-types.js';
@@ -122,7 +127,8 @@ function clipToBytes(text: string, maxBytes: number): string {
 function titleHead(index: number, entry: NewsEntry, hot: boolean, peerNames: readonly string[]): string {
   const marker = hot ? '🔥 ' : entry.isNew ? '🆕 ' : '';
   const shown = displayRepoName(entry.fullName, peerNames);
-  return `${marker}${index + 1}. ${shown} ★${shortStars(entry.stars)} (+${entry.starsDelta})`;
+  const delta = entry.hideDelta ? '' : ` (+${entry.starsDelta})`;
+  return `${marker}${index + 1}. ${shown} ★${shortStars(entry.stars)}${delta}`;
 }
 
 /**

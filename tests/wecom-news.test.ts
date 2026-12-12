@@ -167,5 +167,13 @@ describe('news 卡片标题', () => {
     )[0].title;
     expect(title).toBe('1. ruff ★41.2k (+320)');
   });
+
+  it('机会卡没有当日增量：标题只留总星，不写 (+0)', () => {
+    const [article] = buildNewsArticles([
+      entry({ hideDelta: true, starsDelta: 0 }),
+    ]);
+    expect(article.title).toBe('1. ruff ★41.2k｜极快 Python linter');
+    expect(article.title).not.toContain('(+0)');
+  });
 });
 

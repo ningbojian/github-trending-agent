@@ -1027,6 +1027,9 @@ describe('buildDigestNewsFromSnapshot — news 卡片', () => {
     // 整句 38 字放不进标题；拆开后标题只放理由，仓库描述回到 description。
     // 旧理由太笼统：按候选自己的信息重算，带上主题与星数
     expect(articles[0].title).toContain('｜同属「claude」方向 · 8k★');
+    // 机会不在当日热榜里，没有可比的增量：只留总星，不出现 (+0)
+    expect(articles[0].title).toContain('★7.7k｜');
+    expect(articles[0].title).not.toContain('(+0)');
     expect(articles[0].description).toBe(
       'Jetbrains Claude Code and Codex GUI Plugin',
     );

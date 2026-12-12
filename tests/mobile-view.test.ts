@@ -4,7 +4,7 @@ const hoisted = vi.hoisted(() => ({
   archives: [] as Array<{ date: string; candidates: Array<Record<string, unknown>> }>,
   sent: [] as Array<{ date: string; items: Array<Record<string, unknown>> }>,
   shuffleLeft: 3,
-  observation: null as null | { date: string; message: string; fresh: boolean },
+  observation: null as null | { date: string; message: string; messageEn?: string | null; fresh: boolean },
   reads: [] as Array<{
     source: 'hackernews' | 'lobsters';
     title: string;
@@ -89,8 +89,10 @@ vi.mock('../src/panel/growth', () => ({
     days: 3,
     level: 2,
     name: '小苗',
+    nameEn: 'Sprout',
     toNext: 1,
     nextName: '开花',
+    nextNameEn: 'Bloom',
     pct: 50,
   })),
 }));
@@ -99,9 +101,15 @@ vi.mock('../src/panel/mobile-data', () => ({
   favoriteNames: vi.fn(async () => new Set<string>()),
   mobileArchiveSummaries: vi.fn(async () => new Map<string, string>()),
   translateArchiveSummaries: vi.fn(async () => {}),
+  enrichSentDigests: vi.fn(
+    async (digests: Array<{ date: string; items: Array<Record<string, unknown>> }>) => ({
+      digests,
+      translate: [],
+    }),
+  ),
   mobileTrending: vi.fn(async () => ({
     items: [
-      { fullName: 'hot/repo', description: '热榜项目', stars: 100, starsDelta: 1200, isNew: true, htmlUrl: 'https://github.com/hot/repo', language: 'TypeScript' },
+      { fullName: 'hot/repo', description: '热榜项目', descriptionEn: 'A hot project', stars: 100, starsDelta: 1200, isNew: true, htmlUrl: 'https://github.com/hot/repo', language: 'TypeScript' },
     ],
     date: '2026-12-03',
     fresh: true,
@@ -109,20 +117,6 @@ vi.mock('../src/panel/mobile-data', () => ({
   mobileObservation: vi.fn(async () => hoisted.observation),
   mobileWeeklyReads: vi.fn(async () => hoisted.reads),
   mobileFeedback: vi.fn(async () => hoisted.feedback),
-  mobileFavorites: vi.fn(async () => ({
-    items: [
-      { fullName: 'fav/repo', description: '收藏项目', stars: 200, htmlUrl: 'https://github.com/fav/repo', language: 'Go' },
-    ],
-    total: 1,
-    page: 1,
-    pages: 1,
-  })),
-  enrichSentDigests: vi.fn(
-    async (digests: Array<{ date: string; items: Array<Record<string, unknown>> }>) => ({
-      digests,
-      translate: [],
-    }),
-  ),
   backfillFavoriteMeta: vi.fn(
     async (_names: string[], _token?: string) =>
       new Map<
@@ -130,6 +124,14 @@ vi.mock('../src/panel/mobile-data', () => ({
         { fullName: string; description: string | null; language: string | null; stars: number }
       >(),
   ),
+  mobileFavorites: vi.fn(async () => ({
+    items: [
+      { fullName: 'fav/repo', description: '收藏项目', descriptionEn: 'A saved project', stars: 200, htmlUrl: 'https://github.com/fav/repo', language: 'Go' },
+    ],
+    total: 1,
+    page: 1,
+    pages: 1,
+  })),
   mobileAccount: vi.fn(async () => ({
     active: true, digestCount: 5, opportunityCount: 3, pushTime: '09:00', intervalDays: 1, tracked: 3,
     trackedItems: [{ identifier: 'o/r', displayName: 'o/r' }],
@@ -240,8 +242,10 @@ describe('移动端面板', () => {
       days: 0,
       level: 1,
       name: '种子',
+      nameEn: 'Seed',
       toNext: 2,
       nextName: '小苗',
+      nextNameEn: 'Sprout',
       pct: 0,
     });
     const account = await renderMobilePanelAsync('u1', 'tok', 'account', 'https://ghtrending.cyou');
@@ -260,8 +264,149 @@ describe('移动端面板', () => {
     expect(mine[0]).toContain('navigator.canShare');
   });
 
-  it('分享卡片不再只有一个 Pulse：有说明、有公开图标', () => {
-    const html = renderMobilePanel('u1', 'tok', 'opportunity', '', 'https://ghtrending.cyou/');
+  it('语言开关与像素滚动条脚本语法合法', () => {
+    const html = renderMobilePanel('u1', 'tok', 'trending', '');
+    const scripts = html.match(/<script>[\s\S]*?<\/script>/g) ?? [];
+    const mine = scripts.filter((s) => s.includes('syncReadScroll'));
+    expect(mine.length).toBeGreaterThan(0);
+    for (const script of mine) {
+      expect(() => new Function(script.replace(/<\/?script>/g, ''))).not.toThrow();
+    }
+  });
+
+  it('全局中英切换：四 Tab 文案一起切，「我的」页左右按钮切语言', async () => {
+    hoisted.archives = [{ date: shanghaiToday(), candidates: [CAND] }];
+    const zh = renderMobilePanel('u1', 'tok', 'opportunity', '');
+    expect(zh).toContain('<html lang="zh-CN">');
+    expect(zh).toContain('>机会<');
+    expect(zh.match(/<a class="tab /g)?.length).toBe(4);
+    expect(zh).not.toContain('lang-tab');
+
+    const zhAccount = await renderMobilePanelAsync(
+      'u1',
+      'tok',
+      'account',
+      'https://ghtrending.cyou',
+    );
+    expect(zhAccount).toContain('tab=account&amp;lang=en');
+    expect(zhAccount).toContain('<span class="lang-choice on" aria-current="true">中文</span>');
+    expect(zhAccount).toContain('>语言<');
+
+    const en = await renderMobilePanelAsync(
+      'u1',
+      'tok',
+      'opportunity',
+      'https://ghtrending.cyou',
+      1,
+      'en',
+    );
+    expect(en).toContain('<html lang="en">');
+    expect(en.match(/<a class="tab /g)?.length).toBe(4);
+    expect(en).not.toContain('lang-tab');
+    expect(en).toContain('>For you<');
+    expect(en).toContain('>Trending<');
+    expect(en).toContain('>Saved<');
+    expect(en).toContain('>Me<');
+    expect(en).toContain('Daily Tarot');
+    expect(en).toContain('Flip card 2');
+    expect(en).toContain('Why:');
+    expect(en).toContain('AI / Agents');
+    expect(en).not.toContain('>今日塔罗<');
+    expect(en).not.toContain('推荐理由：');
+
+    const enAccount = await renderMobilePanelAsync(
+      'u1',
+      'tok',
+      'account',
+      'https://ghtrending.cyou',
+      1,
+      'en',
+    );
+    expect(enAccount).toContain('tab=account&amp;lang=zh');
+    expect(enAccount).toContain('<span class="lang-choice on" aria-current="true">EN</span>');
+    expect(enAccount).toContain('>Language<');
+  });
+
+  it('塔罗英文版：牌名、问题、宜忌都取英文库，且不夹中文', async () => {
+    hoisted.archives = [{ date: shanghaiToday(), candidates: [CAND] }];
+    const en = await renderMobilePanelAsync(
+      'u1',
+      'tok',
+      'opportunity',
+      'https://ghtrending.cyou',
+      1,
+      'en',
+    );
+    // 夹具第一张是 17 号星星、正位；中文问题里没有完整词槽值，按第一个英文值渲染。
+    expect(en).toContain('The Star');
+    expect(en).toContain('Upright');
+    expect(en).toContain('Did someone bring you food today without a thank-you?');
+    expect(en).toContain('Do · Say thanks now');
+    expect(en).toContain('Avoid · Take it for granted');
+    expect(en).not.toContain('补一句谢谢');
+    expect(en).not.toContain('理所当然');
+  });
+
+  it('热榜/收藏/我的三页英文文案与英文内容', async () => {
+    const trending = await renderMobilePanelAsync(
+      'u1',
+      'tok',
+      'trending',
+      'https://ghtrending.cyou',
+      1,
+      'en',
+    );
+    expect(trending).toContain('Today’s trending');
+    expect(trending).toContain('A hot project');
+    expect(trending).toContain('New today');
+    expect(trending).not.toContain('今天新上榜');
+    expect(trending).not.toContain('热榜项目');
+
+    const favorites = await renderMobilePanelAsync(
+      'u1',
+      'tok',
+      'favorites',
+      'https://ghtrending.cyou',
+      1,
+      'en',
+    );
+    expect(favorites).toContain('Saved · <span id="fav-total">1</span>');
+    expect(favorites).toContain('A saved project');
+    expect(favorites).not.toContain('收藏项目');
+
+    const account = await renderMobilePanelAsync(
+      'u1',
+      'tok',
+      'account',
+      'https://ghtrending.cyou',
+      1,
+      'en',
+    );
+    expect(account).toContain('My Pulse');
+    expect(account).toContain('3-day streak');
+    expect(account).toContain('1 day to Bloom');
+    expect(account).toContain('Daily 09:00 · 5 trending + 3 picks');
+    expect(account).toContain('Push settings');
+    expect(account).toContain('My taste');
+    expect(account).toContain('Tracked repos');
+    expect(account).toContain('AI model');
+    expect(account).toContain('Share with friends');
+    expect(account).not.toContain('我的 Pulse');
+  });
+
+  it('配置 AI Key 页英文版：推荐卡与表单一起切', () => {
+    const en = setKeyView('sk', 'tok', 'zhipu', 'en');
+    expect(en).toContain('<html lang="en">');
+    expect(en).toContain('Zhipu GLM');
+    expect(en).toContain('Free');
+    expect(en).toContain('Get a key →');
+    expect(en).toContain('Save and test');
+    expect(en).toContain('← Back to Me');
+    expect(en).not.toContain('智谱');
+    expect(en).not.toContain('保存并试连');
+  });
+
+  it('分享卡片不再只有一个 Pulse：有说明、有公开图标', () => {    const html = renderMobilePanel('u1', 'tok', 'opportunity', '', 'https://ghtrending.cyou/');
     expect(html).toContain('<title>Pulse · 我的简报</title>');
     expect(html).toContain('<meta name="description" content="每天从 GitHub 热榜');
     expect(html).toContain(
@@ -274,7 +419,7 @@ describe('移动端面板', () => {
 
   it('分享按钮写给朋友看，不把「我的简报」发出去', async () => {
     const html = await renderMobilePanelAsync('u1', 'tok', 'account', 'https://ghtrending.cyou');
-    expect(html).toContain("title:'Pulse · 每天一份中文 GitHub 热榜简报'");
+    expect(html).toContain('shareTitle:"Pulse · 每天一份中文 GitHub 热榜简报"');
     expect(html).not.toContain('title:document.title');
     // 朋友圈封面兜底：正文里放一张真实 <img>，指向函数输出的头像而不是 404 的 /docs/assets
     expect(html).toContain('class="share-buddy"');
@@ -526,14 +671,24 @@ describe('移动端面板', () => {
     ];
     const html = await renderMobilePanelAsync('u1', 'tok', 'trending', 'https://ghtrending.cyou');
     expect(html).toContain('本周值得读');
-    // 有中文就显示中文；链接仍去原文
+    // 全局语言只渲染一份：中文页不夹英文原文，英文页也不夹中文。
     expect(html).toContain('一种新的数据库');
     expect(html).toContain('团队从零写了一个存储引擎。');
     expect(html).not.toContain('A new kind of database');
+    expect(html).not.toContain('class="lang-toggle"');
     expect(html).toContain('href="https://example.com/db"');
     expect(html).toContain('href="https://news.ycombinator.com/item?id=1"');
     expect(html).toContain('HN · 342 分 · 128 评论');
     expect(html).toContain('target="_blank" rel="noopener noreferrer"');
+    // 只有一条时不出现滚动条
+    expect(html).not.toContain('class="read-scroll"');
+
+    const en = await renderMobilePanelAsync('u1', 'tok', 'trending', 'https://ghtrending.cyou', 1, 'en');
+    expect(en).toContain('Worth reading');
+    expect(en).toContain('A new kind of database');
+    expect(en).toContain('The team built a storage engine from scratch.');
+    expect(en).not.toContain('一种新的数据库');
+    expect(en).toContain('HN · 342 pts · 128 comments');
   });
 
   it('中文标题/摘要完整换行显示，不省略', async () => {
@@ -572,7 +727,12 @@ describe('移动端面板', () => {
     expect(html).toContain('.read-list{display:flex;');
     expect(html).toContain('.read-title{color:var(--ink);text-decoration:none;font-weight:600;white-space:normal;');
     expect(html).toContain('.read-abs{');
-    expect(html).toContain('左右滑动看更多');
+    // 像素滚动条替代「左右滑动看更多」文字；两条内容才出现
+    expect(html).toContain('class="read-scroll"');
+    expect(html).toContain('class="read-thumb"');
+    expect(html).toContain('.read-scroll.on{display:block;}');
+    expect(html).not.toContain('左右滑动看更多');
+    expect(html).not.toContain('.read-hint');
     expect(html).not.toContain('.read-main{flex:1;min-width:0;font-size:12px;color:var(--ink);text-decoration:none;white-space:nowrap');
   });
 
@@ -1066,4 +1226,5 @@ describe('移动端面板', () => {
     expect(html).toContain('class="tab on"');
     expect(html).not.toContain('evil<script>');
   });
+
 });

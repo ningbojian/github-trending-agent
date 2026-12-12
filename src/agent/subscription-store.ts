@@ -27,6 +27,8 @@ export interface SubscriptionPreferences {
   digestCount?: unknown;
   pushTime?: unknown;
   intervalDays?: unknown;
+  /** 界面语言 'zh' | 'en'；设备 Cookie 缺失时按它渲染（换设备也跟上）。 */
+  uiLang?: unknown;
   [key: string]: unknown;
 }
 

@@ -29,8 +29,12 @@ export interface MobileRepo {
   fullName: string;
   /** 中文摘要优先——用户是中文受众，英文原描述只作兜底。 */
   description: string | null;
+  /** 英文界面用：仓库原始描述（多是英文）；没有就不渲染描述行。 */
+  descriptionEn?: string | null;
   /** 公开页/面板详情用的两句推荐；缺省时回退 description。 */
   longDescription?: string;
+  /** 英文界面的两句推荐；通常等于原始描述。 */
+  longDescriptionEn?: string;
   /** 「适合谁」标签（不含「适合：」前缀）；缺省不渲染。 */
   fitFor?: string;
   stars: number;
@@ -59,7 +63,9 @@ function mapSnapshot(items: DigestSnapshotItem[]): MobileRepo[] {
     fullName: item.fullName,
     // summary 是整句中文摘要，short 是短版；都缺才回退英文 description
     description: item.summary ?? item.short ?? item.description,
+    descriptionEn: item.description,
     longDescription: item.long,
+    longDescriptionEn: item.description ?? undefined,
     fitFor: item.fit,
     stars: item.stars,
     starsDelta: item.starsDelta,
@@ -99,6 +105,8 @@ export interface MobileObservation {
   date: string;
   /** 渲染好的多行文本：第一行是标题，后面是编号判断。 */
   message: string;
+  /** 英文版；旧归档没有，英文界面不显示观察。 */
+  messageEn: string | null;
   /** 是否今天生成。false = 今天还没生成，给的是最近一期。 */
   fresh: boolean;
 }
@@ -126,9 +134,12 @@ export async function mobileObservation(
       .from(kvCache)
       .where(inArray(kvCache.key, keys));
     const found = rows
-      .map((row) => row.value as Partial<{ date: string; message: string | null }> | null)
+      .map(
+        (row) =>
+          row.value as Partial<{ date: string; message: string | null; messageEn: string | null }> | null,
+      )
       .filter(
-        (value): value is { date: string; message: string } =>
+        (value): value is { date: string; message: string; messageEn?: string | null } =>
           typeof value?.date === 'string' &&
           typeof value.message === 'string' &&
           value.message.trim() !== '',
@@ -136,7 +147,12 @@ export async function mobileObservation(
       .sort((a, b) => b.date.localeCompare(a.date));
     const latest = found[0];
     if (!latest) return null;
-    return { date: latest.date, message: latest.message, fresh: latest.date === today };
+    return {
+      date: latest.date,
+      message: latest.message,
+      messageEn: typeof latest.messageEn === 'string' ? latest.messageEn : null,
+      fresh: latest.date === today,
+    };
   } catch {
     // 观察是加分项：读不到就不显示，不让热榜页跟着挂
     return null;
@@ -408,6 +424,8 @@ export async function enrichSentDigests(
       const row = meta.get(key);
       const zhDesc = zh.get(key);
       const description = item.description ?? zhDesc ?? row?.description ?? null;
+      // 老存根没有英文原文：repos 行的原始描述就是英文，用它补上。
+      const descriptionEn = item.descriptionEn ?? row?.description ?? null;
       const stars = item.stars > 0 ? item.stars : (row?.stars ?? 0);
       const language = item.language ?? row?.language ?? null;
       if (
@@ -419,7 +437,7 @@ export async function enrichSentDigests(
         queued.add(key);
         translate.push({ fullName: item.fullName, description: row.description });
       }
-      return { ...item, description, stars, language };
+      return { ...item, description, descriptionEn, stars, language };
     }),
   }));
   // 一轮页面最多补 24 条：这是展示增强，别让一次打开触发几十次模型调用。
@@ -671,6 +689,8 @@ export async function mobileFavorites(
         language: repos.language,
       })
       .from(favorites)
+      // 仓库名大小写不敏感：favorites 可能存的是搜索/导入时的写法，
+      // repos 是 GitHub 规范名；直接 eq 会让同一仓库 join 不上、星数变 0。
       .leftJoin(repos, sql`lower(${repos.fullName}) = lower(${favorites.fullName})`)
       .where(eq(favorites.wecomUserid, userid))
       .orderBy(desc(favorites.createdAt))
@@ -685,11 +705,11 @@ export async function mobileFavorites(
         i.summary ?? i.short ?? i.description,
       ]),
     );
-    const zh = await readZhSummaries(rows.map((row) => row.fullName));
     // 今天榜单里出现过的仓库自带星数：join 没命中时先用它，少发一次外部请求。
     const starsFromSnapshot = new Map(
       (snapshot?.items ?? []).map((i) => [i.fullName.toLowerCase(), i.stars]),
     );
+    const zh = await readZhSummaries(rows.map((row) => row.fullName));
 
     return {
       items: rows.map((row) => {
@@ -697,6 +717,7 @@ export async function mobileFavorites(
         return {
           fullName: row.fullName,
           description: zhFromSnapshot.get(key) ?? zh.get(key) ?? row.description ?? null,
+          descriptionEn: row.description ?? null,
           stars: row.stars ?? starsFromSnapshot.get(key) ?? 0,
           htmlUrl: row.htmlUrl ?? `https://github.com/${row.fullName}`,
           language: row.language ?? null,

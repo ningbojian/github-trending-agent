@@ -107,3 +107,84 @@ export function associationRuleReason(input: AssociationReasonInput): string {
         ];
   return variants[reasonVariant(input.fullName, variants.length)]!;
 }
+
+/** 方向中文标签 → 英文；英文界面里理由不能夹中文方向名。 */
+const THEME_LABELS_EN: Record<string, string> = {
+  'AI / Agent': 'AI / Agents',
+  前端: 'Frontend',
+  后端: 'Backend',
+  数据库: 'Databases',
+  开发工具: 'Dev tools',
+  '图像 / 音视频': 'Image / Audio / Video',
+  '嵌入式 / IoT': 'Embedded / IoT',
+  安全: 'Security',
+  '数据 / 分析': 'Data / Analytics',
+  游戏: 'Games',
+  '系统 / 编译器': 'Systems / Compilers',
+  '量化 / 金融': 'Quant / Finance',
+  // 旧归档/测试里 matchedTheme 可能直接是方向 key，和中文标签同权。
+  agent: 'AI / Agents',
+  frontend: 'Frontend',
+  backend: 'Backend',
+  database: 'Databases',
+  devtools: 'Dev tools',
+  media: 'Image / Audio / Video',
+  embedded: 'Embedded / IoT',
+  security: 'Security',
+  data: 'Data / Analytics',
+  game: 'Games',
+  systems: 'Systems / Compilers',
+  quant: 'Quant / Finance',
+};
+
+/**
+ * 英文版「Why this is for you」：和中文版同一套事实，只换措辞。
+ * matchedTheme 可能是方向中文标签、话题或「共现」，认不出的原样保留。
+ */
+export function associationRuleReasonEn(input: AssociationReasonInput): string {
+  const rawTheme = input.matchedTheme.trim();
+  const theme = THEME_LABELS_EN[rawTheme] ?? rawTheme;
+  const seen = new Set<string>([rawTheme.toLowerCase()]);
+  const pick = (value: string): string => {
+    const text = value.trim();
+    const key = text.toLowerCase();
+    if (text === '' || seen.has(key)) return '';
+    seen.add(key);
+    return text;
+  };
+  const language = pick(input.language ?? '');
+  const topics = (input.topics ?? [])
+    .map((topic) => pick(topic))
+    .filter((topic) => topic !== '')
+    .slice(0, 2);
+  const detail = [language, topics.join(' / ')].filter((part) => part !== '').join(' · ');
+  const stars = input.stars ?? 0;
+  const starText =
+    stars >= 1000 ? `${Math.round(stars / 1000)}k★` : stars > 0 ? `${stars}★` : '';
+  const facts = detail !== '' ? detail : starText;
+  if (rawTheme === '共现') {
+    return facts === ''
+      ? 'Also appeared alongside projects you recently viewed'
+      : `Also appeared alongside projects you recently viewed · ${facts}`;
+  }
+  if (rawTheme === '') {
+    return facts === ''
+      ? 'Related to the areas you follow'
+      : `Related to the areas you follow · ${facts}`;
+  }
+  const variants =
+    facts === ''
+      ? [
+          `You follow “${theme}”`,
+          `In the “${theme}” space`,
+          `You’ve been watching “${theme}”`,
+          `Related to your interest in “${theme}”`,
+        ]
+      : [
+          `You follow “${theme}” · ${facts}`,
+          `In the “${theme}” space · ${facts}`,
+          `You’ve been watching “${theme}” · ${facts}`,
+          `Related to your interest in “${theme}” · ${facts}`,
+        ];
+  return variants[reasonVariant(input.fullName, variants.length)]!;
+}

@@ -11,11 +11,11 @@ const GROWTH_PREFIX = 'tarot:growth:v1:'; // 沿用塔罗时期的 key，已有�
 const GROWTH_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 
 export const GROWTH_STEPS = [
-  { at: 1, level: 1, name: '种子' },
-  { at: 2, level: 2, name: '小苗' },
-  { at: 4, level: 3, name: '开花' },
-  { at: 7, level: 4, name: '小树' },
-  { at: 12, level: 5, name: '结果' },
+  { at: 1, level: 1, name: '种子', nameEn: 'Seed' },
+  { at: 2, level: 2, name: '小苗', nameEn: 'Sprout' },
+  { at: 4, level: 3, name: '开花', nameEn: 'Bloom' },
+  { at: 7, level: 4, name: '小树', nameEn: 'Sapling' },
+  { at: 12, level: 5, name: '结果', nameEn: 'Fruition' },
 ] as const;
 
 export interface GrowthState {
@@ -23,9 +23,13 @@ export interface GrowthState {
   days: number;
   level: number;
   name: string;
+  /** 档位英文名；英文界面用。 */
+  nameEn: string;
   /** 距离下一档还差几天；满级为 0。 */
   toNext: number;
   nextName: string | null;
+  /** 下一档英文名；满级为 null。 */
+  nextNameEn: string | null;
   /** 当前档位内的进度 0–100。 */
   pct: number;
 }
@@ -52,8 +56,10 @@ export function growthStateOf(days: number): GrowthState {
     days: safe,
     level: current.level,
     name: current.name,
+    nameEn: current.nameEn,
     toNext: next === null ? 0 : next.at - safe,
     nextName: next?.name ?? null,
+    nextNameEn: next?.nameEn ?? null,
     pct,
   };
 }

@@ -6,9 +6,32 @@
  * 用 data URL）。保存只保留长按这一种；「直接分享」给支持文件分享的浏览器。
  * 中文字体只有客户端有，服务端 sharp 还得带字体文件，不值得。
  */
-export function tarotScript(token: string): string {
+export function tarotScript(token: string, lang: 'zh' | 'en' = 'zh'): string {
+  const L = (zh: string, en: string): string => (lang === 'en' ? en : zh);
   return `<script>
   (function(){
+    var EN=${lang === 'en' ? 'true' : 'false'};
+    var T={
+      busy:${JSON.stringify(L('正在生成分享图…', 'Generating image…'))},
+      save:${JSON.stringify(L('长按图片保存到手机，再发朋友圈', 'Long-press the image to save, then share'))},
+      fail:${JSON.stringify(L('生成失败，关掉再试一次', 'Failed — close and try again'))},
+      noShare:${JSON.stringify(L('这个浏览器不能直接分享，长按上面的图片保存即可', 'This browser can’t share directly — long-press the image to save'))},
+      shareTitle:${JSON.stringify(L('今日塔罗', 'Daily Tarot'))},
+      shareText:${JSON.stringify(L('这张牌，发出去', 'Send this card'))},
+      qrTitle:${JSON.stringify(L('扫码抽你的今天', 'Scan for your daily draw'))},
+      qrSub:${JSON.stringify(L('每天三张 · 22 张大阿卡纳', 'Three a day · 22 major arcana'))},
+      qrBrand:${JSON.stringify(L('PULSE · 每日塔罗', 'PULSE · DAILY TAROT'))},
+      tarotLabel:${JSON.stringify(L('每日塔罗 · TAROT', 'DAILY TAROT'))},
+      question:${JSON.stringify(L('今天想问你', 'TODAY’S QUESTION'))},
+      doLabel:${JSON.stringify(L('宜', 'DO'))},
+      avoidLabel:${JSON.stringify(L('忌', 'AVOID'))},
+      footer:${JSON.stringify(
+        L(
+          'Pulse · 每天一份中文 GitHub 简报，还有一副塔罗',
+          'Pulse · a daily GitHub digest, with a tarot deck',
+        ),
+      )}
+    };
     var box=document.getElementById('tarot');
     if(!box) return;
     var reads=box.querySelector('.tarot-reads');
@@ -37,7 +60,7 @@ export function tarotScript(token: string): string {
     }
     function shareSvg(d){
       var W=720,H=1280;
-      var qLines=wrap(d.question,18);
+      var qLines=wrap(d.question,EN?24:18);
       var question=qLines.slice(0,3);
       if(qLines.length>3) question[2]=question[2].slice(0,17)+'…';
       var now=new Date();
@@ -75,9 +98,9 @@ export function tarotScript(token: string): string {
           +'<rect x="'+(qx-3)+'" y="'+(qy-3)+'" width="'+(qrW+6)+'" height="'+(qrW+6)+'" fill="none" stroke="#1a1c2c" stroke-width="1"/>'
           +'<g transform="translate('+qx+' '+qy+') scale('+scale+')"><path d="'+data.getAttribute('data-qr-path')+'" fill="#1a1c2c"/></g>'
           +'<line x1="290" y1="1048" x2="290" y2="1140" stroke="#D9A441" stroke-width="1" opacity="0.6"/>'
-          +'<text x="308" y="1074" font-size="21" fill="#1a1c2c" font-family="PingFang SC,Microsoft YaHei,sans-serif">扫码抽你的今天</text>'
-          +'<text x="308" y="1102" font-size="14" letter-spacing="1" fill="#7A4A16" font-family="PingFang SC,Microsoft YaHei,sans-serif">每天三张 · 22 张大阿卡纳</text>'
-          +'<text x="308" y="1128" font-size="11" letter-spacing="3" fill="#B8862F" font-family="PingFang SC,Microsoft YaHei,sans-serif">PULSE · 每日塔罗</text>';
+          +'<text x="308" y="1074" font-size="21" fill="#1a1c2c" font-family="PingFang SC,Microsoft YaHei,sans-serif">'+esc(T.qrTitle)+'</text>'
+          +'<text x="308" y="1102" font-size="14" letter-spacing="1" fill="#7A4A16" font-family="PingFang SC,Microsoft YaHei,sans-serif">'+esc(T.qrSub)+'</text>'
+          +'<text x="308" y="1128" font-size="11" letter-spacing="3" fill="#B8862F" font-family="PingFang SC,Microsoft YaHei,sans-serif">'+esc(T.qrBrand)+'</text>';
       }
       var art=d.art||'';
       var artG='<g transform="translate(228 248) scale(16.5)">'
@@ -113,7 +136,7 @@ export function tarotScript(token: string): string {
         +star(34,650,6,'#8E7CC3')+star(686,742,6,'#8E7CC3')
         +star(38,1120,8,'#D9A441')+star(682,1090,7,'#D9A441')
         +'<text x="360" y="58" text-anchor="middle" font-size="20" letter-spacing="9" fill="url(#gold)" font-family="Georgia,serif">PULSE</text>'
-        +'<text x="360" y="86" text-anchor="middle" font-size="12" letter-spacing="6" fill="#8E8AA0" font-family="PingFang SC,Microsoft YaHei,sans-serif">每日塔罗 · TAROT</text>'
+        +'<text x="360" y="86" text-anchor="middle" font-size="12" letter-spacing="6" fill="#8E8AA0" font-family="PingFang SC,Microsoft YaHei,sans-serif">'+esc(T.tarotLabel)+'</text>'
         +'<text x="650" y="66" text-anchor="end" font-size="16" fill="#B9B2C8" font-family="Georgia,serif">'+(now.getMonth()+1)+'/'+now.getDate()+'</text>'
         +'<line x1="272" y1="104" x2="342" y2="104" stroke="#3A3F5C" stroke-width="1"/>'
         +'<line x1="378" y1="104" x2="448" y2="104" stroke="#3A3F5C" stroke-width="1"/>'
@@ -150,18 +173,18 @@ export function tarotScript(token: string): string {
         +'<line x1="276" y1="752" x2="342" y2="752" stroke="#B8862F" stroke-width="1"/>'
         +'<line x1="378" y1="752" x2="444" y2="752" stroke="#B8862F" stroke-width="1"/>'
         +diamond(360,752,4,'#D9A441')
-        +'<text x="360" y="790" text-anchor="middle" font-size="18" letter-spacing="4" fill="#8a6d1f" font-family="PingFang SC,Microsoft YaHei,sans-serif">今天想问你</text>'
+        +'<text x="360" y="790" text-anchor="middle" font-size="18" letter-spacing="4" fill="#8a6d1f" font-family="PingFang SC,Microsoft YaHei,sans-serif">'+esc(T.question)+'</text>'
         +'<line x1="300" y1="804" x2="420" y2="804" stroke="#D9A441" stroke-width="1"/>'
         +question.map(function(line,i){return '<text x="360" y="'+(842+i*42)+'" text-anchor="middle" font-size="27" font-weight="600" fill="#1a1c2c" font-family="Songti SC,STSong,SimSun,serif">'+esc(line)+'</text>';}).join('')
-        +slip(70,'宜',d.good,'#2F5D2F','#F3F8E8')
-        +slip(390,'忌',d.bad,'#7A2E2A','#FBE9E7')
+        +slip(70,T.doLabel,d.good,'#2F5D2F','#F3F8E8')
+        +slip(390,T.avoidLabel,d.bad,'#7A2E2A','#FBE9E7')
         +'<line x1="276" y1="1024" x2="342" y2="1024" stroke="#B8862F" stroke-width="1"/>'
         +'<line x1="378" y1="1024" x2="444" y2="1024" stroke="#B8862F" stroke-width="1"/>'
         +diamond(360,1024,4,'#D9A441')
         +qr
         +'<path d="M330 1196 H390" stroke="#3A3F5C" stroke-width="1"/>'
         +diamond(360,1196,3,'#D9A441')
-        +'<text x="360" y="1230" text-anchor="middle" font-size="15" letter-spacing="1" fill="#8E8AA0" font-family="PingFang SC,Microsoft YaHei,sans-serif">Pulse · 每天一份中文 GitHub 简报，还有一副塔罗</text>'
+        +'<text x="360" y="1230" text-anchor="middle" font-size="15" letter-spacing="1" fill="#8E8AA0" font-family="PingFang SC,Microsoft YaHei,sans-serif">'+esc(T.footer)+'</text>'
         +'</svg>';
     }
     function renderShare(d,cb){
@@ -199,18 +222,18 @@ export function tarotScript(token: string): string {
       showSheet();
       if(current&&current.key===d.name+d.orient){
         sheetImg.src=current.dataUrl;
-        tip.textContent='长按图片保存到手机，再发朋友圈';
+        tip.textContent=T.save;
         setBusy(false);
         return;
       }
       setBusy(true);
-      tip.textContent='正在生成分享图…';
+      tip.textContent=T.busy;
       renderShare(d,function(result){
-        if(!result){ tip.textContent='生成失败，关掉再试一次'; return; }
+        if(!result){ tip.textContent=T.fail; return; }
         current={key:d.name+d.orient,blob:result.blob,dataUrl:result.dataUrl,
           name:'pulse-tarot-'+new Date().toISOString().slice(0,10)+'.png'};
         sheetImg.src=current.dataUrl;
-        tip.textContent='长按图片保存到手机，再发朋友圈';
+        tip.textContent=T.save;
         setBusy(false);
       });
     }
@@ -219,10 +242,10 @@ export function tarotScript(token: string): string {
       var file=null;
       try{ file=new File([current.blob],current.name,{type:'image/png'}); }catch(e){}
       if(file&&navigator.canShare&&navigator.canShare({files:[file]})){
-        navigator.share({files:[file],title:'今日塔罗'}).catch(function(){});
+        navigator.share({files:[file],title:T.shareTitle}).catch(function(){});
         return;
       }
-      tip.textContent='这个浏览器不能直接分享，长按上面的图片保存即可';
+      tip.textContent=T.noShare;
     }
     if(shareBtn) shareBtn.addEventListener('click',shareCurrent);
     if(sheet){

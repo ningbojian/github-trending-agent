@@ -598,6 +598,8 @@ export async function buildDigestNewsFromSnapshot(
     entries: selected.map((item) => ({
       fullName: item.fullName,
       description: item.summary ?? item.cardDescription ?? item.description,
+      // 往期英文界面用仓库原文；快照里那份最接近 GitHub 原描述。
+      descriptionEn: byName.get(item.fullName)?.description ?? item.description,
       stars: item.stars,
       htmlUrl: byName.get(item.fullName)?.htmlUrl ?? `https://github.com/${item.fullName}`,
       language: item.language,

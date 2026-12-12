@@ -76,8 +76,10 @@ const growthMock = vi.hoisted(() => {
     days: 4,
     level: 3,
     name: '开花',
+    nameEn: 'Bloom',
     toNext: 3,
     nextName: '小树',
+    nextNameEn: 'Sapling',
     pct: 0,
   };
   return {
@@ -200,6 +202,8 @@ const userLlmMock = vi.hoisted(() => ({
 }));
 vi.mock('../src/agent/user-llm', () => ({
   clearUserLlm: userLlmMock.clearUserLlm,
+  // 面板动作测试不碰真实 Key；「我的」页渲染时按未配置处理。
+  loadUserLlm: async () => null,
 }));
 
 // 短缓存单独测（tests/panel-cache.test.ts）；面板行为测试里一律当未命中。
@@ -234,7 +238,11 @@ import { signPanelToken } from '../src/panel/token';
 import { decideTextRoute } from '../src/wecom/route-decision';
 
 function response() {
-  const state: { status: number; body: string; headers: Record<string, string> } = {
+  const state: {
+    status: number;
+    body: string;
+    headers: Record<string, string | string[]>;
+  } = {
     status: 0,
     body: '',
     headers: {},
@@ -244,7 +252,7 @@ function response() {
       state.status = code;
       return res;
     },
-    setHeader(name: string, value: string) {
+    setHeader(name: string, value: string | string[]) {
       state.headers[name] = value;
       return res;
     },
@@ -383,6 +391,41 @@ describe('api/panel 安全边界', () => {
     await handler({ method: 'GET', query: { t: token(), view: 'mobile' } }, res);
     expect(state.headers['set-cookie']).toContain('pulse_panel=');
     expect(state.headers['set-cookie']).toContain('Max-Age=7776000');
+  });
+
+  it('?lang=en：写设备 Cookie + 订阅偏好，并按英文渲染', async () => {
+    const { state, res } = response();
+    await handler(
+      { method: 'GET', query: { t: token(), view: 'mobile', tab: 'account', lang: 'en' } },
+      res,
+    );
+    expect(state.status).toBe(200);
+    expect(state.body).toContain('<html lang="en">');
+    expect(state.body).toContain('My Pulse');
+    const cookies = state.headers['set-cookie'];
+    expect(Array.isArray(cookies)).toBe(true);
+    expect(cookies).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('pulse_panel='),
+        expect.stringContaining('pulse_lang=en'),
+      ]),
+    );
+    expect(prefsMock.mergePreferences).toHaveBeenCalledWith('alice', { uiLang: 'en' });
+  });
+
+  it('设备 Cookie 是英文时，普通打开也按英文渲染', async () => {
+    const { state, res } = response();
+    await handler(
+      {
+        method: 'GET',
+        query: { t: token(), view: 'mobile', tab: 'account' },
+        headers: { cookie: 'pulse_lang=en' },
+      },
+      res,
+    );
+    expect(state.body).toContain('<html lang="en">');
+    expect(state.body).toContain('My Pulse');
+    expect(prefsMock.mergePreferences).not.toHaveBeenCalled();
   });
 
   it('配图端点没签名 → 403，不当公开图片代理', async () => {

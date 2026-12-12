@@ -33,6 +33,7 @@ function digest(fullName: string): SentDigest {
       {
         fullName,
         description: null,
+        descriptionEn: null,
         stars: 0,
         htmlUrl: `https://github.com/${fullName}`,
         language: null,
@@ -88,6 +89,7 @@ describe('往期简报补简介', () => {
         {
           fullName: 'new/repo',
           description: '推送时的中文简介',
+          descriptionEn: 'Push-time English desc',
           stars: 42,
           htmlUrl: 'https://github.com/new/repo',
           language: 'Go',

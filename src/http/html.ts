@@ -9,7 +9,8 @@ import { BRAND, BRAND_FAVICON, BRAND_ICON_SVG, GITHUB_MARK_SVG } from '../brand.
 /** Vercel res 的最小形态（不引入 @vercel/node 依赖）。 */
 export interface HtmlResponse {
   status(code: number): HtmlResponse;
-  setHeader(name: string, value: string): HtmlResponse | void;
+  /** 数组用于一次写多条 Set-Cookie（面板语言 + 设备会话）。 */
+  setHeader(name: string, value: string | string[]): HtmlResponse | void;
   send(body: string | Buffer): unknown;
 }
 

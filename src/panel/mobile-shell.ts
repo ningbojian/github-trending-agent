@@ -1,6 +1,7 @@
 import { GHCAT_CSS } from './github-cat.js';
 import { escapeHtml } from '../http/html.js';
 import { shareMetaTags, type ShareMeta } from './share-meta.js';
+import { htmlLang, type UiLang } from './lang.js';
 
 /**
  * H5 外壳：一份 CSS + 一个文档模板，四个 Tab 与「设置模型」这类附属页共用。
@@ -12,7 +13,7 @@ import { shareMetaTags, type ShareMeta } from './share-meta.js';
 export const MOBILE_CSS = `
   :root{color-scheme:light;--page:#FAFAF9;--card:#fff;--ink:#1a1c2c;--muted:#6b6b78;--red:#c0392b;--blue:#2563eb;--green:#3f7d3f;}
   *{box-sizing:border-box;}
-  body{margin:0;background:#e4e4e2;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);line-height:1.7;}
+  body{margin:0;background:#e4e4e2;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);line-height:1.7;}
   .wrap{max-width:420px;margin:0 auto;background:var(--page);border-left:3px solid var(--ink);border-right:3px solid var(--ink);min-height:100vh;padding-bottom:64px;}
   /* 底部工具栏（星露谷式格子槽位）：硬边框 + 偏移阴影，选中格凸起点亮，未选中凹陷 */
   .tabs{display:flex;gap:6px;padding:7px 8px 9px;border-top:3px solid var(--ink);background:#dcd8cf;position:fixed;bottom:0;left:50%;transform:translateX(-50%);width:100%;max-width:420px;z-index:20;}
@@ -150,9 +151,14 @@ export const MOBILE_CSS = `
   .start .daylabel{margin:12px 0 6px;}
   /* 本周值得读：横向卡片，左右滑；标题/摘要完整换行，不截断 */
   .reads-block{margin:2px 0 14px;}
+  .read-head{display:flex;align-items:center;gap:8px;margin:14px 12px 8px;
+    font-size:12px;font-weight:600;color:var(--muted);}
+  .start .read-head{margin:12px 0 6px;}
+  .read-head .rl{flex:1;height:2px;background:#e5e5e5;}
   .read-list{display:flex;gap:8px;padding:2px 12px 10px;overflow-x:auto;scroll-snap-type:x mandatory;
-    -webkit-overflow-scrolling:touch;scrollbar-width:none;}
+    scroll-padding:0 12px;-webkit-overflow-scrolling:touch;scrollbar-width:none;}
   .read-list::-webkit-scrollbar{display:none;}
+  .read-list.dragging{scroll-snap-type:none;}
   .read-row{flex:0 0 min(78%,280px);display:flex;flex-direction:column;justify-content:space-between;gap:6px;
     padding:8px;background:#fff;border:2px solid var(--ink);box-shadow:3px 3px 0 var(--ink);scroll-snap-align:start;}
   .read-main{min-width:0;font-size:12px;line-height:1.5;}
@@ -161,7 +167,12 @@ export const MOBILE_CSS = `
   .read-src{flex:none;font-size:10px;color:var(--muted);white-space:nowrap;}
   .read-abs{font-size:11px;line-height:1.45;color:var(--muted);margin-top:2px;white-space:normal;overflow-wrap:anywhere;}
   .read-talk{font-size:10px;color:var(--muted);text-decoration:none;}
-  .read-hint{font-size:10px;color:var(--muted);text-align:right;padding:0 12px;margin-top:-4px;}
+  /* 像素滚动条：替代原来那行提示文字，只在内容真的溢出时显示（JS 加 .on） */
+  .read-scroll{display:none;position:relative;height:12px;margin:0 12px 12px;
+    border:2px solid var(--ink);background:#fff;box-shadow:2px 2px 0 var(--ink);
+    overflow:hidden;touch-action:none;}
+  .read-scroll.on{display:block;}
+  .read-thumb{position:absolute;top:0;bottom:0;left:0;width:30%;background:var(--ink);}
   /* 换一批 */
   .shuffle-btn{display:block;width:calc(100% - 24px);margin:0 12px 6px;padding:10px;background:#fff;color:var(--ink);
     border:2px solid var(--ink);box-shadow:3px 3px 0 var(--ink);font:600 12px/1.4 inherit;font-family:inherit;cursor:pointer;}
@@ -222,6 +233,11 @@ export const MOBILE_CSS = `
   .info .taste-btn:active{transform:translate(2px,2px);box-shadow:none;}
   .info .taste-btn.danger{color:#c0392b;border-color:#c0392b;box-shadow:2px 2px 0 #c0392b;}
   .info .taste-btn.danger.armed{background:#c0392b;color:#fff;}
+  /* 语言切换：分段按钮，当前语言反色；在「我的」里改，不占底部 Tab */
+  .lang-switch{display:inline-flex;border:2px solid var(--ink);background:#fff;box-shadow:2px 2px 0 var(--ink);}
+  .lang-choice{padding:4px 12px;font-size:12px;font-weight:600;line-height:1.4;color:var(--ink);text-decoration:none;}
+  .lang-choice + .lang-choice{border-left:2px solid var(--ink);}
+  .lang-choice.on{background:var(--ink);color:#fff;}
   .hint{font-size:12px;color:var(--muted);}
   .toast{position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:30;padding:9px 14px;border:2px solid var(--ink);font-size:12px;box-shadow:3px 3px 0 var(--ink);}
   /* 数量快选：推送条数 3 / 5 / 8，点一下填进输入框。
@@ -248,27 +264,32 @@ export const MOBILE_CSS = `
   .notice{margin:12px;padding:16px;background:#fff;border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);font-size:13px;}
   .notice h1{font-size:15px;margin:0 0 8px;}
   /* 今日塔罗：机会页顶部一块，压到约 290px，下面的机会列表仍是主角。
-     牌背是服务端拼的像素 SVG；翻开后同一张卡换成奶白牌面。 */
+     牌背是服务端拼的像素 SVG；翻开后是一幅画加两个小标签：
+     数字在顶、牌名在底，画直接落在纸面上，不再套内框、角钉和另一套金色。 */
   .tarot-box{margin:12px 12px 0;background:#fff;border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:10px 10px 8px;}
   .tarot-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px;}
   .tarot-title{font-size:13px;font-weight:600;}
   .tarot-sub{font-size:10px;color:var(--muted);}
-  .tarot-row{display:flex;justify-content:center;gap:10px;}
-  .tc{width:66px;height:99px;padding:0;position:relative;border:2px solid var(--ink);background:#F2C94C;
+  .tarot-row{display:flex;justify-content:center;gap:12px;}
+  .tc{width:78px;height:130px;padding:0;position:relative;border:2px solid var(--ink);background:#F2C94C;
     box-shadow:3px 3px 0 var(--ink);cursor:pointer;font-family:inherit;-webkit-tap-highlight-color:transparent;}
   .tc:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink);}
   .tc:disabled{opacity:.75;}
-  .tc-back,.tc-face{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;}
+  .tc-back,.tc-face{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;}
   .tc-back svg{display:block;width:100%;height:100%;}
-  .tc-face{display:none;background:#FFF3CC;color:#7A4A16;padding:4px;}
+  .tc-face{display:none;background:#FFFDF4;color:var(--ink);padding:6px 5px;justify-content:flex-start;}
   .tc.on .tc-back{display:none;}
   .tc.on .tc-face{display:flex;}
-  .tc-art{display:block;line-height:0;margin-bottom:1px;}
-  .tc-art svg{display:block;width:38px;height:38px;image-rendering:pixelated;}
-  .tc-art.rev{transform:rotate(180deg);}
-  .tc-num{font-style:normal;font-family:Georgia,serif;font-size:11px;color:#8a6d1f;}
-  .tc-name{font-size:15px;line-height:1.15;font-weight:700;}
-  .tc-orient{font-style:normal;font-size:9px;color:#8a6d1f;}
+  /* 64px = 16 格 × 4px，像素点落在整数位；画不描边，直接坐在牌面的纸上 */
+  .tc-art{display:block;line-height:0;}
+  .tc-art svg{display:block;width:64px;height:64px;image-rendering:pixelated;}
+  /* 反向牌只转画，不转数字和牌名 */
+  .tc-art.rev svg{transform:rotate(180deg);}
+  .tc-num{font-style:normal;font-family:Georgia,serif;font-size:9px;line-height:1;letter-spacing:.16em;
+    color:#8A6A2F;margin-bottom:4px;}
+  .tc-name{font-family:Georgia,"Songti SC","Noto Serif SC",SimSun,serif;font-size:14px;line-height:1.15;
+    font-weight:600;margin-top:auto;}
+  .tc-orient{font-style:normal;font-size:9px;line-height:1;color:#7A5A1F;margin-top:2px;}
   .tarot-read{display:none;border-top:1px dashed #ddd;margin-top:9px;padding-top:8px;}
   .tarot-read.on{display:block;}
   .tr-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;}
@@ -320,6 +341,8 @@ export const MOBILE_CSS = `
 export interface MobileDocumentOptions {
   title?: string;
   body: string;
+  /** 界面语言；只影响 `<html lang>`，文案由调用方自己选。 */
+  lang?: UiLang;
   /** 追加在基础 CSS 之后。 */
   css?: string;
   /** 追加在文档末尾的脚本（shell 本身不带任何脚本）。 */
@@ -336,7 +359,7 @@ export function mobileDocument(options: MobileDocumentOptions): string {
   const back = options.back
     ? `<a class="backlink" href="${escapeHtml(options.back.href)}">${escapeHtml(options.back.label)}</a>`
     : '';
-  return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+  return `<!DOCTYPE html><html lang="${htmlLang(options.lang ?? 'zh')}"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>${escapeHtml(title)}</title>
     ${shareMetaTags(options.share)}<style>${MOBILE_CSS}${options.css ?? ''}</style></head>

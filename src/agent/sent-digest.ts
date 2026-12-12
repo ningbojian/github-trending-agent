@@ -19,6 +19,8 @@ export interface SentDigestItem {
   fullName: string;
   /** 当时推送用的那句中文摘要，截到 120 字——存根不是正文，别占地方。 */
   description: string | null;
+  /** 仓库原始（通常英文）描述；英文界面显示它。老记录没有，读出来是 null。 */
+  descriptionEn: string | null;
   stars: number;
   htmlUrl: string;
   language: string | null;
@@ -41,6 +43,7 @@ function sentKey(userid: string, date: string): string {
 function toItem(entry: {
   fullName: string;
   description?: string | null;
+  descriptionEn?: string | null;
   stars?: number;
   htmlUrl?: string;
   language?: string | null;
@@ -48,6 +51,7 @@ function toItem(entry: {
   return {
     fullName: entry.fullName,
     description: entry.description ? entry.description.slice(0, 120) : null,
+    descriptionEn: entry.descriptionEn ? entry.descriptionEn.slice(0, 240) : null,
     stars: typeof entry.stars === 'number' ? entry.stars : 0,
     htmlUrl: entry.htmlUrl ?? `https://github.com/${entry.fullName}`,
     language: entry.language ?? null,
@@ -63,6 +67,7 @@ export async function recordSentDigest(
   entries: Array<{
     fullName: string;
     description?: string | null;
+    descriptionEn?: string | null;
     stars?: number;
     htmlUrl?: string;
     language?: string | null;
@@ -134,6 +139,7 @@ export async function readSentDigests(
         .map((v) => ({
           fullName: v.fullName,
           description: typeof v.description === 'string' ? v.description : null,
+          descriptionEn: typeof v.descriptionEn === 'string' ? v.descriptionEn : null,
           stars: typeof v.stars === 'number' ? v.stars : 0,
           htmlUrl: typeof v.htmlUrl === 'string' ? v.htmlUrl : `https://github.com/${v.fullName}`,
           language: typeof v.language === 'string' ? v.language : null,

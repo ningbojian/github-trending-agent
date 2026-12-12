@@ -68,6 +68,8 @@ export interface ObservationCandidate {
 export interface ObservationLine {
   kind: ObservationKind;
   claim: string;
+  /** 英文版同一句观察；旧缓存没有，英文界面就略过这一条。 */
+  claimEn?: string;
   evidence: string[];
   signature: string;
   theme?: string;
@@ -101,6 +103,8 @@ export interface DailyObservations {
   lines: ObservationLine[];
   /** null = 当天不发。 */
   message: string | null;
+  /** 英文版；旧缓存没有生成，英文界面不显示观察。 */
+  messageEn: string | null;
   /** 生成诊断（原始输出与丢弃原因），只进缓存供调参，不发给用户。 */
   debug?: unknown;
 }
@@ -511,7 +515,8 @@ export function buildObservationPrompt(
     '4. 不要用「可能 / 也许 / 值得关注」这类空话，不要 emoji、不要链接；',
     '5. 每条对应一个候选编号；',
     '6. 多源条目最多用一条，优先与仓库事实合并叙述；',
-    '7. 以 JSON 输出：{"observations":[{"candidate":1,"claim":"一句话"}]}。',
+    '7. 每条同时给英文版 claimEn，意思与 claim 完全相同，不超过 160 个字符；',
+    '8. 以 JSON 输出：{"observations":[{"candidate":1,"claim":"一句话","claimEn":"one sentence"}]}。',
     '',
     '示例风格（不是今天的事实）：设计工具集中上榜：ruff 与 hallmark 同时在解决「AI 生成的页面一眼假」的问题。',
     '',
@@ -572,7 +577,7 @@ export function validateObservationOutput(
       diagnostics.invalidCandidate += 1;
       continue;
     }
-    const record = item as { candidate?: unknown; claim?: unknown };
+    const record = item as { candidate?: unknown; claim?: unknown; claimEn?: unknown };
     const index = typeof record.candidate === 'number' ? record.candidate - 1 : -1;
     const candidate = candidates[index];
     if (candidate === undefined) {
@@ -627,10 +632,15 @@ export function validateObservationOutput(
       sourceShiftLines += 1;
     }
     seen.add(candidate.signature);
+    const claimEn =
+      typeof record.claimEn === 'string'
+        ? Array.from(record.claimEn.trim()).slice(0, 160).join('')
+        : '';
     lines.push({
       kind: candidate.kind,
       signature: candidate.signature,
       claim,
+      ...(claimEn !== '' ? { claimEn } : {}),
       evidence: candidate.evidence,
       ...(candidate.theme !== undefined ? { theme: candidate.theme } : {}),
     });
@@ -666,19 +676,24 @@ export function passesNoveltyGate(
 export function renderObservationMessage(
   lines: ObservationLine[],
   date: string,
+  lang: 'zh' | 'en' = 'zh',
 ): string | null {
-  if (lines.length < OBSERVATION_MIN_LINES) return null;
+  // 英文版只收有 claimEn 的行：旧缓存没生成英文，宁可不显示也不夹中文。
+  const usable =
+    lang === 'en' ? lines.filter((line) => (line.claimEn ?? '').trim() !== '') : lines;
+  if (usable.length < OBSERVATION_MIN_LINES) return null;
 
-  const header = `今日观察（${date.slice(5)}）`;
+  const header = lang === 'en' ? `Today’s read (${date.slice(5)})` : `今日观察（${date.slice(5)}）`;
   const rendered: string[] = [];
-  for (const [index, line] of lines.entries()) {
+  for (const [index, line] of usable.entries()) {
+    const claim = lang === 'en' ? line.claimEn!.trim() : line.claim;
     const mentions = line.evidence.some((name) => {
-      if (line.claim.includes(name)) return true;
+      if (claim.includes(name)) return true;
       const shortName = name.split('/')[1];
-      return shortName !== undefined && shortName !== '' && line.claim.includes(shortName);
+      return shortName !== undefined && shortName !== '' && claim.includes(shortName);
     });
     const anchor = !mentions && line.evidence[0] ? `｜${line.evidence[0]}` : '';
-    rendered.push(`${index + 1}. ${line.claim}${anchor}`);
+    rendered.push(`${index + 1}. ${claim}${anchor}`);
   }
 
   while (rendered.length >= OBSERVATION_MIN_LINES) {
@@ -788,7 +803,9 @@ interface StoredObservations extends DailyObservations {
 }
 
 const observationSchema = z.object({
-  observations: z.array(z.object({ candidate: z.number(), claim: z.string() })),
+  observations: z.array(
+    z.object({ candidate: z.number(), claim: z.string(), claimEn: z.string().optional() }),
+  ),
 });
 
 /** `YYYY-MM-DD` 前推 n 天（按 UTC 日期算；纯日期没有夏令时问题）。 */
@@ -924,6 +941,7 @@ export async function readDailyObservations(
       dataDate: cached.dataDate ?? null,
       lines: cached.lines,
       message: cached.message,
+      messageEn: cached.messageEn ?? null,
     };
   } catch (err) {
     console.warn('readDailyObservations failed:', err);
@@ -1026,6 +1044,7 @@ export async function getDailyObservations(
     dataDate,
     lines,
     message: renderObservationMessage(lines, date),
+    messageEn: renderObservationMessage(lines, date, 'en'),
     debug,
   };
   try {
@@ -1062,7 +1081,13 @@ async function writeArchive(
     .insert(kvCache)
     .values({
       key: `${ARCHIVE_PREFIX}${result.date}`,
-      value: { date: result.date, dataDate: result.dataDate, message: result.message, items },
+      value: {
+        date: result.date,
+        dataDate: result.dataDate,
+        message: result.message,
+        messageEn: result.messageEn,
+        items,
+      },
       expiresAt,
     })
     .onConflictDoUpdate({

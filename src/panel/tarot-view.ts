@@ -1,7 +1,9 @@
 import qrcode from 'qrcode-generator';
 import { escapeHtml } from '../http/html.js';
+import { tx, type UiLang } from './lang.js';
 import { tarotArtRects, tarotArtSvg } from '../tarot/art.js';
-import { TAROT_BY_ID } from '../tarot/deck.js';
+import { TAROT_BY_ID, type TarotCard } from '../tarot/deck.js';
+import { TAROT_EN } from '../tarot/deck-en.js';
 import type { DrawnCard, TarotCollection, TarotDay } from '../tarot/draw.js';
 import { TAROT_SLOTS } from '../tarot/draw.js';
 
@@ -189,46 +191,104 @@ export function tarotJoinQr(baseUrl: string): TarotQr | null {
   return result;
 }
 
-function orientation(card: DrawnCard): string {
-  return card.reversed ? '逆位' : '正位';
+function orientation(card: DrawnCard, lang: UiLang): string {
+  return card.reversed
+    ? tx(lang, '逆位', 'Reversed')
+    : tx(lang, '正位', 'Upright');
 }
 
-/** 牌面（翻开后显示在卡上）：像素画 + 罗马数字 + 牌名 + 正/逆位。 */
-export function tarotFaceHtml(card: DrawnCard): string {
+/**
+ * 英文牌面：牌名直接取英文牌库；问题/宜忌由中文已抽中的词槽值对齐到
+ * 同一序号的英文词槽值——同一张牌、两种语言说的是同一件事。
+ */
+function englishReading(
+  card: DrawnCard,
+  meta: TarotCard,
+): { name: string; question: string; good: string; bad: string } | null {
+  const en = TAROT_EN[card.id];
+  if (en === undefined) return null;
+  const zhReading = card.reversed ? meta.reversed : meta.upright;
+  const enReading = card.reversed ? en.reversed : en.upright;
+  let question = enReading.question;
+  enReading.slots.forEach((slot, index) => {
+    const zhSlot = zhReading.slots[index];
+    if (zhSlot === undefined) return;
+    const chosen = zhSlot.values.find((value) => card.question.includes(value));
+    const pick = chosen === undefined ? 0 : Math.max(0, zhSlot.values.indexOf(chosen));
+    const value = slot.values[pick] ?? slot.values[0] ?? '';
+    question = question.split(`{${slot.key}}`).join(value);
+  });
+  return { name: en.name, question, good: enReading.good, bad: enReading.bad };
+}
+
+/** 牌面（翻开后显示在卡上）：罗马数字在顶、像素画居中、牌名与正/逆位在底。 */
+export function tarotFaceHtml(card: DrawnCard, lang: UiLang = 'zh'): string {
   const meta = TAROT_BY_ID.get(card.id);
   if (meta === undefined) return '';
-  return `<span class="tc-art${card.reversed ? ' rev' : ''}">${tarotArtSvg(card.id)}</span><i class="tc-num">${escapeHtml(
+  const name = lang === 'en' ? englishReading(card, meta)?.name ?? meta.name : meta.name;
+  return `<i class="tc-num">${escapeHtml(
     meta.numeral,
-  )}</i><b class="tc-name">${escapeHtml(meta.name)}</b><em class="tc-orient">${orientation(card)}</em>`;
+  )}</i><span class="tc-art${card.reversed ? ' rev' : ''}">${tarotArtSvg(card.id)}</span><b class="tc-name">${escapeHtml(
+    name,
+  )}</b><em class="tc-orient">${orientation(card, lang)}</em>`;
 }
 
 /** 阅读块：牌名 · 正逆位、问题、宜/忌、存分享图。 */
-export function tarotReadingHtml(slot: number, card: DrawnCard, active: boolean): string {
+export function tarotReadingHtml(
+  slot: number,
+  card: DrawnCard,
+  active: boolean,
+  lang: UiLang = 'zh',
+): string {
   const meta = TAROT_BY_ID.get(card.id);
   if (meta === undefined) return '';
+  const en = lang === 'en' ? englishReading(card, meta) : null;
+  const name = en?.name ?? meta.name;
+  const question = en?.question ?? card.question;
+  const good = en?.good ?? card.good;
+  const bad = en?.bad ?? card.bad;
+  const orient = orientation(card, lang);
   return `<div class="tarot-read${active ? ' on' : ''}" data-slot="${slot}" data-numeral="${escapeHtml(
     meta.numeral,
-  )}" data-name="${escapeHtml(meta.name)}" data-orient="${orientation(card)}" data-question="${escapeHtml(
-    card.question,
-  )}" data-good="${escapeHtml(card.good)}" data-bad="${escapeHtml(
-    card.bad,
+  )}" data-name="${escapeHtml(name)}" data-orient="${orient}" data-question="${escapeHtml(
+    question,
+  )}" data-good="${escapeHtml(good)}" data-bad="${escapeHtml(
+    bad,
   )}" data-art="${escapeHtml(tarotArtRects(card.id))}" data-reversed="${card.reversed ? '1' : '0'}">
-    <div class="tr-meta"><span class="tr-name">${escapeHtml(meta.name)} · ${orientation(card)}</span><button type="button" class="tr-share" data-tarot-share>分享这张</button></div>
-    <p class="tr-q">${escapeHtml(card.question)}</p>
-    <div class="tr-tags"><span class="tr-good">宜 · ${escapeHtml(card.good)}</span><span class="tr-bad">忌 · ${escapeHtml(card.bad)}</span></div>
+    <div class="tr-meta"><span class="tr-name">${escapeHtml(name)} · ${orient}</span><button type="button" class="tr-share" data-tarot-share>${tx(
+      lang,
+      '分享这张',
+      'Share this',
+    )}</button></div>
+    <p class="tr-q">${escapeHtml(question)}</p>
+    <div class="tr-tags"><span class="tr-good">${tx(lang, '宜', 'Do')} · ${escapeHtml(
+      good,
+    )}</span><span class="tr-bad">${tx(lang, '忌', 'Avoid')} · ${escapeHtml(bad)}</span></div>
   </div>`;
 }
 
-function tarotNote(flippedCount: number, totalCollected: number | null): string {
+function tarotNote(
+  flippedCount: number,
+  totalCollected: number | null,
+  lang: UiLang = 'zh',
+): string {
   if (flippedCount < TAROT_SLOTS) {
-    return `翻开就收进「我的」 · 今天还有 ${TAROT_SLOTS - flippedCount} 张`;
+    return tx(
+      lang,
+      `翻开就收进「我的」 · 今天还有 ${TAROT_SLOTS - flippedCount} 张`,
+      `Flipped cards go to Me · ${TAROT_SLOTS - flippedCount} left today`,
+    );
   }
   if (totalCollected !== null && totalCollected >= 22) {
-    return '今天三张都翻开了 · 22 张已集齐';
+    return tx(lang, '今天三张都翻开了 · 22 张已集齐', 'All three flipped today · 22 collected');
   }
   return totalCollected === null
-    ? '今天三张都翻开了 · 明天再来'
-    : `今天三张都翻开了 · 已解锁 ${totalCollected} / 22`;
+    ? tx(lang, '今天三张都翻开了 · 明天再来', 'All three flipped today · come back tomorrow')
+    : tx(
+        lang,
+        `今天三张都翻开了 · 已解锁 ${totalCollected} / 22`,
+        `All three flipped today · ${totalCollected} / 22 collected`,
+      );
 }
 
 export interface TarotBlockOptions {
@@ -236,27 +296,31 @@ export interface TarotBlockOptions {
   qr: TarotQr | null;
   /** 已解锁张数（用于全翻完时的尾注）；读不到就传 null。 */
   collected?: number | null;
+  lang?: UiLang;
 }
 
 /** 机会页顶部的塔罗块（约 290px 高）。 */
 export function tarotBlock(options: TarotBlockOptions): string {
   const { day, qr } = options;
+  const lang = options.lang ?? 'zh';
   const flipped = day.flipped;
   const lastFlipped = flipped.length > 0 ? flipped[flipped.length - 1] : -1;
   const cards = day.cards
     .map((card, slot) => {
       const isFlipped = flipped.includes(slot);
-      return `<button type="button" class="tc${isFlipped ? ' on' : ''}" data-tarot-slot="${slot}" aria-label="翻开第 ${
-        slot + 1
-      } 张">
+      return `<button type="button" class="tc${isFlipped ? ' on' : ''}" data-tarot-slot="${slot}" aria-label="${tx(
+        lang,
+        `翻开第 ${slot + 1} 张`,
+        `Flip card ${slot + 1}`,
+      )}">
       <span class="tc-back"><svg viewBox="0 0 24 36" preserveAspectRatio="none" shape-rendering="crispEdges" aria-hidden="true"><use href="#tarot-back-sym"/></svg></span>
-      <span class="tc-face">${isFlipped ? tarotFaceHtml(card) : ''}</span>
+      <span class="tc-face">${isFlipped ? tarotFaceHtml(card, lang) : ''}</span>
     </button>`;
     })
     .join('');
   const reads = day.cards
     .map((card, slot) =>
-      flipped.includes(slot) ? tarotReadingHtml(slot, card, slot === lastFlipped) : '',
+      flipped.includes(slot) ? tarotReadingHtml(slot, card, slot === lastFlipped, lang) : '',
     )
     .join('');
   const qrAttrs =
@@ -265,21 +329,49 @@ export function tarotBlock(options: TarotBlockOptions): string {
       : ` data-qr-size="${qr.size}" data-qr-path="${qr.path}" data-qr-url="${escapeHtml(qr.url)}"`;
   return `${TAROT_BACK_SYMBOL}
   <section class="tarot-box" id="tarot">
-    <div class="tarot-head"><span class="tarot-title">今日塔罗</span><span class="tarot-sub">三张，点开看看</span></div>
+    <div class="tarot-head"><span class="tarot-title">${tx(
+      lang,
+      '今日塔罗',
+      'Daily Tarot',
+    )}</span><span class="tarot-sub">${tx(lang, '三张，点开看看', 'Three cards — tap to flip')}</span></div>
     <div class="tarot-row">${cards}</div>
     <div class="tarot-reads">${reads}</div>
     <div class="tarot-note" id="tarot-note">${escapeHtml(
-      tarotNote(flipped.length, options.collected ?? null),
+      tarotNote(flipped.length, options.collected ?? null, lang),
     )}</div>
     <div id="tarot-share-data" hidden${qrAttrs}></div>
     <div class="tsheet" id="tarot-sheet" hidden>
       <div class="tsheet-mask" data-sheet-close></div>
-      <div class="tsheet-panel" role="dialog" aria-modal="true" aria-label="分享这张塔罗牌">
-        <div class="tsheet-bar"><span class="tsheet-title">这张牌，发出去</span><button type="button" class="tsheet-close" data-sheet-close aria-label="关闭">×</button></div>
-        <div class="tsheet-tip" id="tarot-sheet-tip">正在生成分享图…</div>
-        <div class="tsheet-img"><img id="tarot-share-img" alt="今日塔罗分享图"></div>
+      <div class="tsheet-panel" role="dialog" aria-modal="true" aria-label="${tx(
+        lang,
+        '分享这张塔罗牌',
+        'Share this tarot card',
+      )}">
+        <div class="tsheet-bar"><span class="tsheet-title">${tx(
+          lang,
+          '这张牌，发出去',
+          'Send this card',
+        )}</span><button type="button" class="tsheet-close" data-sheet-close aria-label="${tx(
+          lang,
+          '关闭',
+          'Close',
+        )}">×</button></div>
+        <div class="tsheet-tip" id="tarot-sheet-tip">${tx(
+          lang,
+          '正在生成分享图…',
+          'Generating image…',
+        )}</div>
+        <div class="tsheet-img"><img id="tarot-share-img" alt="${tx(
+          lang,
+          '今日塔罗分享图',
+          'Daily tarot share image',
+        )}"></div>
         <div class="tsheet-acts">
-          <button type="button" class="tsheet-share" id="tarot-share" disabled>直接分享</button>
+          <button type="button" class="tsheet-share" id="tarot-share" disabled>${tx(
+            lang,
+            '直接分享',
+            'Share',
+          )}</button>
         </div>
       </div>
     </div>
@@ -287,31 +379,59 @@ export function tarotBlock(options: TarotBlockOptions): string {
 }
 
 /** 我的页：22 张集卡格（11 × 2），锁着的是棕色菱形。 */
-export function tarotCollectionBlock(collection: TarotCollection): string {
+export function tarotCollectionBlock(
+  collection: TarotCollection,
+  lang: UiLang = 'zh',
+): string {
   const got = new Set(collection.ids);
   const cells = Array.from({ length: 22 }, (_, id) => {
     const meta = TAROT_BY_ID.get(id);
     const numeral = meta?.numeral ?? String(id);
+    const name = lang === 'en' ? TAROT_EN[id]?.name ?? meta?.name ?? '' : meta?.name ?? '';
     return got.has(id)
-      ? `<div class="mini got" title="${escapeHtml(meta?.name ?? '')}">${escapeHtml(numeral)}</div>`
-      : `<div class="mini locked" title="还没抽到">${LOCK_SVG}</div>`;
+      ? `<div class="mini got" title="${escapeHtml(name)}">${escapeHtml(numeral)}</div>`
+      : `<div class="mini locked" title="${tx(lang, '还没抽到', 'Not collected yet')}">${LOCK_SVG}</div>`;
   }).join('');
   const names = collection.ids
-    .map((id) => TAROT_BY_ID.get(id)?.name ?? '')
+    .map((id) =>
+      lang === 'en' ? TAROT_EN[id]?.name ?? '' : TAROT_BY_ID.get(id)?.name ?? '',
+    )
     .filter((name) => name !== '')
-    .join('、');
+    .join(tx(lang, '、', ', '));
   return `<div class="info" id="tarot-book">
     <div class="book-head">
-      <span class="form-title">我的塔罗</span>
-      <span class="book-count">已解锁 ${collection.ids.length} / 22</span>
+      <span class="form-title">${tx(lang, '我的塔罗', 'My tarot')}</span>
+      <span class="book-count">${tx(
+        lang,
+        `已解锁 ${collection.ids.length} / 22`,
+        `${collection.ids.length} / 22 collected`,
+      )}</span>
     </div>
     <div class="book-grid">${cells}</div>
-    <button type="button" class="taste-btn book-fold" data-fold="book-detail" data-open="看看已收集的牌" data-close="收起">看看已收集的牌</button>
+    <button type="button" class="taste-btn book-fold" data-fold="book-detail" data-open="${tx(
+      lang,
+      '看看已收集的牌',
+      'See collected cards',
+    )}" data-close="${tx(lang, '收起', 'Close')}">${tx(
+      lang,
+      '看看已收集的牌',
+      'See collected cards',
+    )}</button>
     <div class="fold" id="book-detail">
       <div class="book-names">${
-        names === '' ? '还没抽过——去机会页翻开今天的三张。' : `已收集：${escapeHtml(names)}`
+        names === ''
+          ? tx(
+              lang,
+              '还没抽过——去机会页翻开今天的三张。',
+              'Nothing yet — flip today’s three on the For you tab.',
+            )
+          : `${tx(lang, '已收集：', 'Collected: ')}${escapeHtml(names)}`
       }</div>
-      <div class="book-note">每天抽 3 张，翻开就收进这里；重复的牌只记一次。</div>
+      <div class="book-note">${tx(
+        lang,
+        '每天抽 3 张，翻开就收进这里；重复的牌只记一次。',
+        'Three cards a day; flipped cards land here, duplicates count once.',
+      )}</div>
     </div>
   </div>`;
 }

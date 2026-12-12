@@ -46,8 +46,9 @@ export function githubCatSvg(size: number, color = '#1a1c2c'): string {
  * 故意走直链、不记行为——它是仓库入口，不是兴趣信号，
  * 记进 repo_clicks 会污染行为画像（让本项目出现在「已看过」里）。
  */
-export function githubCatFooterH5(): string {
-  return `<div class="ghcat-foot"><a href="${escapeHtml(BRAND.repoUrl)}" target="_self" aria-label="GitHub 仓库">
+export function githubCatFooterH5(lang: 'zh' | 'en' = 'zh'): string {
+  const label = lang === 'en' ? 'GitHub repository' : 'GitHub 仓库';
+  return `<div class="ghcat-foot"><a href="${escapeHtml(BRAND.repoUrl)}" target="_self" aria-label="${label}">
     ${githubCatSvg(12)}
   </a></div>`;
 }

@@ -30,12 +30,15 @@ export type PresetTier = 'free' | 'cheap' | 'metered';
 export interface LlmPreset {
   key: string;
   label: string;
+  /** 英文界面用的名字；中文名（智谱 GLM）在英文里也认不出，换 Zhipu。 */
+  labelEn: string;
   baseUrl: string;
   model: string;
   /** 清单上的成本徽章。 */
   tier: PresetTier;
   /** 一句话说清收费方式和限额；口径以官网为准。 */
   priceNote: string;
+  priceNoteEn: string;
   /** 去这里注册并创建 Key。 */
   signupUrl: string;
   /** domestic = 国内直连；overseas = 需要能访问境外网络。 */
@@ -46,6 +49,12 @@ export const TIER_LABELS: Record<PresetTier, string> = {
   free: '免费',
   cheap: '便宜',
   metered: '按量',
+};
+
+export const TIER_LABELS_EN: Record<PresetTier, string> = {
+  free: 'Free',
+  cheap: 'Cheap',
+  metered: 'Pay as you go',
 };
 
 /**
@@ -59,30 +68,36 @@ export const PRESETS: LlmPreset[] = [
   {
     key: 'zhipu',
     label: '智谱 GLM',
+    labelEn: 'Zhipu GLM',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     model: 'glm-4.7-flash',
     tier: 'free',
     priceNote: 'GLM-4.7-Flash 免费档，有速率限制，以官网为准',
+    priceNoteEn: 'GLM-4.7-Flash free tier with rate limits — see the official site',
     signupUrl: 'https://open.bigmodel.cn/',
     region: 'domestic',
   },
   {
     key: 'deepseek',
     label: 'DeepSeek',
+    labelEn: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com/v1',
     model: 'deepseek-flash',
     tier: 'cheap',
     priceNote: '按量计费，个人互动通常每天几分钱',
+    priceNoteEn: 'Pay per use; personal chats usually cost a few cents a day',
     signupUrl: 'https://platform.deepseek.com/',
     region: 'domestic',
   },
   {
     key: 'openrouter',
     label: 'OpenRouter',
+    labelEn: 'OpenRouter',
     baseUrl: 'https://openrouter.ai/api/v1',
     model: 'google/gemma-4-31b-it:free',
     tier: 'free',
     priceNote: '免费档每天约 50 次；免费模型可能记录请求内容',
+    priceNoteEn: 'Free tier ~50 requests/day; free models may log request content',
     signupUrl: 'https://openrouter.ai/keys',
     region: 'overseas',
   },

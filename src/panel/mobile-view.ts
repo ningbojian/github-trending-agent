@@ -4,7 +4,7 @@ import { DIRECTIONS } from '../agent/directions.js';
 import { normalizePreferences } from '../agent/preferences.js';
 import { readSubscription } from '../agent/subscription-store.js';
 import { shanghaiToday } from '../agent/time.js';
-import { PRESETS, TIER_LABELS, type LlmPreset } from '../agent/user-llm.js';
+import { PRESETS, TIER_LABELS, TIER_LABELS_EN, type LlmPreset } from '../agent/user-llm.js';
 import { escapeHtml } from '../http/html.js';
 import { buildAuthorizeUrl } from '../github/oauth.js';
 import { loadBindingAuth } from '../github/stars.js';
@@ -12,6 +12,7 @@ import { displayRepoName } from '../shared/repo-display.js';
 import { shortStars } from '../shared/news.js';
 import {
   associationRuleReason,
+  associationRuleReasonEn,
   isGenericAssociationReason,
   splitAssociationCard,
 } from '../shared/association-card.js';
@@ -49,6 +50,7 @@ import {
   type MobileRepo,
 } from './mobile-data.js';
 import { mobileDocument } from './mobile-shell.js';
+import { DIRECTION_LABELS_EN, tx, type UiLang } from './lang.js';
 import type { ShareMeta } from './share-meta.js';
 import { brandAvatarPath, brandAvatarUrl } from './brand-avatar.js';
 import type { FeedbackKind } from '../agent/taste.js';
@@ -66,17 +68,17 @@ import type { FeedbackKind } from '../agent/taste.js';
 /** 机会页每天先露几张卡，剩下的折叠。 */
 const OPP_HEAD = 3;
 
-function tabs(current: string, token: string): string {
+function tabs(current: string, token: string, lang: UiLang): string {
   const items: Array<[string, string, string]> = [
-    ['opportunity', '机会', 'gem'],
-    ['trending', '热榜', 'fire'],
-    ['favorites', '收藏', 'starFill'],
-    ['account', '我的', 'person'],
+    ['opportunity', tx(lang, '机会', 'For you'), 'gem'],
+    ['trending', tx(lang, '热榜', 'Trending'), 'fire'],
+    ['favorites', tx(lang, '收藏', 'Saved'), 'starFill'],
+    ['account', tx(lang, '我的', 'Me'), 'person'],
   ];
   return `<div class="tabs">${items
     .map(([key, label, icon]) => {
       const url = `/api/panel?view=mobile&tab=${key}&t=${encodeURIComponent(token)}`;
-      return `<a class="tab ${current === key ? 'on' : ''}" href="${url}">${pixelIcon(icon)}<span class="txt">${label}</span></a>`;
+      return `<a class="tab ${current === key ? 'on' : ''}" href="${escapeHtml(url)}">${pixelIcon(icon)}<span class="txt">${label}</span></a>`;
     })
     .join('')}</div>`;
 }
@@ -85,6 +87,8 @@ interface CardCtx {
   userid: string;
   token: string;
   baseUrl: string;
+  /** 当前界面语言；卡片里的按钮、理由、空态都靠它取词。 */
+  lang: UiLang;
   /** 已收藏的 fullName（小写），决定按钮显示「收藏」还是「取消收藏」。 */
   favorited: Set<string>;
   /** 机会卡红心状态：仓库名小写 → like/dislike（只认单仓库反馈）。 */
@@ -111,10 +115,10 @@ interface CardOpts {
  * 早先只渲当前状态，点完由前端改 `textContent`——文字翻回「收藏」了，星星还是实心黄星，
  * 按钮自己在说两件事。现在前端只翻 class，图标和文字永远同进同退，也不用再拼字符串。
  */
-function favButton(faved: boolean): string {
+function favButton(faved: boolean, lang: UiLang): string {
   return `<button type="submit" class="pix-btn${faved ? ' on' : ''}">
-      <span class="fav-yes">${pixelIcon('starFill', 12)}<span>取消收藏</span></span>
-      <span class="fav-no">${pixelIcon('star', 12)}<span>收藏</span></span>
+      <span class="fav-yes">${pixelIcon('starFill', 12)}<span>${tx(lang, '取消收藏', 'Unsave')}</span></span>
+      <span class="fav-no">${pixelIcon('star', 12)}<span>${tx(lang, '收藏', 'Save')}</span></span>
     </button>`;
 }
 
@@ -125,8 +129,9 @@ function favButton(faved: boolean): string {
  * 文案不动（「感兴趣 / 不感兴趣」），避免点亮时按钮宽度跳一下。
  * 两套图标都渲进 DOM，前端只翻 `.on`——和收藏按钮同一套做法。
  */
-function heartButton(kind: FeedbackKind, active: boolean): string {
-  const label = kind === 'like' ? '感兴趣' : '不感兴趣';
+function heartButton(kind: FeedbackKind, active: boolean, lang: UiLang): string {
+  const label =
+    kind === 'like' ? tx(lang, '感兴趣', 'Interested') : tx(lang, '不感兴趣', 'Not for me');
   const onIcon = kind === 'like' ? 'heartFill' : 'heartBroken';
   return `<button type="submit" class="pix-btn heart-btn ${kind}-btn${active ? ' on' : ''}">
       <span class="heart-on">${pixelIcon(onIcon, 12)}<span>${escapeHtml(label)}</span></span>
@@ -159,8 +164,16 @@ function repoCard(
   const kind = opts.feedback ? (ctx.feedback.get(repo.fullName.toLowerCase()) ?? null) : null;
   const collapsible = opts.collapsible !== false;
   // 公开页/邮件/面板详情优先用两句推荐；旧快照没有 long 时回退 28 字 summary。
-  const description = repo.longDescription?.trim() || repo.description?.trim() || '';
-  const fit = repo.fitFor?.trim() ?? '';
+  // 英文界面用 GitHub 原文，绝不把中文摘要当英文显示。
+  const description =
+    ctx.lang === 'en'
+      ? repo.descriptionEn?.trim() ||
+        repo.longDescriptionEn?.trim() ||
+        (looksChinese(repo.description ?? '') ? '' : repo.description?.trim() ?? '')
+      : repo.longDescription?.trim() || repo.description?.trim() || '';
+  // 「适合谁」是模型生成的中文短句，没有英文版；英文界面整行不显示，
+  // 而不是把中文硬塞进去。
+  const fit = ctx.lang === 'en' ? '' : repo.fitFor?.trim() ?? '';
   // 右上角不再挂语言/主题标签：语言对「为什么推给我」没有解释力，
   // 主题又太粗。改成一行理由/上榜事实，用户一眼知道这条跟自己有什么关系。
   const reasonLine =
@@ -178,7 +191,7 @@ function repoCard(
   // 「适合谁」比语言标签更贴决策前一秒的问题；单独一行，不挤进 topline，
   // 否则窄屏下名字、语言、适合谁三样一起抢宽度，全都会被截断。
   const fitLine = fit !== ''
-    ? `<div class="fit-line"><span class="tag fit">适合：${escapeHtml(fit)}</span></div>`
+    ? `<div class="fit-line"><span class="tag fit">${tx(ctx.lang, '适合：', 'Good for: ')}${escapeHtml(fit)}</span></div>`
     : '';
   const starMeta =
     repo.stars > 0 || opts.showZeroStars === true
@@ -188,11 +201,11 @@ function repoCard(
   // 收起态：只留一行「已收起 · 展开」，仓库名还在，用户知道藏的是谁。
   // 整行是按钮，点一下就地展开——不撤反馈信号，也不发请求。
   const stub = opts.feedback
-    ? `<button type="button" class="card-stub" aria-label="展开已收起的卡片">
+    ? `<button type="button" class="card-stub" aria-label="${tx(ctx.lang, '展开已收起的卡片', 'Expand collapsed card')}">
         ${pixelIcon('heartBroken', 12)}
         <span class="stub-name">${escapeHtml(shown)}</span>
-        <span class="stub-note">已收起</span>
-        <span class="stub-expand">展开</span>
+        <span class="stub-note">${tx(ctx.lang, '已收起', 'Collapsed')}</span>
+        <span class="stub-expand">${tx(ctx.lang, '展开', 'Expand')}</span>
       </button>`
     : '';
   return `<div class="card${kind === 'dislike' && collapsible ? ' is-collapsed' : ''}" data-feedback="${kind ?? ''}" data-collapsible="${collapsible ? 'true' : 'false'}">
@@ -209,14 +222,14 @@ function repoCard(
       </a>
       <div class="card-actions">
         <form class="fav-form" data-repo="${escapeHtml(repo.fullName)}" data-action="${faved ? 'unfavorite' : 'favorite'}">
-          ${favButton(faved)}
+          ${favButton(faved, ctx.lang)}
         </form>
         ${opts.feedback
           ? `<form class="fav-form" data-repo="${escapeHtml(repo.fullName)}" data-action="like">
-          ${heartButton('like', kind === 'like')}
+          ${heartButton('like', kind === 'like', ctx.lang)}
         </form>
         <form class="fav-form" data-repo="${escapeHtml(repo.fullName)}" data-action="dislike">
-          ${heartButton('dislike', kind === 'dislike')}
+          ${heartButton('dislike', kind === 'dislike', ctx.lang)}
         </form>`
           : ''}
       </div>
@@ -225,12 +238,16 @@ function repoCard(
 }
 
 /** 前面的照常显示，其余折进一个可展开块（不用二次请求，纯前端展开）。 */
-function folded(cards: string[], head: number, foldId: string): string {
+function folded(cards: string[], head: number, foldId: string, lang: UiLang): string {
   if (cards.length <= head) return cards.join('');
   const rest = cards.slice(head).join('');
   return `${cards.slice(0, head).join('')}
     <div class="fold" id="${foldId}">${rest}</div>
-    <button type="button" class="more-btn" data-fold="${foldId}" data-rest="${cards.length - head}">展开其余 ${cards.length - head} 个 ↓</button>`;
+    <button type="button" class="more-btn" data-fold="${foldId}" data-rest="${cards.length - head}">${tx(
+      lang,
+      `展开其余 ${cards.length - head} 个 ↓`,
+      `Show ${cards.length - head} more ↓`,
+    )}</button>`;
 }
 
 /** 机会页：顶部塔罗 + 今日机会（可折叠）+ 按日期往下堆的归档。 */
@@ -270,6 +287,16 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
     if (raw === '' || !looksChinese(raw)) return '';
     return raw;
   };
+  // 英文界面直接用归档里的 GitHub 原文；原文是中文也不冒充英文，照实显示。
+  const descriptionFor = (candidate: {
+    fullName: string;
+    description: string | null;
+    summaryZh?: string;
+    matchedTheme: string;
+  }): string =>
+    ctx.lang === 'en'
+      ? rawDescriptionOf(candidate.description).trim()
+      : zhFor(candidate);
   // 「为什么推给你」：模型写的具体理由优先；旧规则层的「与你的关注「X」相关」
   // 所有卡片一个样，读到就按候选自己的语言/话题/星数重算。
   const reasonFor = (candidate: {
@@ -281,10 +308,16 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
     stars?: number;
   }): string => {
     const raw = splitAssociationCard(candidate.description).reason?.trim() ?? '';
-    if (raw !== '' && looksChinese(raw) && !isGenericAssociationReason(raw)) {
-      return `推荐理由：${raw}`;
+    if (ctx.lang === 'zh') {
+      if (raw !== '' && looksChinese(raw) && !isGenericAssociationReason(raw)) {
+        return `推荐理由：${raw}`;
+      }
+      return `推荐理由：${associationRuleReason(candidate)}`;
     }
-    return `推荐理由：${associationRuleReason(candidate)}`;
+    if (raw !== '' && !looksChinese(raw) && !isGenericAssociationReason(raw)) {
+      return `Why: ${raw}`;
+    }
+    return `Why: ${associationRuleReasonEn(candidate)}`;
   };
   // 旧归档缺中文：后台补翻（本次渲染不等它）。先顾今天，再顾历史，最多 20 条。
   const needsTranslation = allCandidates
@@ -297,7 +330,7 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
     .sort((a, b) => Number(b.date === today) - Number(a.date === today))
     .slice(0, 20)
     .map((c) => ({ fullName: c.fullName, description: c.description, topics: c.topics }));
-  if (needsTranslation.length > 0) {
+  if (ctx.lang === 'zh' && needsTranslation.length > 0) {
     try {
       waitUntil(translateArchiveSummaries(needsTranslation));
     } catch {
@@ -322,7 +355,8 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
         repoCard(
           {
             fullName: c.fullName,
-            description: zhFor(c),
+            description: descriptionFor(c),
+            descriptionEn: rawDescriptionOf(c.description),
             stars: c.stars,
             htmlUrl: c.htmlUrl,
             language: c.language ?? null,
@@ -336,10 +370,14 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
     if (cards.length === 0) return;
     const dateLabel =
       archive.date === today
-        ? `今天 · ${cards.length} 个机会`
+        ? tx(
+            ctx.lang,
+            `今天 · ${cards.length} 个机会`,
+            `Today · ${cards.length} ${cards.length === 1 ? 'pick' : 'picks'}`,
+          )
         : archive.date;
     const group = `<div class="daylabel">${escapeHtml(dateLabel)}</div>
-      <div class="list">${folded(cards, OPP_HEAD, `opp-fold-${index}`)}</div>`;
+      <div class="list">${folded(cards, OPP_HEAD, `opp-fold-${index}`, ctx.lang)}</div>`;
     if (archive.date === today) todayBlocks.push(group);
     else historyBlocks.push(group);
   });
@@ -351,11 +389,15 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
     const gate = await readShuffleGate(userid);
     const note =
       gate.left === 0
-        ? '今天换够了，明天再来'
-        : `从没见过的里再找一批 · 今天还能换 ${gate.left} 次`;
+        ? tx(ctx.lang, '今天换够了，明天再来', 'That’s all for today — come back tomorrow')
+        : tx(
+            ctx.lang,
+            `从没见过的里再找一批 · 今天还能换 ${gate.left} 次`,
+            `Find a fresh batch · ${gate.left} left today`,
+          );
     shuffle = `<button type="button" class="shuffle-btn" data-shuffle="1"${
       gate.left === 0 ? ' disabled' : ''
-    }>换一批 ↻</button>
+    }>${tx(ctx.lang, '换一批 ↻', 'Shuffle ↻')}</button>
       <div class="shuffle-note">${escapeHtml(note)}</div>`;
   }
 
@@ -374,8 +416,9 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
     day: tarotDay,
     qr: tarotJoinQr(ctx.baseUrl),
     collected: tarotCol.ids.length,
+    lang: ctx.lang,
   });
-  return tarot + body + tarotScript(token);
+  return tarot + body + tarotScript(token, ctx.lang);
 }
 
 /**
@@ -392,24 +435,30 @@ function sentDigestBlock(digests: SentDigest[], today: string, ctx: CardCtx): st
     .map(
       (d) => `<div class="sent-day">${escapeHtml(d.date.slice(5))}</div>
       ${d.items
-        .map(
-          (it) => `<a class="sent-row" href="${escapeHtml(
+        .map((it) => {
+          const description =
+            ctx.lang === 'en' ? it.descriptionEn ?? null : it.description;
+          return `<a class="sent-row" href="${escapeHtml(
             buildClickLink(ctx.baseUrl, ctx.userid, it.fullName),
           )}">
           <span class="sr-main">
             <span class="sr-name">${escapeHtml(it.fullName)}</span>
-            ${it.description ? `<span class="sr-desc">${escapeHtml(it.description)}</span>` : ''}
+            ${description ? `<span class="sr-desc">${escapeHtml(description)}</span>` : ''}
           </span>
           ${it.stars > 0 ? `<span class="sr-star">★ ${it.stars.toLocaleString()}</span>` : ''}
-        </a>`,
-        )
+        </a>`;
+        })
         .join('')}`,
     )
     .join('');
-  return `<div class="daylabel">往期简报</div>
+  return `<div class="daylabel">${tx(ctx.lang, '往期简报', 'Past digests')}</div>
     <div class="list">
       <div class="fold" id="sent-fold">${rows}</div>
-      <button type="button" class="more-btn" data-fold="sent-fold" data-rest="${past.length}">展开最近 ${past.length} 期 ↓</button>
+      <button type="button" class="more-btn" data-fold="sent-fold" data-rest="${past.length}">${tx(
+        ctx.lang,
+        `展开最近 ${past.length} 期 ↓`,
+        `Show the last ${past.length} ${past.length === 1 ? 'issue' : 'issues'} ↓`,
+      )}</button>
     </div>`;
 }
 
@@ -420,19 +469,27 @@ function sentDigestBlock(digests: SentDigest[], today: string, ctx: CardCtx): st
  * 分开会让用户两边来回切。没有观察就整块不出现——连续 3 天都没有才轮到空白，
  * 而「今天没有变化」本身不是一个值得占一块屏幕的信息。
  */
-function observationBlock(obs: MobileObservation | null): string {
+function observationBlock(obs: MobileObservation | null, lang: UiLang): string {
   if (obs === null) return '';
+  const message = lang === 'en' ? obs.messageEn : obs.message;
+  if (!message) return '';
   // 第一行是「今日观察（12-04）」，页面已经有 daylabel，不重复
-  const lines = obs.message
+  const lines = message
     .split('\n')
     .slice(1)
     .filter((line) => line.trim() !== '');
   if (lines.length === 0) return '';
-  return `<div class="daylabel">今日观察</div>
+  return `<div class="daylabel">${tx(lang, '今日观察', 'Today’s read')}</div>
     <div class="obs">
       ${lines.map((line) => `<div class="obs-line">${escapeHtml(line)}</div>`).join('')}
       <div class="obs-foot">${
-        obs.fresh ? '事实由代码算，模型只写一句话' : `今天还没生成 · 这是 ${escapeHtml(obs.date.slice(5))} 的`
+        obs.fresh
+          ? tx(lang, '事实由代码算，模型只写一句话', 'Facts are computed; the model writes one line')
+          : tx(
+              lang,
+              `今天还没生成 · 这是 ${escapeHtml(obs.date.slice(5))} 的`,
+              `Not generated today · showing ${escapeHtml(obs.date.slice(5))}`,
+            )
       }</div>
     </div>`;
 }
@@ -442,15 +499,19 @@ function observationBlock(obs: MobileObservation | null): string {
  *
  * 数据早就每天入库（source_items），但产品从未展示。行比仓库卡轻——
  * 标题去原文、右侧元信息去讨论页，不抢今日榜单的视觉；也不进推送。
+ *
+ * 标题和摘要按全局语言只渲染一份：中文缺了退英文，英文缺了退中文。
  */
-function readingBlock(items: MobileReadingItem[], limit = 5): string {
+function readingBlock(items: MobileReadingItem[], lang: UiLang, limit = 5): string {
   const shown = items.slice(0, limit);
   if (shown.length === 0) return '';
   const rows = shown
     .map((item) => {
-      // 中文标题/摘要优先；翻译没回来时退回英文原文，但绝不截断。
-      const title = item.titleZh ?? item.title;
-      const abstract = item.abstractZh ?? '';
+      const title = lang === 'zh' ? item.titleZh ?? item.title : item.title;
+      const abstract =
+        lang === 'zh'
+          ? item.abstractZh ?? item.abstract ?? ''
+          : item.abstract ?? item.abstractZh ?? '';
       // 原文站点（github.blog / arstechnica.com）放在标题同行；HN/Lobsters
       // 只是讨论入口，不是内容信源，所以不占这一行。
       let host = '';
@@ -459,22 +520,27 @@ function readingBlock(items: MobileReadingItem[], limit = 5): string {
       } catch {
         // 坏 URL 不显示信源，不影响整行
       }
+      const abstractHtml =
+        abstract === '' ? '' : `<div class="read-abs">${escapeHtml(abstract)}</div>`;
       return `<div class="read-row">
       <div class="read-main">
         <div class="read-title-row"><a class="read-title" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(title)}</a>${
           host === '' ? '' : `<span class="read-src">${escapeHtml(host)}</span>`
-        }</div>${
-        abstract === ''
-          ? ''
-          : `<div class="read-abs">${escapeHtml(abstract)}</div>`
-      }</div>
-      <a class="read-talk" href="${escapeHtml(item.discussionUrl)}" target="_blank" rel="noopener noreferrer">${item.source === 'hackernews' ? 'HN' : 'Lobsters'} · ${item.score} 分 · ${item.comments} 评论</a>
+        }</div>${abstractHtml}</div>
+      <a class="read-talk" href="${escapeHtml(item.discussionUrl)}" target="_blank" rel="noopener noreferrer">${item.source === 'hackernews' ? 'HN' : 'Lobsters'} · ${item.score} ${tx(
+        lang,
+        '分',
+        'pts',
+      )} · ${item.comments} ${tx(lang, '评论', 'comments')}</a>
     </div>`;
     })
     .join('');
-  return `<div class="reads-block"><div class="daylabel">本周值得读</div><div class="read-list">${rows}</div>${
-    shown.length > 1 ? '<div class="read-hint">左右滑动看更多 →</div>' : ''
-  }</div>`;
+  const head = `<div class="read-head"><span>${tx(lang, '本周值得读', 'Worth reading')}</span><span class="rl"></span></div>`;
+  // 滚动条是原生滚动条的像素皮肤：JS 按 scrollWidth 同步滑块，
+  // 不溢出时整条隐藏。它替代原来那行「左右滑动看更多」文字。
+  const bar =
+    shown.length > 1 ? '<div class="read-scroll"><div class="read-thumb"></div></div>' : '';
+  return `<div class="reads-block">${head}<div class="read-list">${rows}</div>${bar}</div>`;
 }
 
 /**
@@ -491,55 +557,74 @@ function onboardingBlock(
   reads: MobileReadingItem[],
   topics: string[],
 ): string {
+  const lang = ctx.lang;
   const chips = DIRECTIONS.map(
     (direction) =>
       `<label class="pref-chip"><input type="checkbox" name="topics" value="${direction.key}"${
         topics.includes(direction.key) ? ' checked' : ''
-      }><span>${escapeHtml(direction.label)}</span></label>`,
+      }><span>${escapeHtml(
+        lang === 'en' ? DIRECTION_LABELS_EN[direction.key] ?? direction.label : direction.label,
+      )}</span></label>`,
   ).join('');
   const names = repos.map((r) => r.fullName);
   const rows = repos
-    .map(
-      (repo) => `<a class="rec-row" href="${escapeHtml(
+    .map((repo) => {
+      const description =
+        lang === 'en'
+          ? repo.descriptionEn?.trim() ?? ''
+          : repo.description?.trim() ?? '';
+      return `<a class="rec-row" href="${escapeHtml(
         buildClickLink(ctx.baseUrl, ctx.userid, repo.fullName),
       )}">
       <span class="rr-main"><span class="rr-name">${escapeHtml(displayRepoName(repo.fullName, names))}</span>${
-        repo.description?.trim()
-          ? `<span class="rr-desc">${escapeHtml(repo.description)}</span>`
-          : ''
+        description ? `<span class="rr-desc">${escapeHtml(description)}</span>` : ''
       }</span>
       <span class="rr-meta">★ ${repo.stars.toLocaleString()}</span>
-    </a>`,
-    )
+    </a>`;
+    })
     .join('');
   const picked = topics.length > 0;
   return `<div class="start">
-    <div class="start-title">今天先做三件事</div>
+    <div class="start-title">${tx(lang, '今天先做三件事', 'Three things to start')}</div>
     <form class="start-step" data-panel-action="save-topics">
       <span class="step-no">1</span>
       <div class="step-body">
-        <b>选你关心的方向</b>
-        <div class="hint">${picked ? '已记下，明天的机会按这些方向找。' : '选 1–3 个，明天的机会按这个找。'}</div>
+        <b>${tx(lang, '选你关心的方向', 'Pick the areas you care about')}</b>
+        <div class="hint">${
+          picked
+            ? tx(lang, '已记下，明天的机会按这些方向找。', 'Saved. Tomorrow’s picks will follow these areas.')
+            : tx(lang, '选 1–3 个，明天的机会按这个找。', 'Pick 1–3; tomorrow’s picks will use them.')
+        }</div>
         <div class="pref-chips">${chips}</div>
-        <button type="submit" class="bind-btn">保存方向</button>
+        <button type="submit" class="bind-btn">${tx(lang, '保存方向', 'Save areas')}</button>
       </div>
     </form>
     <div class="start-step">
       <span class="step-no">2</span>
       <div class="step-body">
-        <b>挑一个仓库看看</b>
-        <div class="rec-list">${rows || '<div class="hint">今天的榜还没生成，晚点再来。</div>'}</div>
+        <b>${tx(lang, '挑一个仓库看看', 'Open a repo')}</b>
+        <div class="rec-list">${
+          rows || `<div class="hint">${tx(lang, '今天的榜还没生成，晚点再来。', 'Today’s list isn’t ready yet. Check back later.')}</div>`
+        }</div>
       </div>
     </div>
     <div class="start-step">
       <span class="step-no">3</span>
       <div class="step-body">
-        <b>收藏 = 同步 GitHub star</b>
-        <div class="hint">点红心告诉它你的兴趣，机会会更准。</div>
+        <b>${tx(lang, '收藏 = 同步 GitHub star', 'Save = star on GitHub')}</b>
+        <div class="hint">${tx(
+          lang,
+          '点红心告诉它你的兴趣，机会会更准。',
+          'Tap a heart to teach it what you like; picks get sharper.',
+        )}</div>
       </div>
     </div>
-    ${readingBlock(reads, 3)}
-    <a class="start-skip" href="/api/panel?view=mobile&tab=trending&t=${encodeURIComponent(token)}">先随便看看今天的榜 →</a>
+    ${readingBlock(reads, lang, 3)}
+    <a class="start-skip" href="/api/panel?view=mobile&tab=trending&t=${encodeURIComponent(token)}">${tx(
+      lang,
+      '先随便看看今天的榜 →',
+      'Just browse today’s list →',
+    )}</a>
   </div>`;
 }
 
@@ -549,11 +634,11 @@ function onboardingBlock(
  * 语言不再做成右上角标签——它解释不了「为什么值得看」；
  * 把「今天新上榜」「7 天 +1.2k★」这类事实写出来，同一张榜才有信息差。
  */
-function trendingReason(repo: MobileRepo): string {
+function trendingReason(repo: MobileRepo, lang: UiLang): string {
   const parts: string[] = [];
-  if (repo.isNew) parts.push('今天新上榜');
+  if (repo.isNew) parts.push(tx(lang, '今天新上榜', 'New today'));
   const delta = repo.starsDelta ?? 0;
-  if (delta > 0) parts.push(`7 天 +${shortStars(delta)}★`);
+  if (delta > 0) parts.push(tx(lang, `7 天 +${shortStars(delta)}★`, `7d +${shortStars(delta)}★`));
   const language = repo.language?.trim();
   if (language) parts.push(language);
   return parts.join(' · ');
@@ -568,7 +653,7 @@ async function trendingView(userid: string, ctx: CardCtx, page = 1): Promise<str
   ]);
   // 往期存根早期只记了名字；用 repo-zh 缓存补上「当时推的仓库是做什么的」。
   const sent = await enrichSentDigests(sentRaw);
-  if (sent.translate.length > 0) {
+  if (ctx.lang === 'zh' && sent.translate.length > 0) {
     try {
       waitUntil(translateArchiveSummaries(sent.translate));
     } catch {
@@ -576,17 +661,23 @@ async function trendingView(userid: string, ctx: CardCtx, page = 1): Promise<str
     }
   }
   const past = sentDigestBlock(sent.digests, shanghaiToday(), ctx);
-  const observation = observationBlock(obs);
-  const reading = readingBlock(reads);
+  const observation = observationBlock(obs, ctx.lang);
+  const reading = readingBlock(reads, ctx.lang);
   if (items.length === 0) {
-    const head = `<div class="empty">榜单还没生成，每天 08:30 更新。</div>`;
+    const head = `<div class="empty">${tx(
+      ctx.lang,
+      '榜单还没生成，每天 08:30 更新。',
+      'The list isn’t ready yet. It updates daily at 08:30.',
+    )}</div>`;
     return observation + reading + head + past;
   }
   // 零点到 08:30 之间没有「今天」的榜，往上找最近一期并说清是哪天的
-  const label = fresh ? '今日热榜' : `热榜 · ${date.slice(5)}`;
+  const label = fresh
+    ? tx(ctx.lang, '今日热榜', 'Today’s trending')
+    : tx(ctx.lang, `热榜 · ${date.slice(5)}`, `Trending · ${date.slice(5)}`);
   const note = fresh
-    ? '近 7 天涨星聚合'
-    : '最近一期 · 每天 08:30 更新';
+    ? tx(ctx.lang, '近 7 天涨星聚合', 'Stars gained over the last 7 days')
+    : tx(ctx.lang, '最近一期 · 每天 08:30 更新', 'Latest issue · updates daily at 08:30');
   // 分页而不是「展开全部」：快照可能有几十条，一次全铺开既难读也难翻。
   const pages = Math.max(1, Math.ceil(items.length / TRENDING_PAGE_SIZE));
   const current = Math.min(Math.max(1, Math.trunc(page) || 1), pages);
@@ -596,11 +687,11 @@ async function trendingView(userid: string, ctx: CardCtx, page = 1): Promise<str
   );
   const names = items.map((x) => x.fullName);
   const cards = pageItems.map((r) =>
-    repoCard(r, names, ctx, { reason: trendingReason(r) }),
+    repoCard(r, names, ctx, { reason: trendingReason(r, ctx.lang) }),
   );
-  const pager = panelPager(current, pages, ctx.token, 'trending');
+  const pager = panelPager(current, pages, ctx.token, 'trending', ctx.lang);
   return `${observation}${reading}<div class="daylabel">${escapeHtml(label)}${
-    pages > 1 ? ` · 第 ${current}/${pages} 页` : ''
+    pages > 1 ? tx(ctx.lang, ` · 第 ${current}/${pages} 页`, ` · page ${current}/${pages}`) : ''
   }</div>
     <div class="daynote">${escapeHtml(note)}</div>
     <div class="list">${cards.join('')}</div>
@@ -614,7 +705,13 @@ async function trendingView(userid: string, ctx: CardCtx, page = 1): Promise<str
  * 手机上点小箭头翻页很烦，所以除了「上一页 / 下一页」还给一个输入框：
  * 收藏到第 200 个的人想回第 3 页，敲个 3 比点 7 次快。热榜也一样。
  */
-function panelPager(page: number, pages: number, token: string, tab: string): string {
+function panelPager(
+  page: number,
+  pages: number,
+  token: string,
+  tab: string,
+  lang: UiLang,
+): string {
   if (pages <= 1) return '';
   const link = (target: number, label: string, disabled: boolean): string => {
     const href = `/api/panel?view=mobile&tab=${encodeURIComponent(tab)}&page=${target}&t=${encodeURIComponent(token)}`;
@@ -623,13 +720,17 @@ function panelPager(page: number, pages: number, token: string, tab: string): st
       : `<a class="pg-btn" href="${href}">${label}</a>`;
   };
   return `<div class="pager">
-    ${link(page - 1, '← 上一页', page <= 1)}
+    ${link(page - 1, tx(lang, '← 上一页', '← Prev'), page <= 1)}
     <form class="pg-form" data-page-form data-tab="${escapeHtml(tab)}" data-pages="${pages}">
-      <input name="page" type="number" min="1" max="${pages}" value="${page}" inputmode="numeric" aria-label="页码">
+      <input name="page" type="number" min="1" max="${pages}" value="${page}" inputmode="numeric" aria-label="${tx(
+        lang,
+        '页码',
+        'Page number',
+      )}">
       <span>/ ${pages}</span>
-      <button type="submit">跳转到</button>
+      <button type="submit">${tx(lang, '跳转到', 'Go')}</button>
     </form>
-    ${link(page + 1, '下一页 →', page >= pages)}
+    ${link(page + 1, tx(lang, '下一页 →', 'Next →'), page >= pages)}
   </div>`;
 }
 
@@ -643,15 +744,39 @@ async function favoritesView(userid: string, ctx: CardCtx, page = 1): Promise<st
       const bindUrl = await buildAuthorizeUrl(userid, { returnPath: back }).catch(() => null);
       const action =
         bindUrl === null
-          ? '<div class="hint">回微信发「绑定 GitHub」即可完成绑定。</div>'
-          : `<a class="bind-btn" href="${escapeHtml(bindUrl)}">${pixelIcon('starFill', 14)}<span>绑定 GitHub</span></a>`;
+          ? `<div class="hint">${tx(
+              ctx.lang,
+              '回微信发「绑定 GitHub」即可完成绑定。',
+              'Send “bind GitHub” in WeChat to connect.',
+            )}</div>`
+          : `<a class="bind-btn" href="${escapeHtml(bindUrl)}">${pixelIcon('starFill', 14)}<span>${tx(
+              ctx.lang,
+              '绑定 GitHub',
+              'Connect GitHub',
+            )}</span></a>`;
       return `<div class="empty">
-        <div>收藏会同步成你 GitHub 的 star。先绑定 GitHub。</div>
+        <div>${tx(
+          ctx.lang,
+          '收藏会同步成你 GitHub 的 star。先绑定 GitHub。',
+          'Saving a repo stars it on GitHub. Connect GitHub first.',
+        )}</div>
         <div class="empty-act">${action}</div>
       </div>`;
     }
-    return `<div class="empty">还没有收藏。<br>点卡片上的「收藏」，会同步到你 GitHub 的 star。
-      <br><a href="/api/panel?view=mobile&tab=trending&t=${encodeURIComponent(ctx.token)}">去热榜挑一个 →</a></div>`;
+    return `<div class="empty">${tx(
+      ctx.lang,
+      '还没有收藏。',
+      'Nothing saved yet.',
+    )}<br>${tx(
+      ctx.lang,
+      '点卡片上的「收藏」，会同步到你 GitHub 的 star。',
+      'Tap Save on a card to star it on GitHub.',
+    )}
+      <br><a href="/api/panel?view=mobile&tab=trending&t=${encodeURIComponent(ctx.token)}">${tx(
+        ctx.lang,
+        '去热榜挑一个 →',
+        'Browse trending →',
+      )}</a></div>`;
   }
   // 历史收藏补星：绑定 GitHub 时导入的 star 只存了仓库名，repos 里没有对应行，
   // 卡片上就没有 ★。进页时用一次 GraphQL 批量补齐这一页，首屏直接显示星标；
@@ -671,6 +796,7 @@ async function favoritesView(userid: string, ctx: CardCtx, page = 1): Promise<st
     return {
       ...item,
       description: item.description ?? meta.description,
+      descriptionEn: item.descriptionEn ?? meta.description,
       stars: item.stars > 0 ? item.stars : meta.stars,
       language: item.language ?? meta.language,
     };
@@ -693,8 +819,16 @@ async function favoritesView(userid: string, ctx: CardCtx, page = 1): Promise<st
   // 否则「卡片没了、还写着 3 个」，用户不知道该信哪个。
   const head =
     pages > 1
-      ? `我的收藏 · <span id="fav-total">${total}</span> 个 · 第 <span id="fav-page">${current}</span>/<span id="fav-pages">${pages}</span> 页`
-      : `我的收藏 · <span id="fav-total">${total}</span>`;
+      ? tx(
+          ctx.lang,
+          `我的收藏 · <span id="fav-total">${total}</span> 个 · 第 <span id="fav-page">${current}</span>/<span id="fav-pages">${pages}</span> 页`,
+          `Saved · <span id="fav-total">${total}</span> · page <span id="fav-page">${current}</span>/<span id="fav-pages">${pages}</span>`,
+        )
+      : tx(
+          ctx.lang,
+          `我的收藏 · <span id="fav-total">${total}</span>`,
+          `Saved · <span id="fav-total">${total}</span>`,
+        );
   return `<div class="daylabel" id="fav-head">${head}</div>
     <div class="list">${shownItems
       .map((r) =>
@@ -703,11 +837,12 @@ async function favoritesView(userid: string, ctx: CardCtx, page = 1): Promise<st
         }),
       )
       .join('')}</div>
-    ${panelPager(current, pages, ctx.token, 'favorites')}`;
+    ${panelPager(current, pages, ctx.token, 'favorites', ctx.lang)}`;
 }
 
-function accountView(userid: string, token: string): Promise<string> {
+function accountView(userid: string, token: string, lang: UiLang): Promise<string> {
   // 「我的」首屏只放身份 + 成长 + 集卡；设置项全部折叠，别让用户一进来就面对长表单。
+  const L = (zh: string, en: string): string => tx(lang, zh, en);
   return Promise.all([
     mobileAccount(userid),
     readTarotCollection(userid),
@@ -716,7 +851,10 @@ function accountView(userid: string, token: string): Promise<string> {
     const countOptions = Array.from({ length: 8 }, (_, i) => i + 1)
       .map(
         (n) =>
-          `<option value="${n}"${n === a.digestCount ? ' selected' : ''}>${n} 条</option>`,
+          `<option value="${n}"${n === a.digestCount ? ' selected' : ''}>${L(
+            `${n} 条`,
+            `${n}`,
+          )}</option>`,
       )
       .join('');
     // 时间只给整点 / 半点：定时器每 30 分钟才 tick 一次，分钟精度兑现不了。
@@ -731,54 +869,97 @@ function accountView(userid: string, token: string): Promise<string> {
     const opportunityOptions = Array.from({ length: 4 }, (_, i) => i)
       .map(
         (n) =>
-          `<option value="${n}"${n === a.opportunityCount ? ' selected' : ''}>${n} 条</option>`,
+          `<option value="${n}"${n === a.opportunityCount ? ' selected' : ''}>${L(
+            `${n} 条`,
+            `${n}`,
+          )}</option>`,
       )
       .join('');
-    const countHint = `企微一条消息最多 8 条：${a.opportunityCount} 条机会 + ${Math.min(
-      a.digestCount,
-      7 - a.opportunityCount,
-    )} 条热榜 + 1 个面板入口。`;
+    const countHint = L(
+      `企微一条消息最多 8 条：${a.opportunityCount} 条机会 + ${Math.min(
+        a.digestCount,
+        7 - a.opportunityCount,
+      )} 条热榜 + 1 个面板入口。`,
+      `A WeCom message holds up to 8: ${a.opportunityCount} picks + ${Math.min(
+        a.digestCount,
+        7 - a.opportunityCount,
+      )} trending + 1 panel link.`,
+    );
     const setKeyHref = `/api/panel?view=mobile-setkey&k=${encodeURIComponent(a.setKeyToken)}&t=${encodeURIComponent(token)}`;
     const llmShort = a.llm.custom
-      ? `自定义 · ${escapeHtml(a.llm.model ?? '')}`
-      : '默认（免费）';
+      ? `${L('自定义', 'Custom')} · ${escapeHtml(a.llm.model ?? '')}`
+      : L('默认（免费）', 'Default (free)');
     // 「关注方向」以前只在详情里显示、没有输入入口；现在做成可多选的 chips，
     // 和关键词/语言一起提交，用户在哪一项都能改。
     const topicChips = DIRECTIONS.map(
       (direction) =>
         `<label class="pref-chip"><input type="checkbox" name="topics" value="${direction.key}"${
           a.topics.includes(direction.key) ? ' checked' : ''
-        }><span>${escapeHtml(direction.label)}</span></label>`,
+        }><span>${escapeHtml(
+          lang === 'en' ? DIRECTION_LABELS_EN[direction.key] ?? direction.label : direction.label,
+        )}</span></label>`,
     ).join('');
 
     // 「我的口味」分两层：上面是从收藏 + 红心真正攒出来的，下面是手动设置。
     // 只显示手动设置会让点了红心的人以为「功能没生效」——这两件事必须分开说。
     const t = a.taste;
+    const sep = L('、', ', ');
     const learnedTop = [
       ...t.topics.map((x) => x.name),
       ...t.languages.map((x) => x.name),
     ].slice(0, 4);
     const learnedParts: string[] = [];
-    if (learnedTop.length > 0) learnedParts.push(`常看 ${learnedTop.join('、')}`);
-    if (t.suppressed.length > 0) learnedParts.push(`少看 ${t.suppressed.slice(0, 2).join('、')}`);
-    const directionLabel = new Map(DIRECTIONS.map((d) => [d.key, d.label]));
+    if (learnedTop.length > 0) {
+      learnedParts.push(`${L('常看', 'Often:')} ${learnedTop.join(sep)}`);
+    }
+    if (t.suppressed.length > 0) {
+      learnedParts.push(`${L('少看', 'Less:')} ${t.suppressed.slice(0, 2).join(sep)}`);
+    }
+    const directionLabel = new Map(
+      DIRECTIONS.map((d) => [
+        d.key,
+        lang === 'en' ? DIRECTION_LABELS_EN[d.key] ?? d.label : d.label,
+      ]),
+    );
     const manualLine =
       [
-        a.topics.map((key) => directionLabel.get(key) ?? key).join('、'),
-        a.languages.join('、'),
-        a.keywords.join('、'),
+        a.topics.map((key) => directionLabel.get(key) ?? key).join(sep),
+        a.languages.join(sep),
+        a.keywords.join(sep),
       ]
         .filter((part) => part !== '')
         .join(' · ');
     const tasteLine =
       learnedParts.join(' · ') ||
-      (manualLine !== '' ? `手动设置：${manualLine}` : '还没攒够——收藏或点红心，它会自己长出来');
+      (manualLine !== ''
+        ? `${L('手动设置：', 'Manual: ')}${manualLine}`
+        : L(
+            '还没攒够——收藏或点红心，它会自己长出来',
+            'Not enough yet — save a repo or tap a heart and it will grow',
+          ));
     const tasteRows = [
-      ['红心记录', `${t.likes} 个感兴趣 / ${t.dislikes} 个不感兴趣`],
-      ['收藏', `${t.favorites} 个`],
-      ['常看话题', t.topics.length ? t.topics.map((x) => x.name).join('、') : '还没攒够'],
-      ['常看语言', t.languages.length ? t.languages.map((x) => x.name).join('、') : '还没攒够'],
-      ['少看', t.suppressed.length ? t.suppressed.join('、') : '无'],
+      [
+        L('红心记录', 'Heart signals'),
+        L(
+          `${t.likes} 个感兴趣 / ${t.dislikes} 个不感兴趣`,
+          `${t.likes} interested / ${t.dislikes} not interested`,
+        ),
+      ],
+      [L('收藏', 'Saved'), L(`${t.favorites} 个`, `${t.favorites}`)],
+      [
+        L('常看话题', 'Top topics'),
+        t.topics.length ? t.topics.map((x) => x.name).join(sep) : L('还没攒够', 'Not enough yet'),
+      ],
+      [
+        L('常看语言', 'Top languages'),
+        t.languages.length
+          ? t.languages.map((x) => x.name).join(sep)
+          : L('还没攒够', 'Not enough yet'),
+      ],
+      [
+        L('少看', 'Less of'),
+        t.suppressed.length ? t.suppressed.join(sep) : L('无', 'None'),
+      ],
     ]
       .map(
         ([label, value]) =>
@@ -787,27 +968,54 @@ function accountView(userid: string, token: string): Promise<string> {
       .join('');
 
     // 首屏一张身份卡：订阅状态、推送摘要、成长连续天数都收在这里，不再各占一张卡。
-    const cadence = a.intervalDays > 1 ? `每 ${a.intervalDays} 天` : '每天';
-    const pushSummary = `${cadence} ${a.pushTime} · ${a.digestCount} 条热榜 + ${a.opportunityCount} 条机会`;
+    const cadence =
+      a.intervalDays > 1
+        ? L(`每 ${a.intervalDays} 天`, `Every ${a.intervalDays} days`)
+        : L('每天', 'Daily');
+    const pushSummary = `${cadence} ${a.pushTime} · ${a.digestCount} ${L(
+      '条热榜',
+      'trending',
+    )} + ${a.opportunityCount} ${L('条机会', 'picks')}`;
+    const growthName = lang === 'en' ? growth.nameEn ?? growth.name : growth.name;
+    const growthNext = growth.nextName === null
+      ? null
+      : lang === 'en'
+        ? growth.nextNameEn ?? growth.nextName
+        : growth.nextName;
     const growthLeft =
       growth.days === 0
-        ? '打开简报，开始第一天'
-        : `<b>连续 ${growth.days} 天</b> · ${escapeHtml(growth.name)}`;
+        ? L('打开简报，开始第一天', 'Open a digest to start day one')
+        : `<b>${L(`连续 ${growth.days} 天`, `${growth.days}-day streak`)}</b> · ${escapeHtml(growthName)}`;
     const growthRight =
       growth.days === 0
-        ? '从种子开始'
-        : growth.nextName === null
-          ? '已长成'
-          : `再 ${growth.toNext} 天到${growth.nextName}`;
+        ? L('从种子开始', 'Start as a seed')
+        : growthNext === null
+          ? L('已长成', 'Fully grown')
+          : L(
+              `再 ${growth.toNext} 天到${growthNext}`,
+              `${growth.toNext} ${growth.toNext === 1 ? 'day' : 'days'} to ${growthNext}`,
+            );
+
+    const langOption = (value: UiLang, label: string): string => {
+      const url = `/api/panel?view=mobile&tab=account&lang=${value}&t=${encodeURIComponent(
+        token,
+      )}`;
+      return lang === value
+        ? `<span class="lang-choice on" aria-current="true">${label}</span>`
+        : `<a class="lang-choice" href="${escapeHtml(url)}">${label}</a>`;
+    };
 
     return `<div class="acct-hero">
       <div class="hero-row">
-        <img class="hero-avatar" src="${escapeHtml(brandAvatarPath())}" width="44" height="44" alt="Pulse 像素小人">
+        <img class="hero-avatar" src="${escapeHtml(brandAvatarPath())}" width="44" height="44" alt="${L(
+          'Pulse 像素小人',
+          'Pulse pixel avatar',
+        )}">
         <div class="hero-id">
-          <div class="hero-name">我的 Pulse <span class="hero-badge${a.active ? '' : ' off'}">${a.active ? '已订阅' : '已暂停'}</span></div>
+          <div class="hero-name">${L('我的 Pulse', 'My Pulse')} <span class="hero-badge${a.active ? '' : ' off'}">${a.active ? L('已订阅', 'Subscribed') : L('已暂停', 'Paused')}</span></div>
           <div class="hero-sub">${escapeHtml(pushSummary)}</div>
         </div>
-        <button type="button" class="hero-pause" data-action="${a.active ? 'unsubscribe' : 'resubscribe'}">${a.active ? '暂停' : '恢复'}</button>
+        <button type="button" class="hero-pause" data-action="${a.active ? 'unsubscribe' : 'resubscribe'}">${a.active ? L('暂停', 'Pause') : L('恢复', 'Resume')}</button>
       </div>
       <div class="growth" id="growth">
         <span class="growth-plant">${plantIcon(growth.level, 2)}</span>
@@ -818,95 +1026,149 @@ function accountView(userid: string, token: string): Promise<string> {
       </div>
     </div>
 
-    ${tarotCollectionBlock(tarotCol)}
+    ${tarotCollectionBlock(tarotCol, lang)}
 
     <div class="info">
       <div class="book-head">
-        <span class="form-title">推送设置</span>
-        <button type="button" class="taste-btn" data-fold="push-detail" data-open="修改" data-close="收起">修改</button>
+        <span class="form-title">${L('推送设置', 'Push settings')}</span>
+        <button type="button" class="taste-btn" data-fold="push-detail" data-open="${L(
+          '修改',
+          'Edit',
+        )}" data-close="${L('收起', 'Close')}">${L('修改', 'Edit')}</button>
       </div>
       <div class="fold" id="push-detail">
       <form data-action="save-prefs">
       <input type="hidden" name="topicsPresent" value="1">
-      <label>推送时间（北京时间，整点 / 半点） <select name="pushTime" required>${timeOptions}</select></label>
-      <label>热榜条数 <select name="digestCount" required>${countOptions}</select></label>
-      <label>机会条数 <select name="opportunityCount" required>${opportunityOptions}</select></label>
+      <label>${L(
+        '推送时间（北京时间，整点 / 半点）',
+        'Push time (Beijing time, on the hour / half hour)',
+      )} <select name="pushTime" required>${timeOptions}</select></label>
+      <label>${L('热榜条数', 'Trending items')} <select name="digestCount" required>${countOptions}</select></label>
+      <label>${L('机会条数', 'Opportunity items')} <select name="opportunityCount" required>${opportunityOptions}</select></label>
       <div class="form-note" id="count-hint">${escapeHtml(countHint)}</div>
-      <label>每 N 天推一次 <input name="intervalDays" type="number" min="1" max="30" value="${a.intervalDays}" required></label>
-      <label>关注方向（可多选）</label>
+      <label>${L('每 N 天推一次', 'Send every N days')} <input name="intervalDays" type="number" min="1" max="30" value="${a.intervalDays}" required></label>
+      <label>${L('关注方向（可多选）', 'Areas (multi-select)')}</label>
       <div class="pref-chips">${topicChips}</div>
-      <label>关键词（逗号分隔） <input name="keywords" value="${escapeHtml(a.keywords.join('，'))}" placeholder="agent，前端"></label>
-      <label>语言（逗号分隔） <input name="languages" value="${escapeHtml(a.languages.join('，'))}" placeholder="Python，Rust"></label>
-      <div class="form-note">机会（联想仓库）明天按新口味生成，今天已生成的不重算；热榜的方向 / 语言 / 关键词筛选即时生效，推送时间与条数也即时生效。</div>
-      <button type="submit">保存设置</button>
+      <label>${L('关键词（逗号分隔）', 'Keywords (comma-separated)')} <input name="keywords" value="${escapeHtml(
+        a.keywords.join(L('，', ', ')),
+      )}" placeholder="${L('agent，前端', 'agent, frontend')}"></label>
+      <label>${L('语言（逗号分隔）', 'Languages (comma-separated)')} <input name="languages" value="${escapeHtml(
+        a.languages.join(L('，', ', ')),
+      )}" placeholder="Python, Rust"></label>
+      <div class="form-note">${L(
+        '机会（联想仓库）明天按新口味生成，今天已生成的不重算；热榜的方向 / 语言 / 关键词筛选即时生效，推送时间与条数也即时生效。',
+        'Opportunities are rebuilt with the new taste tomorrow; today’s stay as they are. Trending filters and push time / counts apply immediately.',
+      )}</div>
+      <button type="submit">${L('保存设置', 'Save settings')}</button>
       </form>
       </div>
     </div>
 
     <div class="info">
-      <div class="form-title">我的口味</div>
+      <div class="book-head">
+        <span class="form-title">${L('语言', 'Language')}</span>
+        <span class="lang-switch">${langOption('zh', '中文')}${langOption('en', 'EN')}</span>
+      </div>
+    </div>
+
+    <div class="info">
+      <div class="form-title">${L('我的口味', 'My taste')}</div>
       <div class="taste-line">${escapeHtml(tasteLine)}</div>
       <div class="fold" id="taste-detail">
         ${tasteRows}
       </div>
       <div class="taste-acts">
-        <button type="button" class="taste-btn" data-fold="taste-detail" data-open="看看" data-close="收起">看看</button>
-        <button type="button" class="taste-btn danger" data-confirm-reset="taste">重置口味</button>
+        <button type="button" class="taste-btn" data-fold="taste-detail" data-open="${L(
+          '看看',
+          'View',
+        )}" data-close="${L('收起', 'Close')}">${L('看看', 'View')}</button>
+        <button type="button" class="taste-btn danger" data-confirm-reset="taste">${L(
+          '重置口味',
+          'Reset taste',
+        )}</button>
       </div>
     </div>
 
     <div class="info">
-      <div class="form-title">分享给朋友</div>
+      <div class="form-title">${L('分享给朋友', 'Share with friends')}</div>
       <div class="share-row">
-        <div class="share-buddy"><img src="${escapeHtml(brandAvatarPath())}" width="72" height="72" alt="Pulse 像素小人"></div>
-        <div class="share-copy">这个页面只属于你，转发后对方打不开。想让朋友用，请分享公开入口。</div>
+        <div class="share-buddy"><img src="${escapeHtml(brandAvatarPath())}" width="72" height="72" alt="${L(
+          'Pulse 像素小人',
+          'Pulse pixel avatar',
+        )}"></div>
+        <div class="share-copy">${L(
+          '这个页面只属于你，转发后对方打不开。想让朋友用，请分享公开入口。',
+          'This page is yours; a forwarded link won’t open for anyone else. Share the public entry instead.',
+        )}</div>
       </div>
-      <button type="button" class="wide" data-share-join>分享公开入口</button>
+      <button type="button" class="wide" data-share-join>${L('分享公开入口', 'Share public entry')}</button>
     </div>
 
     <div class="info">
       <div class="book-head">
-        <span class="form-title">追踪的仓库 <span class="book-count">${a.tracked} 个</span></span>
-        <button type="button" class="taste-btn" data-fold="tracked-detail" data-open="管理" data-close="收起">管理</button>
+        <span class="form-title">${L('追踪的仓库', 'Tracked repos')} <span class="book-count">${L(
+          `${a.tracked} 个`,
+          `${a.tracked}`,
+        )}</span></span>
+        <button type="button" class="taste-btn" data-fold="tracked-detail" data-open="${L(
+          '管理',
+          'Manage',
+        )}" data-close="${L('收起', 'Close')}">${L('管理', 'Manage')}</button>
       </div>
       <div class="fold" id="tracked-detail">
         ${a.trackedItems.length
           ? a.trackedItems
               .map(
                 (t) =>
-                  `<div class="fact"><span>${escapeHtml(t.displayName)}</span><button type="button" data-remove-tracked="${escapeHtml(t.identifier)}">取消</button></div>`,
+                  `<div class="fact"><span>${escapeHtml(t.displayName)}</span><button type="button" data-remove-tracked="${escapeHtml(t.identifier)}">${L('取消', 'Remove')}</button></div>`,
               )
               .join('')
-          : '<div class="hint">还没有追踪，在下面添加。</div>'}
+          : `<div class="hint">${L('还没有追踪，在下面添加。', 'Nothing tracked yet — add one below.')}</div>`}
         <form data-action="add-tracked">
-          <input name="identifier" placeholder="owner/repo 或关键词" required>
-          <button type="submit">添加追踪</button>
+          <input name="identifier" placeholder="${L('owner/repo 或关键词', 'owner/repo or keyword')}" required>
+          <button type="submit">${L('添加追踪', 'Add tracking')}</button>
         </form>
       </div>
     </div>
 
     <div class="info">
       <div class="book-head">
-        <span class="form-title">AI 模型 <span class="book-count">${llmShort}</span></span>
-        <button type="button" class="taste-btn" data-fold="llm-detail" data-open="设置" data-close="收起">设置</button>
+        <span class="form-title">${L('AI 模型', 'AI model')} <span class="book-count">${llmShort}</span></span>
+        <button type="button" class="taste-btn" data-fold="llm-detail" data-open="${L(
+          '设置',
+          'Set up',
+        )}" data-close="${L('收起', 'Close')}">${L('设置', 'Set up')}</button>
       </div>
       <div class="fold" id="llm-detail">
-        <div class="info-row"><span>每日互动上限</span><span>${a.llm.custom ? `${a.llm.dailyLimit} 次` : '不适用'}</span></div>
+        <div class="info-row"><span>${L('每日互动上限', 'Daily interaction limit')}</span><span>${
+          a.llm.custom
+            ? L(`${a.llm.dailyLimit} 次`, `${a.llm.dailyLimit} / day`)
+            : L('不适用', 'N/A')
+        }</span></div>
         <div class="form-note">${
           a.llm.custom
-            ? '上限只限制花费，不防 Key 泄露；超了当天自动回到免费规则，次日 0 点恢复。'
-            : '不配 Key 也能用：规则解析 + 共享缓存，不调用模型、不产生费用，也没有次数限制。填了自己的 Key 才有每日上限（默认 50 次）。'
+            ? L(
+                '上限只限制花费，不防 Key 泄露；超了当天自动回到免费规则，次日 0 点恢复。',
+                'The limit caps spending, not key leaks. Past it, you fall back to the free rules until midnight.',
+              )
+            : L(
+                '不配 Key 也能用：规则解析 + 共享缓存，不调用模型、不产生费用，也没有次数限制。填了自己的 Key 才有每日上限（默认 50 次）。',
+                'No key needed: rule parsing + shared cache, no model calls, no cost, no cap. With your own key there is a daily limit (50 by default).',
+              )
         }</div>
         ${
           a.llm.custom
             ? `<form data-action="save-llm-limit">
-          <label>每天最多互动 <input name="dailyLimit" type="number" min="1" max="500" value="${a.llm.dailyLimit}" required> 次</label>
-          <button type="submit">保存上限</button>
+          <label>${L('每天最多互动', 'Max interactions per day')} <input name="dailyLimit" type="number" min="1" max="500" value="${a.llm.dailyLimit}" required> ${L('次', '')}</label>
+          <button type="submit">${L('保存上限', 'Save limit')}</button>
         </form>`
             : ''
         }
-        <a class="wide link" href="${escapeHtml(setKeyHref)}">配置 / 更换我的 AI Key →</a>
-        ${a.llm.custom ? '<button type="button" class="wide danger" data-action="clear-llm">删除我的 Key</button>' : ''}
+        <a class="wide link" href="${escapeHtml(setKeyHref)}">${L(
+          '配置 / 更换我的 AI Key →',
+          'Set up / replace my AI key →',
+        )}</a>
+        ${a.llm.custom ? `<button type="button" class="wide danger" data-action="clear-llm">${L('删除我的 Key', 'Delete my key')}</button>` : ''}
       </div>
     </div>
 
@@ -915,13 +1177,33 @@ function accountView(userid: string, token: string): Promise<string> {
     (function(){
       var toast=document.getElementById('acct-toast');
       if(!toast) return;
+      var MSG={
+        net:${JSON.stringify(L('网络错误，稍后再试。', 'Network error — try again shortly.'))},
+        armed:${JSON.stringify(L('再点一次清空', 'Tap again to clear'))},
+        copied:${JSON.stringify(L('分享链接已复制', 'Share link copied'))},
+        copyFail:${JSON.stringify(L('复制失败，点下面「先看看分享页」再转发。', 'Copy failed — open the share page and forward from there.'))},
+        manual:${JSON.stringify(L('请点下面「先看看分享页」，用浏览器菜单转发。', 'Open the share page and use your browser menu to forward.'))},
+        hint:${JSON.stringify(
+          L(
+            '企微一条消息最多 8 条：##OPP## 条机会 + ##DIG## 条热榜 + 1 个面板入口。',
+            'One WeCom message holds 8 items: ##OPP## opportunities + ##DIG## trending + 1 panel link.',
+          ),
+        )},
+        shareTitle:${JSON.stringify(L('Pulse · 每天一份中文 GitHub 热榜简报', 'Pulse · a daily GitHub trending digest'))},
+        shareText:${JSON.stringify(
+          L(
+            '每天从 GitHub 热榜里挑几条值得看的项目，用中文写简介和「适合谁」。',
+            'A few worth-reading GitHub projects each day, with a short intro and who it’s for.',
+          ),
+        )}
+      };
       function show(msg,ok){ toast.textContent=msg; toast.style.background=ok?'#EAF3DE':'#FCEBEB'; toast.hidden=false; setTimeout(function(){toast.hidden=true;},2600); }
       function post(action,params){
         var body=new URLSearchParams(); body.set('action',action);
         for(var k in params){ body.set(k,params[k]); }
         fetch('/api/panel?view=mobile&action='+action+'&t=${encodeURIComponent(token)}',{
           method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:body
-        }).then(function(r){return r.json();}).then(function(j){ show(j.message,j.ok); if(j.ok) setTimeout(function(){location.reload();},900); }).catch(function(){show('网络错误，稍后再试。',false);});
+        }).then(function(r){return r.json();}).then(function(j){ show(j.message,j.ok); if(j.ok) setTimeout(function(){location.reload();},900); }).catch(function(){show(MSG.net,false);});
       }
       document.querySelectorAll('form[data-action]').forEach(function(f){
         f.addEventListener('submit',function(e){
@@ -939,7 +1221,7 @@ function accountView(userid: string, token: string): Promise<string> {
         if(!oppSel||!hintEl) return;
         var o=Number(oppSel.value)||0;
         var d=digestSel?Number(digestSel.value)||1:8;
-        hintEl.textContent='企微一条消息最多 8 条：'+o+' 条机会 + '+Math.min(d,7-o)+' 条热榜 + 1 个面板入口。';
+        hintEl.textContent=MSG.hint.replace('##OPP##',o).replace('##DIG##',Math.min(d,7-o));
       }
       if(oppSel&&hintEl){
         oppSel.addEventListener('change',renderCountHint);
@@ -956,7 +1238,7 @@ function accountView(userid: string, token: string): Promise<string> {
       document.querySelectorAll('button[data-confirm-reset]').forEach(function(b){
         b.addEventListener('click',function(){
           if(b.getAttribute('data-armed')!=='1'){
-            b.setAttribute('data-armed','1'); b.textContent='再点一次清空'; b.classList.add('armed'); return;
+            b.setAttribute('data-armed','1'); b.textContent=MSG.armed; b.classList.add('armed'); return;
           }
           post('reset-taste',{});
         });
@@ -969,14 +1251,14 @@ function accountView(userid: string, token: string): Promise<string> {
           if(navigator.share){
             // 分享出去的是公开入口，卡片标题也用公开文案：
             // document.title 是「我的简报」，发出去别人不知道这是什么。
-            navigator.share({title:'Pulse · 每天一份中文 GitHub 热榜简报',text:'每天从 GitHub 热榜里挑几条值得看的项目，用中文写简介和「适合谁」。',url:url}).catch(function(){});
+            navigator.share({title:MSG.shareTitle,text:MSG.shareText,url:url}).catch(function(){});
             return;
           }
           if(navigator.clipboard&&navigator.clipboard.writeText){
-            navigator.clipboard.writeText(url).then(function(){show('分享链接已复制',true);},function(){show('复制失败，点下面「先看看分享页」再转发。',false);});
+            navigator.clipboard.writeText(url).then(function(){show(MSG.copied,true);},function(){show(MSG.copyFail,false);});
             return;
           }
-          show('请点下面「先看看分享页」，用浏览器菜单转发。',false);
+          show(MSG.manual,false);
         });
       });
     })();
@@ -985,7 +1267,13 @@ function accountView(userid: string, token: string): Promise<string> {
 }
 
 /** 设置模型页：和面板同一张纸，不再跳到另一套视觉的老页面。 */
-export function setKeyView(token: string, panelToken: string, presetKey = ''): string {
+export function setKeyView(
+  token: string,
+  panelToken: string,
+  presetKey = '',
+  lang: UiLang = 'zh',
+): string {
+  const L = (zh: string, en: string): string => tx(lang, zh, en);
   const action = `/api/set-key?t=${encodeURIComponent(token)}&m=1&b=${encodeURIComponent(panelToken)}`;
   const preset = PRESETS.find((p) => p.key === presetKey);
   // 推荐卡：点「用这个」只回填地址和模型名；Key 永远由用户自己去官网拿。
@@ -993,15 +1281,18 @@ export function setKeyView(token: string, panelToken: string, presetKey = ''): s
   const card = (p: LlmPreset): string => {
     const useHref = `/api/panel?view=mobile-setkey&k=${encodeURIComponent(token)}&t=${encodeURIComponent(
       panelToken,
-    )}&p=${encodeURIComponent(p.key)}`;
+    )}&p=${encodeURIComponent(p.key)}${lang === 'en' ? '&lang=en' : ''}`;
     return `<div class="preset">
-      <div class="preset-head"><strong>${escapeHtml(p.label)}</strong><span class="preset-badge tier-${p.tier}">${escapeHtml(
-        TIER_LABELS[p.tier],
+      <div class="preset-head"><strong>${escapeHtml(lang === 'en' ? p.labelEn : p.label)}</strong><span class="preset-badge tier-${p.tier}">${escapeHtml(
+        lang === 'en' ? TIER_LABELS_EN[p.tier] : TIER_LABELS[p.tier],
       )}</span></div>
-      <div class="preset-note">${escapeHtml(p.priceNote)}</div>
+      <div class="preset-note">${escapeHtml(lang === 'en' ? p.priceNoteEn : p.priceNote)}</div>
       <div class="preset-acts">
-        <a class="preset-use" href="${escapeHtml(useHref)}">用这个</a>
-        <a href="${escapeHtml(p.signupUrl)}" target="_blank" rel="noopener noreferrer">去官网拿 Key →</a>
+        <a class="preset-use" href="${escapeHtml(useHref)}">${L('用这个', 'Use this')}</a>
+        <a href="${escapeHtml(p.signupUrl)}" target="_blank" rel="noopener noreferrer">${L(
+          '去官网拿 Key →',
+          'Get a key →',
+        )}</a>
       </div>
     </div>`;
   };
@@ -1012,24 +1303,37 @@ export function setKeyView(token: string, panelToken: string, presetKey = ''): s
       : `<div class="preset-group">${title}</div>${items.map(card).join('')}`;
   };
   const body = `<div class="info">
-    <div class="form-title">配置我的 AI Key</div>
-    <div class="form-note">Key 只用于你自己的互动：加密存储，不写进聊天和日志，也不会经过我们的代理转发。保存前会试连一次，连不通不落库。</div>
-    <div class="form-note">不知道选哪个：中文免费选智谱；想更稳选 DeepSeek（按量，很便宜）；能访问境外网络可以试 OpenRouter 免费档。</div>
-    ${group('国内直连', 'domestic')}
-    ${group('需要境外网络', 'overseas')}
-    <div class="form-note">点「用这个」会自动填好下面两项；Key 需要你去官网注册后自己生成，再粘进来。其他 OpenAI 兼容接口也能直接填。</div>
+    <div class="form-title">${L('配置我的 AI Key', 'Set up my AI key')}</div>
+    <div class="form-note">${L(
+      'Key 只用于你自己的互动：加密存储，不写进聊天和日志，也不会经过我们的代理转发。保存前会试连一次，连不通不落库。',
+      'The key is only used for your own interactions: stored encrypted, never written to chat or logs, never proxied through us. We test the connection once before saving; a failed test is not stored.',
+    )}</div>
+    <div class="form-note">${L(
+      '不知道选哪个：中文免费选智谱；想更稳选 DeepSeek（按量，很便宜）；能访问境外网络可以试 OpenRouter 免费档。',
+      'Not sure which: start with the free Zhipu tier for Chinese; DeepSeek for steadier quality (pay per use, very cheap); OpenRouter’s free tier if you can reach overseas networks.',
+    )}</div>
+    ${group(L('国内直连', 'Direct from China'), 'domestic')}
+    ${group(L('需要境外网络', 'Needs overseas access'), 'overseas')}
+    <div class="form-note">${L(
+      '点「用这个」会自动填好下面两项；Key 需要你去官网注册后自己生成，再粘进来。其他 OpenAI 兼容接口也能直接填。',
+      '“Use this” fills the two fields below; you still register on the official site and paste your own key. Any other OpenAI-compatible endpoint works too.',
+    )}</div>
     <form method="post" action="${escapeHtml(action)}">
-      <label>接口地址（Base URL）<input name="baseUrl" value="${escapeHtml(preset?.baseUrl ?? '')}" placeholder="https://api.deepseek.com/v1" inputmode="url" autocomplete="off"></label>
-      <label>模型名<input name="model" value="${escapeHtml(preset?.model ?? '')}" placeholder="deepseek-chat" autocomplete="off"></label>
-      <label>API Key<input name="apiKey" type="password" placeholder="sk-…" autocomplete="new-password"></label>
-      <button type="submit" class="wide">保存并试连</button>
+      <label>${L('接口地址（Base URL）', 'Base URL')}<input name="baseUrl" value="${escapeHtml(preset?.baseUrl ?? '')}" placeholder="https://api.deepseek.com/v1" inputmode="url" autocomplete="off"></label>
+      <label>${L('模型名', 'Model')}<input name="model" value="${escapeHtml(preset?.model ?? '')}" placeholder="deepseek-chat" autocomplete="off"></label>
+      <label>${L('API Key', 'API key')}<input name="apiKey" type="password" placeholder="sk-…" autocomplete="new-password"></label>
+      <button type="submit" class="wide">${L('保存并试连', 'Save and test')}</button>
     </form>
   </div>`;
+  const backQuery = `view=mobile&tab=account&t=${encodeURIComponent(panelToken)}${
+    lang === 'en' ? '&lang=en' : ''
+  }`;
   return mobileDocument({
-    title: '配置 AI Key',
+    title: L('配置 AI Key', 'AI key setup'),
+    lang,
     back: {
-      href: `/api/panel?view=mobile&tab=account&t=${encodeURIComponent(panelToken)}`,
-      label: '← 返回我的',
+      href: `/api/panel?${backQuery}`,
+      label: L('← 返回我的', '← Back to Me'),
     },
     body,
   });
@@ -1041,12 +1345,32 @@ export function renderMobilePanel(
   tab: string,
   body: string,
   baseUrl?: string,
+  lang: UiLang = 'zh',
 ): string {
   const validTabs = new Set(['opportunity', 'trending', 'favorites', 'account']);
   const current = validTabs.has(tab) ? tab : 'opportunity';
   const script = `<div class="toast" id="card-toast" hidden></div>
     <script>
     (function(){
+      var MSG={
+        net:${JSON.stringify(tx(lang, '网络错误，稍后再试。', 'Network error — try again shortly.'))},
+        proc:${JSON.stringify(tx(lang, '处理中…', 'Working…'))},
+        shuffleBusy:${JSON.stringify(tx(lang, '正在找…', 'Searching…'))},
+        foldMore:${JSON.stringify(tx(lang, '展开其余 ##N## 个 ↓', 'Show ##N## more ↓'))},
+        foldClose:${JSON.stringify(tx(lang, '收起 ↑', 'Close ↑'))},
+        emptyPage:${JSON.stringify(tx(lang, '这一页已经空了。', 'This page is empty.'))},
+        goPage:${JSON.stringify(tx(lang, '去第 ##N## 页 →', 'Go to page ##N## →'))},
+        noFavs:${JSON.stringify(
+          tx(
+            lang,
+            '还没有收藏。<br>点卡片上的「收藏」，会同步到你 GitHub 的 star。',
+            'Nothing saved yet.<br>Tap “Save” on a card and it syncs to your GitHub stars.',
+          ),
+        )},
+        pickOne:${JSON.stringify(tx(lang, '去热榜挑一个 →', 'Pick one from Trending →'))},
+        favPageUrl:'/api/panel?view=mobile&tab=favorites&page=',
+        trendingUrl:'/api/panel?view=mobile&tab=trending&t=${encodeURIComponent(token)}'
+      };
       // 成长：页面 JS 真正跑起来才算「今天来过」，挡掉链接预览机器人。
       // 按北京日期去重；服务端当天幂等，多设备/清缓存重复请求也没关系。
       try{
@@ -1092,8 +1416,8 @@ export function renderMobilePanel(
         var cur=parseInt(curEl&&curEl.textContent||'1',10)||1;
         var last=(typeof pages==='number'&&pages>0)?pages:1;
         if(n>0){
-          if(cur>last){ location.replace('/api/panel?view=mobile&tab=favorites&page='+last+'&t=${encodeURIComponent(token)}'); return; }
-          box.innerHTML='<div class="empty">这一页已经空了。<br><a href="/api/panel?view=mobile&tab=favorites&page='+last+'&t=${encodeURIComponent(token)}">去第 '+last+' 页 →</a></div>';
+          if(cur>last){ location.replace(MSG.favPageUrl+last+'&t=${encodeURIComponent(token)}'); return; }
+          box.innerHTML='<div class="empty">'+MSG.emptyPage+'<br><a href="'+MSG.favPageUrl+last+'&t=${encodeURIComponent(token)}">'+MSG.goPage.replace('##N##',last)+'</a></div>';
           var pg=document.querySelector('.pager');
           if(pg&&pg.parentNode) pg.parentNode.removeChild(pg);
           return;
@@ -1101,8 +1425,8 @@ export function renderMobilePanel(
         // 一张不剩：标题里的「我的收藏 · 0」和空态说的是同一件事，留一个就够。
         var h=document.getElementById('fav-head');
         if(h) h.style.display='none';
-        box.innerHTML='<div class="empty">还没有收藏。<br>点卡片上的「收藏」，会同步到你 GitHub 的 star。'
-          +'<br><a href="/api/panel?view=mobile&tab=trending&t=${encodeURIComponent(token)}">去热榜挑一个 →</a></div>';
+        box.innerHTML='<div class="empty">'+MSG.noFavs
+          +'<br><a href="'+MSG.trendingUrl+'">'+MSG.pickOne+'</a></div>';
         var pager=document.querySelector('.pager');
         if(pager&&pager.parentNode) pager.parentNode.removeChild(pager);
       }
@@ -1135,7 +1459,7 @@ export function renderMobilePanel(
             else card.classList.remove('is-collapsed');
           };
           var body=new URLSearchParams(); body.set('repo',repo);
-          show('处理中…',true);
+          show(MSG.proc,true);
           if(btn) btn.disabled=true;
           fetch('/api/panel?view=mobile&action='+postAction+'&tab=${encodeURIComponent(current)}&t=${encodeURIComponent(token)}',{
             method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:body
@@ -1174,7 +1498,7 @@ export function renderMobilePanel(
             }
             if(btn) btn.disabled=false;
             show(j.message,true);
-          }).catch(function(){ if(btn) btn.disabled=false; show('网络错误，稍后再试。',false); });
+          }).catch(function(){ if(btn) btn.disabled=false; show(MSG.net,false); });
         });
       });
       // 已收起的机会卡：点整行展开，只是查看，不撤「不感兴趣」信号。
@@ -1197,7 +1521,7 @@ export function renderMobilePanel(
           }).then(function(r){return r.json();}).then(function(j){
             show(j.message,j.ok);
             if(j.ok){ keep(j.message); setTimeout(function(){location.reload();},800); }
-          }).catch(function(){ show('网络错误，稍后再试。',false); });
+          }).catch(function(){ show(MSG.net,false); });
         });
       });
       // 换一批：服务端重跑一次联想（排除已展示/已领），成功后整页刷新——
@@ -1206,14 +1530,14 @@ export function renderMobilePanel(
         b.addEventListener('click',function(){
           if(b.disabled) return;
           var old=b.textContent;
-          b.disabled=true; b.textContent='正在找…';
+          b.disabled=true; b.textContent=MSG.shuffleBusy;
           fetch('/api/panel?view=mobile&action=shuffle&t=${encodeURIComponent(token)}',{
             method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:''
           }).then(function(r){return r.json();}).then(function(j){
             show(j.message,j.ok);
             if(j.ok){ keep(j.message); location.reload(); }
             else { b.disabled=false; b.textContent=old; }
-          }).catch(function(){ show('网络错误，稍后再试。',false); b.disabled=false; b.textContent=old; });
+          }).catch(function(){ show(MSG.net,false); b.disabled=false; b.textContent=old; });
         });
       });
       // 页码跳转：输入框敲个数字回车就走，比连点上一页/下一页快
@@ -1236,10 +1560,67 @@ export function renderMobilePanel(
           if(!box) return;
           var open=box.style.display==='block';
           box.style.display=open?'none':'block';
-          var back=b.getAttribute('data-open')||('展开其余 '+b.getAttribute('data-rest')+' 个 ↓');
-          var close=b.getAttribute('data-close')||'收起 ↑';
+          var back=b.getAttribute('data-open')||MSG.foldMore.replace('##N##',b.getAttribute('data-rest'));
+          var close=b.getAttribute('data-close')||MSG.foldClose;
           b.textContent=open?back:close;
         });
+      });
+      // 像素滚动条：宽度/位置跟 .read-list 的真实滚动同步；不溢出就藏起来。
+      function syncReadScroll(sc){
+        var list=sc.previousElementSibling;
+        if(!list||!list.classList||!list.classList.contains('read-list')) return;
+        var max=list.scrollWidth-list.clientWidth;
+        if(max<=1){ sc.classList.remove('on'); return; }
+        sc.classList.add('on');
+        var thumb=sc.firstElementChild; if(!thumb) return;
+        var track=sc.clientWidth;
+        var tw=Math.max(18,Math.round(track*list.clientWidth/list.scrollWidth));
+        thumb.style.width=tw+'px';
+        thumb.style.transform='translateX('+Math.round((track-tw)*list.scrollLeft/max)+'px)';
+      }
+      document.querySelectorAll('.read-scroll').forEach(function(sc){
+        var list=sc.previousElementSibling;
+        if(!list) return;
+        list.addEventListener('scroll',function(){ syncReadScroll(sc); },{passive:true});
+        window.addEventListener('resize',function(){ syncReadScroll(sc); });
+        syncReadScroll(sc);
+        var thumb=sc.firstElementChild;
+        if(!thumb) return;
+        var dragging=false, startX=0, startLeft=0, span=0, maxScroll=0;
+        thumb.addEventListener('pointerdown',function(e){
+          dragging=true; startX=e.clientX; startLeft=list.scrollLeft;
+          span=sc.clientWidth-thumb.offsetWidth;
+          maxScroll=list.scrollWidth-list.clientWidth;
+          // 拖动时关掉 scroll-snap，否则每移一下都被吸到卡片边缘
+          list.classList.add('dragging');
+          try{ thumb.setPointerCapture(e.pointerId); }catch(err){}
+          e.preventDefault();
+        });
+        thumb.addEventListener('pointermove',function(e){
+          if(!dragging||span<=0) return;
+          list.scrollLeft=startLeft+((e.clientX-startX)/span)*maxScroll;
+          syncReadScroll(sc);
+        });
+        function endDrag(e){
+          if(!dragging) return;
+          dragging=false;
+          list.classList.remove('dragging');
+          try{ thumb.releasePointerCapture(e.pointerId); }catch(err){}
+        }
+        thumb.addEventListener('pointerup',endDrag);
+        thumb.addEventListener('pointercancel',endDrag);
+        // 点轨道空白：按点击位置跳到对应进度
+        sc.addEventListener('click',function(e){
+          if(e.target===thumb) return;
+          var rect=sc.getBoundingClientRect();
+          if(rect.width<=0) return;
+          var ratio=(e.clientX-rect.left)/rect.width;
+          list.scrollLeft=ratio*(list.scrollWidth-list.clientWidth);
+          syncReadScroll(sc);
+        });
+      });
+      window.addEventListener('load',function(){
+        document.querySelectorAll('.read-scroll').forEach(function(sc){ syncReadScroll(sc); });
       });
     })();
     </script>`;
@@ -1247,14 +1628,18 @@ export function renderMobilePanel(
   // 给一套通用说明和公开图标，至少别只剩一个「Pulse」。
   const base = baseUrl?.replace(/\/+$/, '');
   const share: ShareMeta = {
-    title: 'Pulse · 每天一份中文 GitHub 热榜简报',
-    description:
+    title: tx(lang, 'Pulse · 每天一份中文 GitHub 热榜简报', 'Pulse · a daily GitHub trending digest'),
+    description: tx(
+      lang,
       '每天从 GitHub 热榜里挑几条值得看的项目，用中文写简介和「适合谁」。',
+      'A few worth-reading GitHub projects each day, with a short intro and who it’s for.',
+    ),
     image: brandAvatarUrl(base),
   };
   return mobileDocument({
-    title: 'Pulse · 我的简报',
-    body: `${tabs(current, token)}${body}${githubCatFooterH5()}`,
+    title: tx(lang, 'Pulse · 我的简报', 'Pulse · My digest'),
+    lang,
+    body: `${tabs(current, token, lang)}${body}${githubCatFooterH5(lang)}`,
     script,
     share,
   });
@@ -1267,6 +1652,7 @@ export async function renderMobilePanelAsync(
   tab: string,
   baseUrl: string,
   page = 1,
+  lang: UiLang = 'zh',
 ): Promise<string> {
   const validTabs = new Set(['opportunity', 'trending', 'favorites', 'account']);
   const current = validTabs.has(tab) ? tab : 'opportunity';
@@ -1280,11 +1666,11 @@ export async function renderMobilePanelAsync(
       ? mobileFeedback(userid)
       : Promise.resolve(new Map<string, FeedbackKind>()),
   ]);
-  const ctx: CardCtx = { userid, token, baseUrl, favorited, feedback };
+  const ctx: CardCtx = { userid, token, baseUrl, favorited, feedback, lang };
   let body: string;
   if (current === 'opportunity') body = await opportunityView(userid, token, ctx);
   else if (current === 'trending') body = await trendingView(userid, ctx, page);
   else if (current === 'favorites') body = await favoritesView(userid, ctx, page);
-  else body = await accountView(userid, token);
-  return renderMobilePanel(userid, token, tab, body, baseUrl);
+  else body = await accountView(userid, token, lang);
+  return renderMobilePanel(userid, token, tab, body, baseUrl, lang);
 }

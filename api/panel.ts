@@ -8,7 +8,14 @@ import {
 import { verifySetKeyToken } from '../src/agent/setkey-token.js';
 import { mobileDocument } from '../src/panel/mobile-shell.js';
 import { ensureRepoMeta, FAVORITES_PAGE_SIZE } from '../src/panel/mobile-data.js';
-import { mergePreferences } from '../src/agent/subscription-store.js';
+import { mergePreferences, readSubscription } from '../src/agent/subscription-store.js';
+import {
+  normalizeUiLang,
+  tx,
+  uiLangCookie,
+  UI_LANG_COOKIE,
+  type UiLang,
+} from '../src/panel/lang.js';
 import {
   LLM_DAILY_LIMIT_PREF_KEY,
   MAX_LLM_DAILY_LIMIT,
@@ -97,12 +104,14 @@ function sendMobileNotice(
   status: number,
   title: string,
   message: string,
+  lang: UiLang = 'zh',
 ): void {
   sendHtml(
     res,
     status,
     mobileDocument({
       title,
+      lang,
       body: `<div class="notice"><h1>${escapeHtml(title)}</h1><div>${escapeHtml(message)}</div></div>`,
     }),
   );
@@ -173,8 +182,19 @@ export default async function handler(
   res: PanelResponse,
 ): Promise<void> {
   const method = req.method ?? 'GET';
+  // 语言在拿到用户之前只可能来自 URL 或设备 Cookie；错误页也按它取词。
+  const earlyLang: UiLang =
+    normalizeUiLang(queryParam(req, 'lang')) ??
+    normalizeUiLang(readCookie(cookieHeader(req), UI_LANG_COOKIE)) ??
+    'zh';
   if (method !== 'GET' && method !== 'POST') {
-    sendMobileNotice(res, 405, '请求方式不对', '面板只接受 GET / POST。');
+    sendMobileNotice(
+      res,
+      405,
+      tx(earlyLang, '请求方式不对', 'Wrong request method'),
+      tx(earlyLang, '面板只接受 GET / POST。', 'The panel only accepts GET / POST.'),
+      earlyLang,
+    );
     return;
   }
 
@@ -348,11 +368,31 @@ export default async function handler(
     return;
   }
   if (access.kind === 'full') {
-    sendMobileNotice(res, 409, '设备数量已满', '一个面板链接最多绑定 8 台设备。');
+    sendMobileNotice(
+      res,
+      409,
+      tx(earlyLang, '设备数量已满', 'Too many devices'),
+      tx(
+        earlyLang,
+        '一个面板链接最多绑定 8 台设备。',
+        'One panel link can be bound to at most 8 devices.',
+      ),
+      earlyLang,
+    );
     return;
   }
   if (access.kind === 'unavailable') {
-    sendMobileNotice(res, 503, '暂时验证不了这条链接', '服务出了点问题，过几秒再试一次。');
+    sendMobileNotice(
+      res,
+      503,
+      tx(earlyLang, '暂时验证不了这条链接', 'Can’t verify this link right now'),
+      tx(
+        earlyLang,
+        '服务出了点问题，过几秒再试一次。',
+        'Something went wrong — try again in a few seconds.',
+      ),
+      earlyLang,
+    );
     return;
   }
   if (access.kind === 'waiting') {
@@ -368,7 +408,31 @@ export default async function handler(
     return;
   }
   // 放行：总是续期 90 天设备 Cookie。
-  res.setHeader('set-cookie', access.setCookie);
+  // 语言：`?lang=`（右上角切换）> 设备 Cookie > 订阅偏好 > 中文。
+  // 显式切换同时写 Cookie 与偏好：这台设备立即生效，换设备也跟得上。
+  const queryLang = normalizeUiLang(queryParam(req, 'lang'));
+  let lang: UiLang =
+    queryLang ??
+    normalizeUiLang(readCookie(cookieHeader(req), UI_LANG_COOKIE)) ??
+    'zh';
+  if (queryLang === null && readCookie(cookieHeader(req), UI_LANG_COOKIE) === null) {
+    try {
+      const sub = await readSubscription(userid);
+      lang = normalizeUiLang(sub?.preferences.uiLang) ?? 'zh';
+    } catch {
+      // 偏好读不到就按中文；语言不该挡住面板本身
+    }
+  }
+  const cookies = [access.setCookie];
+  if (queryLang !== null) {
+    cookies.push(uiLangCookie(queryLang));
+    try {
+      await mergePreferences(userid, { uiLang: queryLang });
+    } catch {
+      // 偏好写失败不影响本次切换：Cookie 已经让这台设备生效
+    }
+  }
+  res.setHeader('set-cookie', cookies.length === 1 ? cookies[0]! : cookies);
 
   // 旧面板已下线：GET 一律 301 到 H5 对应 Tab。
   // 企微里发出去的链接、用户收藏的书签都还指着这些 view，落进那套桌面布局
@@ -401,15 +465,26 @@ export default async function handler(
   if (view === 'mobile-setkey') {
     const setKeyToken = queryParam(req, 'k');
     const { mobileDocument } = await import('../src/panel/mobile-shell.js');
-    const back = `/api/panel?view=mobile&tab=account&t=${encodeURIComponent(token)}`;
+    const back = `/api/panel?view=mobile&tab=account&t=${encodeURIComponent(token)}${
+      lang === 'en' ? '&lang=en' : ''
+    }`;
     if (verifySetKeyToken(setKeyToken) === null) {
       sendHtml(
         res,
         400,
         mobileDocument({
-          title: '链接已失效',
-          back: { href: back, label: '← 返回我的' },
-          body: '<div class="notice"><h1>这个链接过期了</h1>回面板重新点一次「配置 / 更换我的 AI Key」，会给你一张新的。</div>',
+          title: tx(lang, '链接已失效', 'Link expired'),
+          lang,
+          back: { href: back, label: tx(lang, '← 返回我的', '← Back to Me') },
+          body: `<div class="notice"><h1>${tx(
+            lang,
+            '这个链接过期了',
+            'This link has expired',
+          )}</h1>${tx(
+            lang,
+            '回面板重新点一次「配置 / 更换我的 AI Key」，会给你一张新的。',
+            'Go back to the panel and tap “Set up / replace my AI key” again for a fresh link.',
+          )}</div>`,
         }),
       );
       return;
@@ -417,7 +492,7 @@ export default async function handler(
     const { setKeyView } = await import('../src/panel/mobile-view.js');
     res.status(200);
     res.setHeader('content-type', 'text/html; charset=utf-8');
-    res.send(setKeyView(setKeyToken, token, queryParam(req, 'p')));
+    res.send(setKeyView(setKeyToken, token, queryParam(req, 'p'), lang));
     return;
   }
 
@@ -439,6 +514,7 @@ export default async function handler(
         res.setHeader('content-type', 'application/json; charset=utf-8');
         res.send(JSON.stringify({ ok, message, ...extra }));
       };
+      const L = (zh: string, en: string): string => tx(lang, zh, en);
       try {
         if (action === 'save-prefs') {
           const pushTime = (fields.pushTime ?? '').trim();
@@ -446,18 +522,21 @@ export default async function handler(
           const opportunityCount = Number(fields.opportunityCount ?? 3);
           const validation =
             !PUSH_TIME_RE.test(pushTime) || normalizePushTime(pushTime) !== pushTime
-              ? '推送时间只能选整点或半点（09:00–23:30）'
+              ? L('推送时间只能选整点或半点（09:00–23:30）', 'Pick an on-the-hour or half-hour push time (09:00–23:30)')
               : !Number.isInteger(digestCount) || digestCount < 1 || digestCount > 8
-                ? '热榜条数需为 1–8 的整数'
+                ? L('热榜条数需为 1–8 的整数', 'Trending items must be a whole number from 1 to 8')
                 : !Number.isInteger(opportunityCount) ||
                     opportunityCount < 0 ||
                     opportunityCount > MAX_OPPORTUNITY_COUNT
-                  ? `机会条数需为 0–${MAX_OPPORTUNITY_COUNT} 的整数`
+                  ? L(
+                      `机会条数需为 0–${MAX_OPPORTUNITY_COUNT} 的整数`,
+                      `Picks must be a whole number from 0 to ${MAX_OPPORTUNITY_COUNT}`,
+                    )
                   : null;
           if (validation !== null) { json(400, false, validation); return; }
           const intervalDays = Number(fields.intervalDays ?? 1);
           if (!Number.isInteger(intervalDays) || intervalDays < 1 || intervalDays > 30) {
-            json(400, false, '间隔需为 1–30 的整数'); return;
+            json(400, false, L('间隔需为 1–30 的整数', 'Interval must be a whole number from 1 to 30')); return;
           }
           const splitList = (s: string): string[] =>
             s.split(/[,，]/).map((v) => v.trim()).filter((v) => v !== '');
@@ -480,7 +559,14 @@ export default async function handler(
             keywords: splitList(fields.keywords ?? ''),
           });
           await bumpPanelDirty(userid);
-          json(200, true, '改好了：推送时间与条数已生效；热榜筛选即时生效，机会明天按新口味生成。');
+          json(
+            200,
+            true,
+            L(
+              '改好了：推送时间与条数已生效；热榜筛选即时生效，机会明天按新口味生成。',
+              'Saved. Push time and counts apply now; picks rebuild with the new taste tomorrow.',
+            ),
+          );
           return;
         }
         if (action === 'reset-taste') {
@@ -490,7 +576,14 @@ export default async function handler(
           const { clearFeedback } = await import('../src/agent/taste.js');
           await clearFeedback(userid);
           await bumpPanelDirty(userid);
-          json(200, true, '口味清空了，收藏和推送设置都还在。热榜已恢复不限；明天的机会按热门来。');
+          json(
+            200,
+            true,
+            L(
+              '口味清空了，收藏和推送设置都还在。热榜已恢复不限；明天的机会按热门来。',
+              'Taste cleared; saved repos and push settings are untouched. Trending is unfiltered again; picks go by popularity tomorrow.',
+            ),
+          );
           return;
         }
         if (action === 'save-topics') {
@@ -507,8 +600,8 @@ export default async function handler(
             200,
             true,
             topics.length > 0
-              ? '方向记下了，明天的机会按这些方向找。'
-              : '没选方向，之后按热门推。',
+              ? L('方向记下了，明天的机会按这些方向找。', 'Areas saved; tomorrow’s picks will follow them.')
+              : L('没选方向，之后按热门推。', 'No areas picked — picks will go by popularity.'),
           );
           return;
         }
@@ -517,7 +610,9 @@ export default async function handler(
           json(
             result.ok ? 200 : 400,
             result.ok,
-            result.ok ? `追踪上了：${result.displayName}。` : `没加上：${result.reason}。`,
+            result.ok
+              ? L(`追踪上了：${result.displayName}。`, `Tracking ${result.displayName}.`)
+              : L(`没加上：${result.reason}。`, 'Couldn’t add it — check the name and try again.'),
           );
           if (result.ok) await bumpPanelDirty(userid);
           return;
@@ -525,20 +620,26 @@ export default async function handler(
         if (action === 'remove-tracked') {
           await removeTracked(userid, fields.identifier ?? '');
           await bumpPanelDirty(userid);
-          json(200, true, '不再追踪了。');
+          json(200, true, L('不再追踪了。', 'Stopped tracking it.'));
           return;
         }
         if (action === 'unsubscribe' || action === 'resubscribe') {
           await mergePreferences(userid, {}, { active: action === 'resubscribe' });
           await bumpPanelDirty(userid);
-          json(200, true, action === 'resubscribe' ? '已恢复订阅。' : '已暂停，收藏和跟踪都还在。');
+          json(
+            200,
+            true,
+            action === 'resubscribe'
+              ? L('已恢复订阅。', 'Subscription resumed.')
+              : L('已暂停，收藏和跟踪都还在。', 'Paused; saved repos and tracking are intact.'),
+          );
           return;
         }
         // 口味反馈：从归档候选拿 language/topics；旧归档缺字段时回查 repos 兜底。
         // like / dislike / clear 共用一条路：clear 是「再点一次同一个心」的撤销。
         if (action === 'like' || action === 'dislike' || action === 'clear') {
           const repo = (fields.repo ?? '').trim().toLowerCase();
-          if (repo === '') { json(400, false, '没指定仓库。'); return; }
+          if (repo === '') { json(400, false, L('没指定仓库。', 'No repo specified.')); return; }
           const { readAssociationArchives } = await import('../src/agent/association-archive.js');
           const { setRepoFeedback } = await import('../src/agent/taste.js');
           const archives = await readAssociationArchives(userid, 7).catch(() => []);
@@ -564,14 +665,23 @@ export default async function handler(
               200,
               true,
               action === 'clear'
-                ? '撤销了，这类恢复推荐（热榜即时调整，机会明天生效）。'
+                ? L(
+                    '撤销了，这类恢复推荐（热榜即时调整，机会明天生效）。',
+                    'Undone — this kind is recommended again (trending updates now; picks tomorrow).',
+                  )
                 : action === 'like'
-                  ? '记住了，这类多推（热榜即时调整，机会明天生效）。'
-                  : '记住了，这类少推（热榜即时调整，机会明天生效）。',
+                  ? L(
+                      '记住了，这类多推（热榜即时调整，机会明天生效）。',
+                      'Noted — more of this (trending updates now; picks tomorrow).',
+                    )
+                  : L(
+                      '记住了，这类少推（热榜即时调整，机会明天生效）。',
+                      'Noted — less of this (trending updates now; picks tomorrow).',
+                    ),
             );
           } catch (err) {
             console.error('[mobile feedback] failed:', err instanceof Error ? err.message : err);
-            json(500, false, '没记住，稍后再试。');
+            json(500, false, L('没记住，稍后再试。', 'Couldn’t save that — try again shortly.'));
           }
           return;
         }
@@ -586,8 +696,11 @@ export default async function handler(
               429,
               false,
               gate.reason === 'limit'
-                ? '今天换够了（每天 3 次）。回微信发一句「机会」还能再找一批。'
-                : `刚换过，${gate.waitSec} 秒后再试。`,
+                ? L(
+                    '今天换够了（每天 3 次）。回微信发一句「机会」还能再找一批。',
+                    'No shuffles left today (3 a day). Send “opportunities” in WeCom for another batch.',
+                  )
+                : L(`刚换过，${gate.waitSec} 秒后再试。`, `Just shuffled — try again in ${gate.waitSec}s.`),
             );
             return;
           }
@@ -611,17 +724,31 @@ export default async function handler(
             return [];
           });
           if (picked.length === 0) {
-            json(200, false, '没找到新的了——回微信发一句「机会」，我按你最近的口味再挖一批。');
+            json(
+              200,
+              false,
+              L(
+                '没找到新的了——回微信发一句「机会」，我按你最近的口味再挖一批。',
+                'Nothing new — send “opportunities” in WeCom and I’ll dig by your latest taste.',
+              ),
+            );
             return;
           }
           const after = await takeShuffle(userid);
-          json(200, true, `换了 ${picked.length} 个新的，今天还能换 ${after.left} 次。`);
+          json(
+            200,
+            true,
+            L(
+              `换了 ${picked.length} 个新的，今天还能换 ${after.left} 次。`,
+              `Swapped in ${picked.length} new; ${after.left} shuffles left today.`,
+            ),
+          );
           return;
         }
         if (action === 'favorite' || action === 'unfavorite') {
           const raw = (fields.repo ?? '').trim();
           const ref = parseRepoRef(raw);
-          if (ref === null) { json(400, false, '这个仓库名不对，应该是 owner/repo。'); return; }
+          if (ref === null) { json(400, false, L('这个仓库名不对，应该是 owner/repo。', 'That repo name looks wrong — use owner/repo.')); return; }
           const fullName = `${ref.owner}/${ref.name}`;
           const auth = await loadBindingAuth(userid);
           if (auth.kind !== 'ok') {
@@ -636,20 +763,26 @@ export default async function handler(
               400,
               false,
               bindUrl === null
-                ? '收藏要先绑定 GitHub。回微信发「绑定 GitHub」即可。'
-                : '收藏要先绑定 GitHub，正在跳转授权…',
+                ? L(
+                    '收藏要先绑定 GitHub。回微信发「绑定 GitHub」即可。',
+                    'Saving needs GitHub connected. Send “connect GitHub” in WeCom.',
+                  )
+                : L(
+                    '收藏要先绑定 GitHub，正在跳转授权…',
+                    'Saving needs GitHub connected — redirecting to authorize…',
+                  ),
               bindUrl === null ? undefined : { needBind: true, url: bindUrl },
             );
             return;
           }
           if (await favoriteCooldownHit(userid, fullName)) {
-            json(429, false, '点太快了，缓两秒再试。');
+            json(429, false, L('点太快了，缓两秒再试。', 'Too fast — wait a second and try again.'));
             return;
           }
           if (action === 'favorite') {
             // 已经同步过的重复收藏：纯读库返回，一次外部请求都不发。
             if (await isFavoriteSynced(userid, fullName)) {
-              json(200, true, `已经收藏过了：${fullName}。`);
+              json(200, true, L(`已经收藏过了：${fullName}。`, `Already saved: ${fullName}.`));
               return;
             }
             // 元数据抓取不阻塞回复：收藏成功是用户要的结果，描述晚几百毫秒落库无妨。
@@ -658,14 +791,22 @@ export default async function handler(
             json(
               result === 'auth_failed' ? 400 : 200,
               result !== 'auth_failed',
-              result === 'auth_failed' ? 'GitHub 授权过期，请重新绑定。'
-                : result === 'sync_failed' ? `记下了：${fullName}。GitHub 没同步上，以后不会再推它。`
-                : `收好了：${fullName}。GitHub 上也 star 了。`,
+              result === 'auth_failed'
+                ? L('GitHub 授权过期，请重新绑定。', 'GitHub authorization expired — please reconnect.')
+                : result === 'sync_failed'
+                  ? L(
+                      `记下了：${fullName}。GitHub 没同步上，以后不会再推它。`,
+                      `Saved: ${fullName}. GitHub sync failed, so it won’t be recommended again.`,
+                    )
+                  : L(
+                      `收好了：${fullName}。GitHub 上也 star 了。`,
+                      `Saved: ${fullName}. Also starred on GitHub.`,
+                    ),
             );
           } else {
             const result = await unfavoriteRepo(userid, auth.token, fullName);
             if (result === 'failed') {
-              json(400, false, '没取消成功，稍后再试。');
+              json(400, false, L('没取消成功，稍后再试。', 'Couldn’t unsave — try again shortly.'));
             } else {
               // 收藏页要就地把这张卡摘掉，摘完得知道还剩几张、总共还有几页——
               // 否则「这一页空了」到底是该显示空态还是该退一页，前端只能靠刷新去问。
@@ -684,7 +825,7 @@ export default async function handler(
               } catch {
                 counts = null;
               }
-              json(200, true, `取消收藏：${fullName}。`, counts ?? undefined);
+              json(200, true, L(`取消收藏：${fullName}。`, `Unsaved: ${fullName}.`), counts ?? undefined);
             }
           }
           await bumpPanelDirty(userid);
@@ -701,19 +842,29 @@ export default async function handler(
             json(
               400,
               false,
-              `上限需为 ${MIN_LLM_DAILY_LIMIT}–${MAX_LLM_DAILY_LIMIT} 的整数`,
+              L(
+                `上限需为 ${MIN_LLM_DAILY_LIMIT}–${MAX_LLM_DAILY_LIMIT} 的整数`,
+                `Limit must be a whole number from ${MIN_LLM_DAILY_LIMIT} to ${MAX_LLM_DAILY_LIMIT}`,
+              ),
             );
             return;
           }
           await mergePreferences(userid, {
             [LLM_DAILY_LIMIT_PREF_KEY]: normalizeLlmDailyLimit(raw),
           });
-          json(200, true, `每日互动上限已设为 ${raw} 次。只限花费，不防 Key 泄露。`);
+          json(
+            200,
+            true,
+            L(
+              `每日互动上限已设为 ${raw} 次。只限花费，不防 Key 泄露。`,
+              `Daily interaction limit set to ${raw}. It caps spending, not key leaks.`,
+            ),
+          );
           return;
         }
         if (action === 'clear-llm') {
           await clearUserLlm(userid);
-          json(200, true, '已删除你的 AI Key，互动回到默认模式。');
+          json(200, true, L('已删除你的 AI Key，互动回到默认模式。', 'AI key deleted; interactions are back to the default mode.'));
           return;
         }
         if (action === 'growth-ping') {
@@ -729,14 +880,26 @@ export default async function handler(
               plant: plantIcon(growth.level, 2),
               leftHtml:
                 growth.days === 0
-                  ? '打开简报，开始第一天'
-                  : `<b>连续 ${growth.days} 天</b> · ${growth.name}`,
+                  ? tx(lang, '打开简报，开始第一天', 'Open a digest to start day one')
+                  : `<b>${tx(
+                      lang,
+                      `连续 ${growth.days} 天`,
+                      `${growth.days}-day streak`,
+                    )}</b> · ${escapeHtml(
+                      lang === 'en' ? growth.nameEn : growth.name,
+                    )}`,
               right:
                 growth.days === 0
-                  ? '从种子开始'
+                  ? tx(lang, '从种子开始', 'Start as a seed')
                   : growth.nextName === null
-                    ? '已长成'
-                    : `再 ${growth.toNext} 天到${growth.nextName}`,
+                    ? tx(lang, '已长成', 'Fully grown')
+                    : tx(
+                        lang,
+                        `再 ${growth.toNext} 天到${growth.nextName}`,
+                        `${growth.toNext} ${
+                          growth.toNext === 1 ? 'day' : 'days'
+                        } to ${growth.nextNameEn ?? growth.nextName}`,
+                      ),
             },
           });
           return;
@@ -748,7 +911,7 @@ export default async function handler(
           const { flipTarotCard, TAROT_SLOTS } = await import('../src/tarot/draw.js');
           const result = await flipTarotCard(userid, slot);
           if (result === null) {
-            json(400, false, '没有这张牌。');
+            json(400, false, L('没有这张牌。', 'No such card.'));
             return;
           }
           // 成长：翻牌也算今天来过（页面 ping 被挡时的兜底）；同一天幂等。
@@ -757,42 +920,49 @@ export default async function handler(
             await bumpGrowth(userid);
           }
           const { TAROT_BY_ID } = await import('../src/tarot/deck.js');
+          const { TAROT_EN } = await import('../src/tarot/deck-en.js');
           const { tarotFaceHtml, tarotReadingHtml } = await import(
             '../src/panel/tarot-view.js'
           );
           const card = result.day.cards[slot];
           const meta = TAROT_BY_ID.get(card.id);
+          const en = lang === 'en' ? TAROT_EN[card.id] : undefined;
           const flipped = result.day.flipped.length;
           const collected = result.collection.ids.length;
           const note =
             flipped < TAROT_SLOTS
-              ? `翻开就收进「我的」 · 今天还有 ${TAROT_SLOTS - flipped} 张`
+              ? tx(
+                  lang,
+                  `翻开就收进「我的」 · 今天还有 ${TAROT_SLOTS - flipped} 张`,
+                  `Flipped cards go to Me · ${TAROT_SLOTS - flipped} left today`,
+                )
               : collected >= 22
-                ? '今天三张都翻开了 · 22 张已集齐'
-                : `今天三张都翻开了 · 已解锁 ${collected} / 22`;
+                ? tx(lang, '今天三张都翻开了 · 22 张已集齐', 'All three flipped today · 22 collected')
+                : tx(
+                    lang,
+                    `今天三张都翻开了 · 已解锁 ${collected} / 22`,
+                    `All three flipped today · ${collected} / 22 collected`,
+                  );
           json(200, true, '', {
             slot,
             card: {
               id: card.id,
               numeral: meta?.numeral ?? '',
-              name: meta?.name ?? '',
+              name: (lang === 'en' ? en?.name : meta?.name) ?? meta?.name ?? '',
               reversed: card.reversed,
-              question: card.question,
-              good: card.good,
-              bad: card.bad,
             },
-            faceHtml: tarotFaceHtml(card),
-            html: tarotReadingHtml(slot, card, true),
+            faceHtml: tarotFaceHtml(card, lang),
+            html: tarotReadingHtml(slot, card, true, lang),
             note,
             fresh: result.fresh,
             collected,
           });
           return;
         }
-        json(400, false, '不支持的操作。');
+        json(400, false, L('不支持的操作。', 'Unsupported action.'));
       } catch (err) {
         console.error('[mobile action] failed:', err instanceof Error ? err.message : err);
-        json(500, false, '操作失败，稍后再试。');
+        json(500, false, L('操作失败，稍后再试。', 'Something went wrong — try again shortly.'));
       }
       return;
     }
@@ -805,6 +975,7 @@ export default async function handler(
       queryParam(req, 'tab'),
       resolveBaseUrl(req.headers),
       Number.isFinite(page) && page >= 1 ? Math.trunc(page) : 1,
+      lang,
     );
     res.status(200);
     res.setHeader('content-type', 'text/html; charset=utf-8');

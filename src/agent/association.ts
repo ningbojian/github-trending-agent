@@ -22,7 +22,7 @@ import { readSubscription } from './subscription-store.js';
 import { normalizePreferences } from './preferences.js';
 import { loadUserSignals, tasteWeightFor, type UserSignals } from './taste.js';
 import { loadRepoSummaries, looksChinese } from './repo-summary.js';
-import { splitAssociationCard } from '../shared/association-card.js';
+import { associationRuleReason, splitAssociationCard } from '../shared/association-card.js';
 
 /**
  * 联想引擎：基于用户 attention 找「相关且未知」的仓库（领域邻接探索）。
@@ -153,7 +153,7 @@ export function shouldSkipLlm(
 function withRuleReason(candidate: AssociationCandidate): AssociationCandidate {
   return {
     ...candidate,
-    description: `与你的关注「${candidate.matchedTheme}」相关｜${candidate.description ?? ''}`,
+    description: `${associationRuleReason(candidate)}｜${candidate.description ?? ''}`,
   };
 }
 
@@ -425,7 +425,7 @@ export async function buildAssociations(
     tastePromptNote(signals),
   );
   // 模型常「宁缺毋滥」只挑 1–2 个。名额空着会让「今天 N 个机会」和卡片数对不上，
-  // 金币奖品也失去固定的第三张。规则层按分数补齐，理由走模板；模型失败（null）
+  // 第三张也会失去固定位。规则层按分数补齐，理由走模板；模型失败（null）
   // 时整批退规则层，保持原降级行为。
   let picked: AssociationCandidate[];
   if (llmPicks === null) {
@@ -448,7 +448,11 @@ const associationSchema = z.object({
   picks: z.array(
     z.object({
       repo: z.string().describe('候选列表里的完整 owner/repo，必须原样来自候选'),
-      reason: z.string().describe('一句话：它和用户的关注领域相关在哪里、新在哪里'),
+      reason: z
+        .string()
+        .describe(
+          '一句话：它和用户的关注领域相关在哪里、新在哪里；必须带具体证据（语言/话题/解决的问题），不要只写「与你的关注 X 相关」',
+        ),
     }),
   ),
 });
@@ -502,7 +506,8 @@ export function buildRerankPrompt(
     '2. 再挑与这些方向相关的仓库——同一解法、不同解法都可以，只要领域相关且对他有新信息；',
     '3. 不要选他已有的、更大更热门的、或者人尽皆知的大路货（他明确说过 330k 那种不会点）；',
     `4. 最多挑 ${limit} 个，宁缺毋滥；`,
-    '5. repo 必须原样来自候选列表，reason 用一句中文说清「为什么和他相关、新在哪里」。',
+    '5. repo 必须原样来自候选列表，reason 用一句中文说清「为什么和他相关、新在哪里」；',
+    '   不要只写「与你的关注 X 相关」，要带上候选自己的证据（语言、话题、它解决什么问题）。',
   ].join('\n');
 }
 

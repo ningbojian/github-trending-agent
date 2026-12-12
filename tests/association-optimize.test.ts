@@ -319,7 +319,9 @@ describe('buildAssociations — 省钱链路', () => {
     expect(result.map((c) => c.fullName)).toHaveLength(3);
     expect(result[0]!.fullName).toBe('o/agent-0');
     expect(result[0]!.description).toContain('和你关注的 agent 方向相关');
-    expect(result[1]!.description).toContain('与你的关注');
+    // 规则层补位也要带候选自己的证据（语言/话题/星数），不再只写「与你的关注 X 相关」
+    expect(result[1]!.description).toContain('同属「agent」方向 · 5k★');
+    expect(result[1]!.description).not.toContain('与你的关注「agent」相关');
   });
 
   it('历史共现补充候选：无字面命中时也能出结果', async () => {

@@ -604,7 +604,7 @@ describe('移动端面板', () => {
     expect(html).toContain('class="topline"');
     expect(html).toMatch(/topline[\s\S]*class="repo-name"[\s\S]*class="meta"/);
     expect(html).toContain('class="reason-line"');
-    expect(html).toContain('推荐理由：你关注「agent」');
+    expect(html).toContain('推荐理由：你在看「agent」 · 42k★');
     expect(html).not.toContain('class="tags"');
     expect(html).toContain('<div class="headline">一个测试仓库</div>');
   });
@@ -624,12 +624,18 @@ describe('移动端面板', () => {
     hoisted.archives = [
       {
         date: '2026-12-02',
-        candidates: [{ ...CAND, description: '与你的关注「claude」相关｜一个测试仓库' }],
+        candidates: [
+          {
+            ...CAND,
+            matchedTheme: 'claude',
+            description: '与你的关注「claude」相关｜一个测试仓库',
+          },
+        ],
       },
     ];
     const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
     expect(html).toContain('<div class="headline">一个测试仓库</div>');
-    expect(html).toContain('推荐理由：与你的关注「claude」相关');
+    expect(html).toContain('推荐理由：你在看「claude」 · 42k★');
   });
 
   it('热榜页展示「本周值得读」：标题去原文、元信息去讨论页', async () => {
@@ -774,7 +780,7 @@ describe('移动端面板', () => {
     // 英文简介不能当中文展示：没有中文时退回仓库名当标题，理由仍在独立一行
     expect(html).toContain('<div class="headline">en</div>');
     expect(html).not.toContain('<div class="headline">English only</div>');
-    expect(html).toContain('推荐理由：你关注「agent」');
+    expect(html).toContain('推荐理由：你在看「agent」 · 42k★');
   });
 
   it('机会/热榜/收藏三个 Tab 的卡片都走点击短链（行为记录）', async () => {
@@ -1025,7 +1031,7 @@ describe('移动端面板', () => {
     hoisted.claims = new Set(['o/r']);
     hoisted.archives = [{ date: '2026-12-02', candidates: [{ ...CAND, language: 'Rust' }] }];
     const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
-    expect(html).toContain('推荐理由：你关注「agent」');
+    expect(html).toContain('推荐理由：你在看「agent」 · Rust');
     expect(html).not.toContain('<div class="tags">');
     expect(html).not.toContain('>Rust</span>');
     expect(html).not.toContain('>agent</span>');
@@ -1038,7 +1044,7 @@ describe('移动端面板', () => {
     ];
     const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
     expect(html.match(/推荐理由：/g)).toHaveLength(1);
-    expect(html).toContain('推荐理由：你关注「Rust」');
+    expect(html).toContain('推荐理由：你在看「Rust」 · 42k★');
   });
 
   it('收藏超过一页才给分页条，页码可输入跳转', async () => {

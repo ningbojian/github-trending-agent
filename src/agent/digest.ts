@@ -10,9 +10,18 @@ import { repos, searchCaches, subscribers, trendingEntries } from '../db/schema.
 import { loadStarredNames } from '../github/starred-names.js';
 import { note, traceError, withTrace } from '../obs/trace.js';
 import { sendWeComNews, sendWeComText } from '../shared/wecom-api.js';
-import { NEWS_MAX_ARTICLES, buildNewsArticles, type NewsArticle } from '../shared/news.js';
+import {
+  NEWS_MAX_ARTICLES,
+  buildNewsArticles,
+  deriveShort,
+  type NewsArticle,
+} from '../shared/news.js';
 import { formatEntryLine } from '../shared/text.js';
-import { splitAssociationCard } from '../shared/association-card.js';
+import {
+  associationRuleReason,
+  isGenericAssociationReason,
+  splitAssociationCard,
+} from '../shared/association-card.js';
 import { loadAbstractSafe } from './abstract.js';
 import { applyHardFilters, passesGrowth } from './digest-filter.js';
 import {
@@ -441,6 +450,10 @@ export async function buildDigestNewsFromSnapshot(
         htmlUrl: string;
         /** 中文仓库描述（联想卡片正文）；缺省回退 description。 */
         summary?: string | null;
+        /** 规则层理由重算用：主题、语言、话题。 */
+        matchedTheme?: string;
+        language?: string | null;
+        topics?: string[];
       }>;
       panelUrl: string;
     };
@@ -477,6 +490,19 @@ export async function buildDigestNewsFromSnapshot(
     .map((o) => {
       const fromSnapshot = byName.get(o.fullName);
       const card = splitAssociationCard(o.description);
+      // 旧规则层的理由只有「与你关注的 X 相关」，所有卡片一个样；
+      // 企微卡片也按候选自己的语言/话题/星数重算，和 H5 保持一致。
+      const rawReason = card.reason?.trim() ?? '';
+      const reason =
+        rawReason !== '' && !isGenericAssociationReason(rawReason)
+          ? rawReason
+          : associationRuleReason({
+              fullName: o.fullName,
+              matchedTheme: o.matchedTheme ?? '',
+              language: o.language ?? fromSnapshot?.language ?? null,
+              topics: o.topics ?? fromSnapshot?.topics ?? [],
+              stars: o.stars,
+            });
       return {
         fullName: o.fullName,
         description: card.cardDescription ?? o.description,
@@ -484,10 +510,10 @@ export async function buildDigestNewsFromSnapshot(
         htmlUrl: o.htmlUrl,
         starsDelta: fromSnapshot?.starsDelta ?? 0,
         isNew: fromSnapshot?.isNew ?? false,
-        language: fromSnapshot?.language ?? null,
-        topics: fromSnapshot?.topics ?? [],
+        language: o.language ?? fromSnapshot?.language ?? null,
+        topics: o.topics ?? fromSnapshot?.topics ?? [],
         summary: o.summary ?? card.cardDescription ?? o.description ?? undefined,
-        short: card.short,
+        short: deriveShort(reason) || undefined,
         cardDescription: o.summary ?? card.cardDescription,
       };
     });
@@ -1023,6 +1049,9 @@ export async function pushDigests(
                 stars: o.stars,
                 htmlUrl: o.htmlUrl,
                 summary: o.summary,
+                matchedTheme: o.matchedTheme,
+                language: o.language,
+                topics: o.topics,
               })),
               panelUrl: `${digestBase}/api/panel?view=mobile&t=${encodeURIComponent(panelToken)}`,
             };

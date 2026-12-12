@@ -1014,6 +1014,7 @@ describe('buildDigestNewsFromSnapshot — news 卡片', () => {
               fullName: 'opp/a',
               description:
                 '与你的关注「claude」相关｜Jetbrains Claude Code and Codex GUI Plugin',
+              matchedTheme: 'claude',
               stars: 7668,
               htmlUrl: 'https://github.com/opp/a',
             },
@@ -1024,7 +1025,8 @@ describe('buildDigestNewsFromSnapshot — news 卡片', () => {
     );
 
     // 整句 38 字放不进标题；拆开后标题只放理由，仓库描述回到 description。
-    expect(articles[0].title).toContain('｜与你的关注「claude」相关');
+    // 旧理由太笼统：按候选自己的信息重算，带上主题与星数
+    expect(articles[0].title).toContain('｜同属「claude」方向 · 8k★');
     expect(articles[0].description).toBe(
       'Jetbrains Claude Code and Codex GUI Plugin',
     );

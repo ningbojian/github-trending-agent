@@ -30,3 +30,80 @@ export function splitAssociationCard(description: string | null): {
     cardDescription: repo === '' ? undefined : repo,
   };
 }
+
+/**
+ * 旧规则层的理由只有一句「与你关注的 X 相关」，所有卡片一个样；读到就重算。
+ * 兼容历史上的几种写法：带不带「」、写「与/和」、带不带「方向」。
+ */
+const GENERIC_REASON =
+  /^(?:与|和)你的?关注的?\s*[「“]?[^」”]{1,30}[」”]?\s*(?:方向)?\s*相关$/;
+
+export function isGenericAssociationReason(reason: string): boolean {
+  return GENERIC_REASON.test(reason.trim());
+}
+
+export interface AssociationReasonInput {
+  fullName: string;
+  matchedTheme: string;
+  language?: string | null;
+  topics?: string[];
+  stars?: number;
+}
+
+function reasonVariant(text: string, modulo: number): number {
+  let hash = 0;
+  for (let i = 0; i < text.length; i += 1) hash = (hash * 31 + text.charCodeAt(i)) >>> 0;
+  return hash % modulo;
+}
+
+/**
+ * 规则层的「为什么推给你」：主题 + 语言 + 话题 + 星数，按仓库名固定挑一种说法。
+ *
+ * 不再只写「与你的关注「Cloud」相关」——同一方向下每条都一样，用户会觉得
+ * 推荐没看内容。这里把候选自己的证据（Go / kubernetes / 18k★）带出来；
+ * 模型重排能跑时仍优先用模型写的具体理由。
+ */
+export function associationRuleReason(input: AssociationReasonInput): string {
+  const theme = input.matchedTheme.trim();
+  const themeKey = theme.toLowerCase();
+  // 语言、话题和主题同名时只留一份，别写出「你在看「Rust」，它是 Rust」。
+  const seen = new Set<string>([themeKey]);
+  const pick = (value: string): string => {
+    const text = value.trim();
+    const key = text.toLowerCase();
+    if (text === '' || seen.has(key)) return '';
+    seen.add(key);
+    return text;
+  };
+  const language = pick(input.language ?? '');
+  const topics = (input.topics ?? [])
+    .map((topic) => pick(topic))
+    .filter((topic) => topic !== '')
+    .slice(0, 2);
+  const detail = [language, topics.join(' / ')].filter((part) => part !== '').join(' · ');
+  const stars = input.stars ?? 0;
+  const starText =
+    stars >= 1000 ? `${Math.round(stars / 1000)}k★` : stars > 0 ? `${stars}★` : '';
+  const facts = detail !== '' ? detail : starText;
+  if (theme === '共现') {
+    return facts === '' ? '和你最近关注的项目一起上过榜' : `和你最近关注的项目一起上过榜 · ${facts}`;
+  }
+  if (theme === '') {
+    return facts === '' ? '和你的关注方向相关' : `和你的关注方向相关 · ${facts}`;
+  }
+  const variants =
+    facts === ''
+      ? [
+          `你关注「${theme}」`,
+          `同属「${theme}」方向`,
+          `你在看「${theme}」`,
+          `和你的「${theme}」关注相关`,
+        ]
+      : [
+          `你关注「${theme}」 · ${facts}`,
+          `同属「${theme}」方向 · ${facts}`,
+          `你在看「${theme}」 · ${facts}`,
+          `和你的「${theme}」关注相关 · ${facts}`,
+        ];
+  return variants[reasonVariant(input.fullName, variants.length)]!;
+}

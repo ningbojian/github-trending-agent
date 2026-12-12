@@ -10,7 +10,11 @@ import { buildAuthorizeUrl } from '../github/oauth.js';
 import { loadBindingAuth } from '../github/stars.js';
 import { displayRepoName } from '../shared/repo-display.js';
 import { shortStars } from '../shared/news.js';
-import { splitAssociationCard } from '../shared/association-card.js';
+import {
+  associationRuleReason,
+  isGenericAssociationReason,
+  splitAssociationCard,
+} from '../shared/association-card.js';
 import { looksChinese } from '../agent/repo-summary.js';
 import { pixelIcon, plantIcon } from './pixel-icons.js';
 import { signPixelRepo } from './pixel-sign.js';
@@ -656,17 +660,21 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
     if (raw === '' || !looksChinese(raw)) return '';
     return raw;
   };
-  // 「为什么推给你」：优先用归档里存的推荐理由（联想规则或模型重排写的），
-  // 旧数据没有理由前缀时退回主题关系。它替代了右上角那个没有解释力的语言标签。
+  // 「为什么推给你」：模型写的具体理由优先；旧规则层的「与你的关注「X」相关」
+  // 所有卡片一个样，读到就按候选自己的语言/话题/星数重算。
   const reasonFor = (candidate: {
+    fullName: string;
     description: string | null;
     matchedTheme: string;
+    language?: string | null;
+    topics?: string[];
+    stars?: number;
   }): string => {
     const raw = splitAssociationCard(candidate.description).reason?.trim() ?? '';
-    if (raw !== '' && looksChinese(raw)) return `推荐理由：${raw}`;
-    return candidate.matchedTheme === '共现'
-      ? '推荐理由：和你最近关注的方向相关'
-      : `推荐理由：你关注「${candidate.matchedTheme}」`;
+    if (raw !== '' && looksChinese(raw) && !isGenericAssociationReason(raw)) {
+      return `推荐理由：${raw}`;
+    }
+    return `推荐理由：${associationRuleReason(candidate)}`;
   };
   // 旧归档缺中文：后台补翻（本次渲染不等它）。先顾今天，再顾历史，最多 20 条。
   const needsTranslation = allCandidates

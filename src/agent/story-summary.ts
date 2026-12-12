@@ -30,7 +30,10 @@ export interface StorySummary {
   abstract: string;
 }
 
-const CACHE_PREFIX = 'story-zh:v2:';
+// v3：没有原文摘要的故事也要生成一句中文说明（见提示词第 5 条）。
+// 旧缓存里这类故事的 abstract 是空字符串，命中会继续显示「有标题、没摘要」，
+// 换 key 让它们重译一次，成本只有每周常驻的几条。
+const CACHE_PREFIX = 'story-zh:v3:';
 const CACHE_TTL_MS = 180 * 24 * 60 * 60 * 1000;
 /** 单批条数：5 条常驻 + 偶尔补历史，10 条足够且不会让网关超时。 */
 const BATCH_SIZE = 10;
@@ -42,7 +45,9 @@ const summariesSchema = z.object({
     z.object({
       id: z.string(),
       title: z.string(),
-      abstract: z.string(),
+      // 模型经常对「没有摘要」的条目直接省略这个字段；必填会让整批校验失败，
+      // 结果一批故事全部退回英文——这正是「本周值得读还是英文」的线上成因。
+      abstract: z.string().nullish(),
     }),
   ),
 });
@@ -101,9 +106,10 @@ export function buildStoryPrompt(items: StorySummaryInput[]): string {
     '1. 只翻译，不解释、不评论、不增删信息；',
     '2. 产品名、公司名、人名、技术名等专有名词保留英文原样；',
     '3. title 写成一句完整的中文标题，不截断、不加省略号，不超过 60 个汉字；',
-    '4. abstract 写成 1 句完整的中文摘要，说清它讲了什么，不截断、不加省略号，不超过 100 个汉字；原文没有摘要时 abstract 返回空字符串；',
-    '5. 每个条目恰好输出一条，id 必须原样带回；',
-    '6. 以 JSON 输出：{"items":[{"id":"...","title":"...","abstract":"..."}]}。',
+    '4. abstract 写成 1 句完整的中文摘要，说清它讲了什么，不截断、不加省略号，不超过 100 个汉字；',
+    '5. 原文没有摘要时，根据标题概括它大概在讲什么（例如「介绍……」「讨论……」），只写标题能支撑的内容，不编造数字、结论或引语；',
+    '6. 每个条目都必须给出 abstract，不能省略、不能留空；每个条目恰好输出一条，id 必须原样带回；',
+    '7. 以 JSON 输出：{"items":[{"id":"...","title":"...","abstract":"..."}]}。',
     '',
     '条目：',
     ...items.map((item) => {
@@ -203,7 +209,7 @@ export async function loadStorySummaries(
       const id = row.id.trim();
       if (!wanted.has(id)) continue;
       const title = row.title.trim();
-      const rawAbstract = row.abstract.trim();
+      const rawAbstract = (row.abstract ?? '').trim();
       // 只收中文结果：模型偶尔会原样返回英文，不能把它当翻译写进缓存。
       // 摘要里专有名词多，同样只要求「出现过汉字」；整段英文则丢弃，
       // 宁可少一行摘要，也不把英文当中文展示。

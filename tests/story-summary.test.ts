@@ -102,7 +102,7 @@ describe('loadStorySummaries — 中文标题/摘要', () => {
     expect(llmMock.generateObjectSafe).toHaveBeenCalledTimes(1);
     expect(dbMock.insertValues).toHaveLength(1);
     const row = dbMock.insertValues[0] as { key: string; expiresAt: Date };
-    expect(row.key).toBe('story-zh:v2:hackernews:1');
+    expect(row.key).toBe('story-zh:v3:hackernews:1');
     const ttl = row.expiresAt.getTime() - Date.now();
     expect(ttl).toBeGreaterThan(179 * DAY_MS);
   });
@@ -116,6 +116,33 @@ describe('loadStorySummaries — 中文标题/摘要', () => {
 
     expect(out.size).toBe(0);
     expect(dbMock.insertValues).toHaveLength(0);
+  });
+
+  it('模型省略 abstract 字段不再让整批失败：标题照收，摘要先空着', async () => {
+    llmMock.generateObjectSafe.mockResolvedValue({
+      items: [{ id: 'hackernews:1', title: '一种新的数据库' }],
+    });
+
+    const out = await loadStorySummaries([input()]);
+
+    expect(out.get('hackernews:1')).toEqual({
+      title: '一种新的数据库',
+      abstract: '',
+    });
+    expect(dbMock.insertValues).toHaveLength(1);
+  });
+
+  it('原文没有摘要：提示词要求根据标题概括出摘要，不能留空', async () => {
+    const prompt = buildStoryPrompt([
+      {
+        source: 'hackernews',
+        sourceId: '2',
+        title: 'Show HN: I built a tiny database',
+      },
+    ]);
+    expect(prompt).toContain('原文没有摘要时，根据标题概括');
+    expect(prompt).toContain('不能省略、不能留空');
+    expect(prompt).not.toContain('abstract: 返回空字符串');
   });
 
   it('专有名词很多的标题只要出现过汉字就收下（不再按 30% 比例误杀）', async () => {

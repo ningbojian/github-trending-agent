@@ -1,7 +1,5 @@
-import { eq } from 'drizzle-orm';
-import { db } from '../db/client.js';
-import { kvCache } from '../db/schema.js';
 import { shanghaiToday } from '../agent/time.js';
+import { readKv, writeKv } from './kv.js';
 import {
   fillSlots,
   TAROT_BY_ID,
@@ -162,28 +160,6 @@ function parseCollection(value: unknown): TarotCollection {
   return { ids };
 }
 
-async function readKv(key: string, now: Date): Promise<unknown | null> {
-  const rows = await db()
-    .select({ value: kvCache.value, expiresAt: kvCache.expiresAt })
-    .from(kvCache)
-    .where(eq(kvCache.key, key))
-    .limit(1);
-  const row = rows[0];
-  if (row === undefined) return null;
-  const expiresAt =
-    row.expiresAt instanceof Date ? row.expiresAt : new Date(String(row.expiresAt));
-  if (!Number.isFinite(expiresAt.getTime()) || expiresAt.getTime() <= now.getTime()) return null;
-  return row.value;
-}
-
-async function writeKv(key: string, value: unknown, ttlMs: number, now: Date): Promise<void> {
-  const expiresAt = new Date(now.getTime() + ttlMs);
-  await db()
-    .insert(kvCache)
-    .values({ key, value, expiresAt })
-    .onConflictDoUpdate({ target: kvCache.key, set: { value, expiresAt } });
-}
-
 /**
  * 取今天的牌：有存档就用存档（哪怕文案库后来变了），没有就生成并落库。
  * 读写失败不挡人玩：退化成内存里现抽的一副，只是刷新后可能重来。
@@ -226,6 +202,8 @@ export interface FlipResult {
   collection: TarotCollection;
   /** 这一次是不是首次翻开（重复点是幂等的，不再写库）。 */
   fresh: boolean;
+  /** 是不是今天的第一次翻牌：成长连续天数只在这一下 +1。 */
+  firstOfDay: boolean;
 }
 
 /**
@@ -240,8 +218,9 @@ export async function flipTarotCard(
   if (!Number.isInteger(slot) || slot < 0 || slot >= TAROT_SLOTS) return null;
   const day = await ensureDailyDraw(userid, now);
   const collection = await readTarotCollection(userid, now);
-  if (day.flipped.includes(slot)) return { day, collection, fresh: false };
+  if (day.flipped.includes(slot)) return { day, collection, fresh: false, firstOfDay: false };
 
+  const firstOfDay = day.flipped.length === 0;
   const nextDay: TarotDay = { ...day, flipped: [...day.flipped, slot].sort((a, b) => a - b) };
   const cardId = day.cards[slot].id;
   const nextCollection: TarotCollection = {
@@ -253,5 +232,5 @@ export async function flipTarotCard(
   } catch (err) {
     console.warn('[tarot] write flip failed:', err instanceof Error ? err.message : err);
   }
-  return { day: nextDay, collection: nextCollection, fresh: true };
+  return { day: nextDay, collection: nextCollection, fresh: true, firstOfDay };
 }

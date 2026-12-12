@@ -194,7 +194,15 @@ describe('移动端面板', () => {
     // 固定夹具里第一张（星星）已翻开；另两张还是牌背
     expect(html).toContain('星星 · 正位');
     expect(html).toContain('补一句谢谢');
-    expect(html).toContain('存成分享图');
+    expect(html).toContain('分享这张');
+    // 翻开的牌面有像素画，且画与这张牌（星星）对应
+    expect(html).toContain('<span class="tc-art">');
+    expect(html).toContain('class="tarot-art"');
+    expect(html).toContain('data-art="&lt;rect');
+    expect(html).toContain('data-reversed="0"');
+    // 分享走底部浮层：先看图，再长按保存或直接分享
+    expect(html).toContain('id="tarot-sheet"');
+    expect(html).toContain('长按图片保存到手机');
     // 分享图二维码指向公开入口，不指向个人 token 链接
     expect(html).toContain('data-qr-path=');
     expect(html).toContain('/api/join?from=tarot');

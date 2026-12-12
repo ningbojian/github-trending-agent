@@ -170,6 +170,7 @@ describe('每日抽牌', () => {
     h.selects = [ [dayRow], [] ];
     const first = await flipTarotCard('u1', 1, NOW);
     expect(first?.fresh).toBe(true);
+    expect(first?.firstOfDay).toBe(true);
     expect(first?.day.flipped).toEqual([1]);
     expect(first?.collection.ids).toEqual([day.cards[1]!.id]);
     expect(h.inserted.map((row) => row.key)).toEqual([DAY_KEY, COL_KEY]);
@@ -187,8 +188,17 @@ describe('每日抽牌', () => {
     h.inserted = [];
     const again = await flipTarotCard('u1', 1, NOW);
     expect(again?.fresh).toBe(false);
+    expect(again?.firstOfDay).toBe(false);
     expect(again?.day.flipped).toEqual([1]);
     expect(h.inserted).toHaveLength(0);
+
+    // 同一天翻第二张：写档，但不算「今天第一次」，成长不重复 +1
+    h.selects = [[flippedRow], [colRow]];
+    h.inserted = [];
+    const second = await flipTarotCard('u1', 2, NOW);
+    expect(second?.fresh).toBe(true);
+    expect(second?.firstOfDay).toBe(false);
+    expect(second?.day.flipped).toEqual([1, 2]);
   });
 
   it('槽位越界直接拒绝，不碰存储', async () => {

@@ -336,6 +336,9 @@ export const MOBILE_CSS = `
   .tc-face{display:none;background:#FFF3CC;color:#7A4A16;padding:4px;}
   .tc.on .tc-back{display:none;}
   .tc.on .tc-face{display:flex;}
+  .tc-art{display:block;line-height:0;margin-bottom:1px;}
+  .tc-art svg{display:block;width:38px;height:38px;image-rendering:pixelated;}
+  .tc-art.rev{transform:rotate(180deg);}
   .tc-num{font-style:normal;font-family:Georgia,serif;font-size:11px;color:#8a6d1f;}
   .tc-name{font-size:15px;line-height:1.15;font-weight:700;}
   .tc-orient{font-style:normal;font-size:9px;color:#8a6d1f;}
@@ -351,6 +354,27 @@ export const MOBILE_CSS = `
   .tr-good,.tr-bad{font-size:11px;line-height:1.5;padding:1px 7px;border:2px solid var(--ink);background:#EAF3DE;color:#2f5d2f;}
   .tr-bad{background:#FCEBEB;color:#c0392b;}
   .tarot-note{font-size:10px;color:var(--muted);margin-top:7px;text-align:center;}
+  /* 塔罗分享：底部浮层，预览图可直接长按保存；两个按钮兜底下载/系统分享 */
+  .tsheet{position:fixed;inset:0;z-index:40;display:flex;align-items:flex-end;justify-content:center;}
+  .tsheet[hidden]{display:none;}
+  .tsheet-mask{position:absolute;inset:0;background:rgba(26,28,44,.45);}
+  .tsheet-panel{position:relative;width:100%;max-width:430px;background:var(--page);border:2px solid var(--ink);border-bottom:0;
+    padding:12px 14px calc(16px + env(safe-area-inset-bottom));transform:translateY(100%);transition:transform .22s ease;}
+  .tsheet.on .tsheet-panel{transform:translateY(0);}
+  .tsheet-bar{display:flex;align-items:center;justify-content:space-between;}
+  .tsheet-title{font-size:14px;font-weight:600;}
+  .tsheet-close{width:30px;height:30px;padding:0;border:2px solid var(--ink);background:#fff;color:var(--ink);
+    font-family:inherit;font-size:18px;line-height:1;cursor:pointer;box-shadow:2px 2px 0 var(--ink);}
+  .tsheet-close:active{transform:translate(2px,2px);box-shadow:none;}
+  .tsheet-tip{font-size:11px;color:var(--muted);text-align:center;margin:7px 0 8px;}
+  .tsheet-img{display:flex;justify-content:center;background:#fff;border:2px solid var(--ink);overflow:auto;}
+  .tsheet-img img{display:block;width:auto;max-width:100%;max-height:52vh;height:auto;}
+  .tsheet-acts{display:flex;gap:8px;margin-top:10px;}
+  .tsheet-acts button{flex:1;padding:10px 0;border:2px solid var(--ink);font-family:inherit;font-size:13px;
+    line-height:1.3;cursor:pointer;box-shadow:3px 3px 0 var(--ink);}
+  .tsheet-acts button:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink);}
+  .tsheet-acts button:disabled{opacity:.5;}
+  .tsheet-share{background:var(--ink);color:#fff;}
   /* 我的页集卡：22 格排成 11×2，锁着的是棕色菱形，不占整屏 */
   .book-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:9px;}
   .book-head .form-title{margin:0;}

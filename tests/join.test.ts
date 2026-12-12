@@ -27,7 +27,7 @@ interface MockRes {
   body: string;
   status(code: number): MockRes;
   setHeader(name: string, value: string): MockRes;
-  send(body: string): MockRes;
+  send(body: string | Buffer): MockRes;
 }
 
 function mockRes(): MockRes {
@@ -43,8 +43,8 @@ function mockRes(): MockRes {
       this.headers[name] = value;
       return this;
     },
-    send(body: string) {
-      this.body = body;
+    send(body: string | Buffer) {
+      this.body = Buffer.isBuffer(body) ? body.toString('latin1') : body;
       return this;
     },
   };
@@ -206,11 +206,11 @@ describe('renderJoinPage', () => {
       '<meta property="og:url" content="https://ghtrending.cyou/api/join">',
     );
     expect(html).toContain(
-      '<meta property="og:image" content="https://ghtrending.cyou/docs/assets/h5-person-avatar-white-640.png">',
+      '<meta property="og:image" content="https://ghtrending.cyou/api/join?asset=avatar&amp;v=1">',
     );
     // 微信内置浏览器可能忽略 og：正文首图才是朋友圈封面的兜底
     expect(html).toContain(
-      '<img class="buddy" src="https://ghtrending.cyou/docs/assets/h5-person-avatar-white-640.png"',
+      '<img class="buddy" src="https://ghtrending.cyou/api/join?asset=avatar&amp;v=1"',
     );
   });
   it('没有站点地址时只输出文字元信息，不写相对/假图片地址', () => {
@@ -267,12 +267,20 @@ describe('GET /api/join', () => {
     expect(res.headers['cache-control']).toContain('public');
     expect(res.headers['cache-control']).toContain('s-maxage=60');
   });
+  it('serves the share avatar as a real PNG from the function', async () => {
+    const res = mockRes();
+    await handler({ method: 'GET', query: { asset: 'avatar' } }, res);
+    expect(res.headers['content-type']).toBe('image/png');
+    expect(res.headers['cache-control']).toContain('immutable');
+    // PNG 签名：PNG，证明不是把 HTML 当图片发出去。
+    expect(res.body.startsWith('PNG')).toBe(true);
+  });
   it('uses the request host for the share image when no site env is available', async () => {
     const res = mockRes();
     await handler({ method: 'GET', headers: { host: 'ghtrending.cyou' } }, res);
     // env 完整时可能走 PUBLIC_BASE_URL；只要图片是绝对地址即可
     expect(res.body).toMatch(
-      /property="og:image" content="https?:\/\/[^"]+\/docs\/assets\/h5-person-avatar-white-640\.png"/,
+      /property="og:image" content="https?:\/\/[^"]+\/api\/join\?asset=avatar(?:&amp;|&)v=1"/,
     );
   });
 

@@ -1,5 +1,6 @@
 import qrcode from 'qrcode-generator';
 import { escapeHtml } from '../http/html.js';
+import { tarotArtRects, tarotArtSvg } from '../tarot/art.js';
 import { TAROT_BY_ID } from '../tarot/deck.js';
 import type { DrawnCard, TarotCollection, TarotDay } from '../tarot/draw.js';
 import { TAROT_SLOTS } from '../tarot/draw.js';
@@ -192,11 +193,13 @@ function orientation(card: DrawnCard): string {
   return card.reversed ? '逆位' : '正位';
 }
 
-/** 牌面（翻开后显示在卡上）：罗马数字 + 牌名 + 正/逆位。 */
+/** 牌面（翻开后显示在卡上）：像素画 + 罗马数字 + 牌名 + 正/逆位。 */
 export function tarotFaceHtml(card: DrawnCard): string {
   const meta = TAROT_BY_ID.get(card.id);
   if (meta === undefined) return '';
-  return `<i class="tc-num">${escapeHtml(meta.numeral)}</i><b class="tc-name">${escapeHtml(meta.name)}</b><em class="tc-orient">${orientation(card)}</em>`;
+  return `<span class="tc-art${card.reversed ? ' rev' : ''}">${tarotArtSvg(card.id)}</span><i class="tc-num">${escapeHtml(
+    meta.numeral,
+  )}</i><b class="tc-name">${escapeHtml(meta.name)}</b><em class="tc-orient">${orientation(card)}</em>`;
 }
 
 /** 阅读块：牌名 · 正逆位、问题、宜/忌、存分享图。 */
@@ -207,8 +210,10 @@ export function tarotReadingHtml(slot: number, card: DrawnCard, active: boolean)
     meta.numeral,
   )}" data-name="${escapeHtml(meta.name)}" data-orient="${orientation(card)}" data-question="${escapeHtml(
     card.question,
-  )}" data-good="${escapeHtml(card.good)}" data-bad="${escapeHtml(card.bad)}">
-    <div class="tr-meta"><span class="tr-name">${escapeHtml(meta.name)} · ${orientation(card)}</span><button type="button" class="tr-share" data-tarot-share>存成分享图</button></div>
+  )}" data-good="${escapeHtml(card.good)}" data-bad="${escapeHtml(
+    card.bad,
+  )}" data-art="${escapeHtml(tarotArtRects(card.id))}" data-reversed="${card.reversed ? '1' : '0'}">
+    <div class="tr-meta"><span class="tr-name">${escapeHtml(meta.name)} · ${orientation(card)}</span><button type="button" class="tr-share" data-tarot-share>分享这张</button></div>
     <p class="tr-q">${escapeHtml(card.question)}</p>
     <div class="tr-tags"><span class="tr-good">宜 · ${escapeHtml(card.good)}</span><span class="tr-bad">忌 · ${escapeHtml(card.bad)}</span></div>
   </div>`;
@@ -267,6 +272,17 @@ export function tarotBlock(options: TarotBlockOptions): string {
       tarotNote(flipped.length, options.collected ?? null),
     )}</div>
     <div id="tarot-share-data" hidden${qrAttrs}></div>
+    <div class="tsheet" id="tarot-sheet" hidden>
+      <div class="tsheet-mask" data-sheet-close></div>
+      <div class="tsheet-panel" role="dialog" aria-modal="true" aria-label="分享这张塔罗牌">
+        <div class="tsheet-bar"><span class="tsheet-title">这张牌，发出去</span><button type="button" class="tsheet-close" data-sheet-close aria-label="关闭">×</button></div>
+        <div class="tsheet-tip" id="tarot-sheet-tip">正在生成分享图…</div>
+        <div class="tsheet-img"><img id="tarot-share-img" alt="今日塔罗分享图"></div>
+        <div class="tsheet-acts">
+          <button type="button" class="tsheet-share" id="tarot-share" disabled>直接分享</button>
+        </div>
+      </div>
+    </div>
   </section>`;
 }
 
@@ -290,128 +306,14 @@ export function tarotCollectionBlock(collection: TarotCollection): string {
       <span class="book-count">已解锁 ${collection.ids.length} / 22</span>
     </div>
     <div class="book-grid">${cells}</div>
-    <div class="book-names">${
-      names === '' ? '还没抽过——去机会页翻开今天的三张。' : `已收集：${escapeHtml(names)}`
-    }</div>
-    <div class="book-note">每天抽 3 张，翻开就收进这里；重复的牌只记一次。</div>
+    <button type="button" class="taste-btn book-fold" data-fold="book-detail" data-open="看看已收集的牌" data-close="收起">看看已收集的牌</button>
+    <div class="fold" id="book-detail">
+      <div class="book-names">${
+        names === '' ? '还没抽过——去机会页翻开今天的三张。' : `已收集：${escapeHtml(names)}`
+      }</div>
+      <div class="book-note">每天抽 3 张，翻开就收进这里；重复的牌只记一次。</div>
+    </div>
   </div>`;
 }
 
-/**
- * 翻牌与分享图脚本。分享卡在浏览器里拼 SVG → canvas → PNG：
- * 中文字体只有客户端有，服务端 sharp 还得带字体文件，不值得。
- */
-export function tarotScript(token: string): string {
-  return `<script>
-  (function(){
-    var box=document.getElementById('tarot');
-    if(!box) return;
-    var reads=box.querySelector('.tarot-reads');
-    var note=document.getElementById('tarot-note');
-    var data=document.getElementById('tarot-share-data');
-
-    function activate(slot){
-      var all=box.querySelectorAll('.tarot-read');
-      var hit=null;
-      all.forEach(function(r){ r.classList.toggle('on', +r.getAttribute('data-slot')===slot); if(+r.getAttribute('data-slot')===slot) hit=r; });
-      return hit;
-    }
-    function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
-    function wrap(text,max){
-      var out=[],line='';
-      for(var i=0;i<text.length;i++){ line+=text.charAt(i); if(line.length>=max){ out.push(line); line=''; } }
-      if(line) out.push(line);
-      return out;
-    }
-    function shareSvg(d){
-      var W=720,H=1000;
-      var question=wrap(d.question,17);
-      var qSvg='';
-      if(data&&data.getAttribute('data-qr-path')){
-        var n=+data.getAttribute('data-qr-size')||0;
-        var scale=Math.min(4,180/Math.max(1,n));
-        var qrW=n*scale, qx=(W-qrW)/2, qy=742;
-        qSvg='<rect x="'+(qx-14)+'" y="'+(qy-14)+'" width="'+(qrW+28)+'" height="'+(qrW+28)+'" fill="#fff" stroke="#1a1c2c" stroke-width="3"/>'
-          +'<g transform="translate('+qx+' '+qy+') scale('+scale+')"><path d="'+data.getAttribute('data-qr-path')+'" fill="#1a1c2c"/></g>'
-          +'<text x="'+(W/2)+'" y="'+(qy+qrW+48)+'" text-anchor="middle" font-size="22" fill="#6b6b78">扫码抽你的今天</text>';
-      }
-      return '<svg xmlns="http://www.w3.org/2000/svg" width="'+W+'" height="'+H+'" viewBox="0 0 '+W+' '+H+'">'
-        +'<rect width="'+W+'" height="'+H+'" fill="#FAFAF9"/>'
-        +'<rect x="14" y="14" width="'+(W-28)+'" height="'+(H-28)+'" fill="none" stroke="#1a1c2c" stroke-width="6"/>'
-        +'<text x="'+(W/2)+'" y="70" text-anchor="middle" font-size="20" letter-spacing="4" fill="#6b6b78" font-family="PingFang SC,Microsoft YaHei,sans-serif">PULSE · 今日塔罗</text>'
-        +'<text x="'+(W/2)+'" y="168" text-anchor="middle" font-size="60" fill="#8a6d1f" font-family="Georgia,serif">'+esc(d.numeral)+'</text>'
-        +'<text x="'+(W/2)+'" y="240" text-anchor="middle" font-size="44" font-weight="700" fill="#1a1c2c" font-family="PingFang SC,Microsoft YaHei,sans-serif">'+esc(d.name)+'</text>'
-        +'<text x="'+(W/2)+'" y="286" text-anchor="middle" font-size="24" fill="#6b6b78" font-family="PingFang SC,Microsoft YaHei,sans-serif">'+esc(d.orient)+'</text>'
-        +question.map(function(line,i){return '<text x="'+(W/2)+'" y="'+(366+i*46)+'" text-anchor="middle" font-size="30" fill="#1a1c2c" font-family="PingFang SC,Microsoft YaHei,sans-serif">'+esc(line)+'</text>';}).join('')
-        +'<line x1="90" y1="588" x2="'+(W-90)+'" y2="588" stroke="#1a1c2c" stroke-width="2" stroke-dasharray="6 6"/>'
-        +'<text x="'+(W/2)+'" y="642" text-anchor="middle" font-size="26" fill="#3f7d3f" font-family="PingFang SC,Microsoft YaHei,sans-serif">宜 · '+esc(d.good)+'</text>'
-        +'<text x="'+(W/2)+'" y="692" text-anchor="middle" font-size="26" fill="#c0392b" font-family="PingFang SC,Microsoft YaHei,sans-serif">忌 · '+esc(d.bad)+'</text>'
-        +qSvg
-        +'<text x="'+(W/2)+'" y="'+(H-44)+'" text-anchor="middle" font-size="18" fill="#6b6b78" font-family="PingFang SC,Microsoft YaHei,sans-serif">Pulse · 每天一份中文 GitHub 简报，还有一副塔罗</text>'
-        +'</svg>';
-    }
-    function download(d){
-      var name='pulse-tarot-'+new Date().toISOString().slice(0,10)+'.png';
-      var svg=shareSvg(d);
-      var blob=new Blob([svg],{type:'image/svg+xml;charset=utf-8'});
-      var url=URL.createObjectURL(blob);
-      var img=new Image();
-      img.onload=function(){
-        var c=document.createElement('canvas'); c.width=720; c.height=1000;
-        var ctx=c.getContext('2d'); ctx.drawImage(img,0,0);
-        URL.revokeObjectURL(url);
-        c.toBlob(function(png){
-          if(!png) return;
-          var file=null;
-          try{ file=new File([png],name,{type:'image/png'}); }catch(e){}
-          if(file&&navigator.canShare&&navigator.canShare({files:[file]})){
-            navigator.share({files:[file],title:'今日塔罗'}).catch(function(){});
-            return;
-          }
-          var a=document.createElement('a'); a.href=URL.createObjectURL(png); a.download=name;
-          document.body.appendChild(a); a.click(); a.remove();
-          setTimeout(function(){URL.revokeObjectURL(a.href);},4000);
-        },'image/png');
-      };
-      img.onerror=function(){ URL.revokeObjectURL(url); };
-      img.src=url;
-    }
-
-    box.addEventListener('click',function(e){
-      var shareBtn=e.target.closest('[data-tarot-share]');
-      if(shareBtn){
-        e.preventDefault();
-        var cur=box.querySelector('.tarot-read.on')||box.querySelector('.tarot-read');
-        if(!cur) return;
-        download({
-          numeral:cur.getAttribute('data-numeral'),
-          name:cur.getAttribute('data-name'),
-          orient:cur.getAttribute('data-orient'),
-          question:cur.getAttribute('data-question'),
-          good:cur.getAttribute('data-good'),
-          bad:cur.getAttribute('data-bad')
-        });
-        return;
-      }
-      var card=e.target.closest('.tc');
-      if(!card) return;
-      var slot=+card.getAttribute('data-tarot-slot');
-      if(card.classList.contains('on')){ activate(slot); return; }
-      card.disabled=true;
-      var body=new URLSearchParams(); body.set('slot',String(slot));
-      fetch('/api/panel?view=mobile&action=tarot-flip&t=${encodeURIComponent(token)}',{
-        method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:body
-      }).then(function(r){return r.json();}).then(function(j){
-        card.disabled=false;
-        if(!j.ok) return;
-        card.classList.add('on');
-        var face=card.querySelector('.tc-face');
-        if(face) face.innerHTML=j.faceHtml||'';
-        if(j.html&&reads&&!reads.querySelector('[data-slot="'+slot+'"]')) reads.insertAdjacentHTML('beforeend',j.html);
-        activate(slot);
-        if(note&&j.note) note.textContent=j.note;
-      }).catch(function(){ card.disabled=false; });
-    });
-  })();
-  </script>`;
-}
+export { tarotScript } from './tarot-script.js';

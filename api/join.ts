@@ -3,6 +3,7 @@ import { readBodyFields } from '../src/http/body.js';
 import { productionBaseUrl } from '../src/http/base-url.js';
 import { escapeHtml, sendHtml, type HtmlResponse } from '../src/http/html.js';
 import { renderMessagePage } from '../src/panel/pixel-page.js';
+import { BRAND_AVATAR_PNG_BASE64, brandAvatarUrl } from '../src/panel/brand-avatar.js';
 import {
   renderLandingPage,
   renderVerifyPage,
@@ -169,7 +170,7 @@ export function renderJoinPage(options: JoinPageOptions): string {
     description:
       '每天从 GitHub 热榜里挑几条值得看的项目，用中文写简介和「适合谁」。微信里直接收，也可以邮箱订阅。',
     url: base ? `${base}/api/join` : undefined,
-    image: base ? `${base}/docs/assets/h5-person-avatar-white-640.png` : undefined,
+    image: brandAvatarUrl(base),
   };
   return renderLandingPage({
     title: '订阅 Pulse 简报',
@@ -409,11 +410,29 @@ async function handleVerify(
   return true;
 }
 
+/** 分享封面：PNG 编在函数里，不再依赖线上不存在的 /docs/assets 静态目录。 */
+function sendAvatar(res: HtmlResponse, headOnly = false): void {
+  const png = Buffer.from(BRAND_AVATAR_PNG_BASE64, 'base64');
+  res.setHeader('content-type', 'image/png');
+  res.setHeader('content-length', String(png.length));
+  res.setHeader('cache-control', 'public, max-age=31536000, immutable');
+  res.send(headOnly ? '' : png);
+}
+
 export default async function handler(
   req: JoinRequest,
   res: HtmlResponse,
 ): Promise<void> {
   const method = req.method ?? 'GET';
+  // 微信抓 og:image 时是普通 GET；放在 token 校验之前，公开、可缓存。
+  // 有些抓取器先发 HEAD 探尺寸，也一并支持。
+  if (
+    (method === 'GET' || method === 'HEAD') &&
+    queryValue(req, 'asset') === 'avatar'
+  ) {
+    sendAvatar(res, method === 'HEAD');
+    return;
+  }
   if (method !== 'GET' && method !== 'POST') {
     sendHtml(
       res,

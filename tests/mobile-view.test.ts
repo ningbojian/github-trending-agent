@@ -262,6 +262,14 @@ describe('移动端面板', () => {
     expect(() => new Function(mine[0]!.replace(/<\/?script>/g, ''))).not.toThrow();
     expect(mine[0]).toContain('data-tarot-share');
     expect(mine[0]).toContain('navigator.canShare');
+    // 分享图走浅色像素纸面：浅底、墨线硬阴影、整数倍像素画，不用夜空渐变和金色描边
+    expect(mine[0]).toContain("PAGE='#FAFAF9'");
+    expect(mine[0]).toContain("CARD='#FFFDF4'");
+    expect(mine[0]).toContain('scale(16)');
+    expect(mine[0]).not.toContain('linearGradient');
+    expect(mine[0]).not.toContain('radialGradient');
+    expect(mine[0]).not.toContain('url(#gold)');
+    expect(mine[0]).not.toContain('function star(');
   });
 
   it('语言开关与像素滚动条脚本语法合法', () => {

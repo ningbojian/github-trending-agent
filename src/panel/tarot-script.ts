@@ -50,141 +50,86 @@ export function tarotScript(token: string, lang: 'zh' | 'en' = 'zh'): string {
     }
     function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
     function wrap(text,max){
+      text=String(text);
       var out=[],line='';
-      for(var i=0;i<text.length;i++){ line+=text.charAt(i); if(line.length>=max){ out.push(line); line=''; } }
+      if(text.indexOf(' ')>=0){
+        var words=text.split(' ');
+        for(var i=0;i<words.length;i++){
+          var word=words[i];
+          if(!word) continue;
+          while(word.length>max){
+            if(line){ out.push(line); line=''; }
+            out.push(word.slice(0,max));
+            word=word.slice(max);
+          }
+          if(!word) continue;
+          if(line&&line.length+1+word.length>max){ out.push(line); line=word; }
+          else line=line?line+' '+word:word;
+        }
+      }else{
+        for(var j=0;j<text.length;j++){ line+=text.charAt(j); if(line.length>=max){ out.push(line); line=''; } }
+      }
       if(line) out.push(line);
       return out;
     }
-    function star(x,y,s,c){
-      return '<path d="M'+x+' '+(y-s)+'L'+(x+s/4)+' '+(y-s/4)+'L'+(x+s)+' '+y+'L'+(x+s/4)+' '+(y+s/4)+'L'+x+' '+(y+s)+'L'+(x-s/4)+' '+(y+s/4)+'L'+(x-s)+' '+y+'L'+(x-s/4)+' '+(y-s/4)+'Z" fill="'+c+'"/>';
-    }
     function shareSvg(d){
       var W=720,H=1280;
-      var qLines=wrap(d.question,EN?24:18);
-      var question=qLines.slice(0,3);
-      if(qLines.length>3) question[2]=question[2].slice(0,17)+'…';
+      var INK='#1a1c2c',PAGE='#FAFAF9',CARD='#FFFDF4',MUTED='#6F7385',AMBER='#8A6A2F';
+      var SANS='PingFang SC,Microsoft YaHei,sans-serif';
+      var SERIF="Georgia,'Songti SC','Noto Serif SC',SimSun,serif";
+      var qLines=wrap(d.question,EN?30:20);
+      var question=qLines.slice(0,4);
+      if(qLines.length>4) question[3]=question[3].slice(0,EN?28:18)+'…';
       var now=new Date();
-      // 固定公式的星点：同一张牌每次生成同一张图，不闪。
-      var stars='';
-      for(var i=0;i<70;i++){
-        var sx=(i*149+37)%696+12;
-        var sy=(i*223+19)%1252+14;
-        var sr=(i%9===0)?2.4:((i%4===0)?1.5:0.8);
-        stars+='<circle cx="'+sx+'" cy="'+sy+'" r="'+sr+'" fill="#FFF3CC" opacity="'+(i%6===0?0.75:0.3)+'"/>';
-      }
-      var winPath='M190 530 V330 Q190 190 360 190 Q530 190 530 330 V530 Z';
-      var winInner='M202 518 V334 Q202 202 360 202 Q518 202 518 334 V518 Z';
-      var cardPath='M56 1170 V300 Q56 120 360 120 Q664 120 664 300 V1170 Z';
-      var cardInner='M70 1156 V306 Q70 134 360 134 Q650 134 650 306 V1156 Z';
-      var rays='';
-      for(var r=0;r<16;r++){
-        var a=Math.PI*2*r/16;
-        rays+='<line x1="'+(360+Math.cos(a)*58).toFixed(1)+'" y1="'+(370+Math.sin(a)*58).toFixed(1)+'" x2="'+(360+Math.cos(a)*168).toFixed(1)+'" y2="'+(370+Math.sin(a)*168).toFixed(1)+'" stroke="#E8A33A" stroke-width="2" opacity="0.28"/>';
-      }
-      function diamond(x,y,s,c){return '<path d="M'+x+' '+(y-s)+'L'+(x+s)+' '+y+'L'+x+' '+(y+s)+'L'+(x-s)+' '+y+'Z" fill="'+c+'" stroke="#1a1c2c" stroke-width="1.5"/>';}
-      function slip(x,label,text,fill,ink){
-        return '<rect x="'+x+'" y="958" width="260" height="62" fill="'+fill+'" stroke="url(#gold)" stroke-width="2"/>'
-          +'<rect x="'+(x+6)+'" y="964" width="248" height="50" fill="none" stroke="#FFF3CC" stroke-width="1" stroke-dasharray="3 3" opacity="0.35"/>'
-          +'<circle cx="'+(x+32)+'" cy="989" r="18" fill="url(#gold)"/>'
-          +'<text x="'+(x+32)+'" y="996" text-anchor="middle" font-size="20" font-weight="700" fill="#1a1c2c" font-family="PingFang SC,Microsoft YaHei,sans-serif">'+label+'</text>'
-          +'<text x="'+(x+64)+'" y="997" font-size="21" fill="'+ink+'" font-family="PingFang SC,Microsoft YaHei,sans-serif">'+esc(text)+'</text>';
-      }
-      var qr='';
-      if(data&&data.getAttribute('data-qr-path')){
-        var n=+data.getAttribute('data-qr-size')||0;
-        var scale=Math.min(5,100/Math.max(1,n));
-        var qrW=n*scale, qx=180, qy=1040;
-        qr='<rect x="'+(qx-8)+'" y="'+(qy-8)+'" width="'+(qrW+16)+'" height="'+(qrW+16)+'" fill="#FFF9EC" stroke="url(#gold)" stroke-width="2"/>'
-          +'<rect x="'+(qx-3)+'" y="'+(qy-3)+'" width="'+(qrW+6)+'" height="'+(qrW+6)+'" fill="none" stroke="#1a1c2c" stroke-width="1"/>'
-          +'<g transform="translate('+qx+' '+qy+') scale('+scale+')"><path d="'+data.getAttribute('data-qr-path')+'" fill="#1a1c2c"/></g>'
-          +'<line x1="290" y1="1048" x2="290" y2="1140" stroke="#D9A441" stroke-width="1" opacity="0.6"/>'
-          +'<text x="308" y="1074" font-size="21" fill="#1a1c2c" font-family="PingFang SC,Microsoft YaHei,sans-serif">'+esc(T.qrTitle)+'</text>'
-          +'<text x="308" y="1102" font-size="14" letter-spacing="1" fill="#7A4A16" font-family="PingFang SC,Microsoft YaHei,sans-serif">'+esc(T.qrSub)+'</text>'
-          +'<text x="308" y="1128" font-size="11" letter-spacing="3" fill="#B8862F" font-family="PingFang SC,Microsoft YaHei,sans-serif">'+esc(T.qrBrand)+'</text>';
-      }
+      var qStart=752,qLineH=40;
+      var tagY=qStart+(question.length-1)*qLineH+28;
+      var name=String(d.name||'');
+      var nameSize=name.length>13?30:(name.length>9?34:42);
       var art=d.art||'';
-      var artG='<g transform="translate(228 248) scale(16.5)">'
+      var artG='<g transform="translate(232 224) scale(16)">'
         +(d.reversed==='1'?'<g transform="rotate(180 8 8)">':'')+art+(d.reversed==='1'?'</g>':'')
         +'</g>';
+      function tagText(label,text){return label+' · '+text;}
+      function tagSize(s){return s.length>28?15:(s.length>22?17:(s.length>16?19:21));}
+      function slip(x,label,text,bg,ink){
+        var labelText=tagText(label,text);
+        return '<rect x="'+(x+4)+'" y="'+(tagY+4)+'" width="288" height="58" fill="'+INK+'"/>'
+          +'<rect x="'+x+'" y="'+tagY+'" width="288" height="58" fill="'+bg+'" stroke="'+INK+'" stroke-width="3"/>'
+          +'<text x="'+(x+144)+'" y="'+(tagY+36)+'" text-anchor="middle" font-size="'+tagSize(labelText)+'" font-weight="600" fill="'+ink+'" font-family="'+SANS+'">'+esc(labelText)+'</text>';
+      }
+      var qr='';
+      var panelY=Math.max(1000,tagY+58+40);
+      if(data&&data.getAttribute('data-qr-path')){
+        var n=+data.getAttribute('data-qr-size')||0;
+        var scale=Math.max(1,Math.floor(128/Math.max(1,n)));
+        var qrW=n*scale;
+        var qx=78+Math.floor((128-qrW)/2);
+        var qy=panelY+Math.floor((150-qrW)/2);
+        qr='<rect x="61" y="'+(panelY+5)+'" width="608" height="150" fill="'+INK+'"/>'
+          +'<rect x="56" y="'+panelY+'" width="608" height="150" fill="#FFFFFF" stroke="'+INK+'" stroke-width="3"/>'
+          +'<g transform="translate('+qx+' '+qy+') scale('+scale+')"><path d="'+data.getAttribute('data-qr-path')+'" fill="'+INK+'"/></g>'
+          +'<text x="232" y="'+(panelY+58)+'" font-size="24" font-weight="700" fill="'+INK+'" font-family="'+SANS+'">'+esc(T.qrTitle)+'</text>'
+          +'<text x="232" y="'+(panelY+90)+'" font-size="16" fill="'+MUTED+'" font-family="'+SANS+'">'+esc(T.qrSub)+'</text>'
+          +'<text x="232" y="'+(panelY+124)+'" font-size="12" letter-spacing="2" fill="'+AMBER+'" font-family="'+SANS+'">'+esc(T.qrBrand)+'</text>';
+      }
       return '<svg xmlns="http://www.w3.org/2000/svg" width="'+W+'" height="'+H+'" viewBox="0 0 '+W+' '+H+'">'
-        +'<defs>'
-        +'<linearGradient id="sky" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stop-color="#141830"/><stop offset="0.55" stop-color="#1E2340"/><stop offset="1" stop-color="#0C0F20"/></linearGradient>'
-        +'<linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F6D77A"/><stop offset="0.45" stop-color="#D9A441"/><stop offset="0.7" stop-color="#B8862F"/><stop offset="1" stop-color="#F2C94C"/></linearGradient>'
-        +'<radialGradient id="glow"><stop offset="0" stop-color="#F2C94C" stop-opacity="0.35"/><stop offset="0.55" stop-color="#E8A33A" stop-opacity="0.12"/><stop offset="1" stop-color="#E8A33A" stop-opacity="0"/></radialGradient>'
-        +'<radialGradient id="vig" cx="0.5" cy="0.45" r="0.75"><stop offset="0.55" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity="0.45"/></radialGradient>'
-        +'<pattern id="paper" width="18" height="18" patternUnits="userSpaceOnUse"><rect width="18" height="18" fill="#FFF9EC"/><circle cx="2.5" cy="2.5" r="0.8" fill="#EADFC4"/><circle cx="12" cy="10" r="0.5" fill="#F0E6D0"/></pattern>'
-        +'<clipPath id="winclip"><path d="'+winPath+'"/></clipPath>'
-        +'</defs>'
-        +'<rect width="'+W+'" height="'+H+'" fill="url(#sky)"/>'
-        +stars
-        +'<rect width="'+W+'" height="'+H+'" fill="url(#vig)"/>'
-        +'<rect x="16" y="16" width="688" height="1248" fill="none" stroke="url(#gold)" stroke-width="4"/>'
-        +'<rect x="28" y="28" width="664" height="1224" fill="none" stroke="#4A4F6E" stroke-width="1"/>'
-        +'<path d="M16 52 V16 H52" fill="none" stroke="#D9A441" stroke-width="2"/>'
-        +'<path d="M28 44 V28 H44" fill="none" stroke="#8E7CC3" stroke-width="1"/>'
-        +diamond(34,34,3,'#D9A441')
-        +'<path d="M704 52 V16 H668" fill="none" stroke="#D9A441" stroke-width="2"/>'
-        +'<path d="M692 44 V28 H676" fill="none" stroke="#8E7CC3" stroke-width="1"/>'
-        +diamond(686,34,3,'#D9A441')
-        +'<path d="M16 1228 V1264 H52" fill="none" stroke="#D9A441" stroke-width="2"/>'
-        +'<path d="M28 1236 V1252 H44" fill="none" stroke="#8E7CC3" stroke-width="1"/>'
-        +diamond(34,1246,3,'#D9A441')
-        +'<path d="M704 1228 V1264 H668" fill="none" stroke="#D9A441" stroke-width="2"/>'
-        +'<path d="M692 1236 V1252 H676" fill="none" stroke="#8E7CC3" stroke-width="1"/>'
-        +diamond(686,1246,3,'#D9A441')
-        +star(38,150,8,'#D9A441')+star(682,206,7,'#D9A441')
-        +star(34,650,6,'#8E7CC3')+star(686,742,6,'#8E7CC3')
-        +star(38,1120,8,'#D9A441')+star(682,1090,7,'#D9A441')
-        +'<text x="360" y="58" text-anchor="middle" font-size="20" letter-spacing="9" fill="url(#gold)" font-family="Georgia,serif">PULSE</text>'
-        +'<text x="360" y="86" text-anchor="middle" font-size="12" letter-spacing="6" fill="#8E8AA0" font-family="PingFang SC,Microsoft YaHei,sans-serif">'+esc(T.tarotLabel)+'</text>'
-        +'<text x="650" y="66" text-anchor="end" font-size="16" fill="#B9B2C8" font-family="Georgia,serif">'+(now.getMonth()+1)+'/'+now.getDate()+'</text>'
-        +'<line x1="272" y1="104" x2="342" y2="104" stroke="#3A3F5C" stroke-width="1"/>'
-        +'<line x1="378" y1="104" x2="448" y2="104" stroke="#3A3F5C" stroke-width="1"/>'
-        +diamond(360,104,5,'#D9A441')
-        +'<path d="'+cardPath+'" transform="translate(10 10)" fill="#05060D" opacity="0.5"/>'
-        +'<path d="'+cardPath+'" fill="url(#paper)" stroke="url(#gold)" stroke-width="5"/>'
-        +'<path d="'+cardInner+'" fill="none" stroke="#1a1c2c" stroke-width="2"/>'
-        +'<path d="M84 1146 V1128 H102" fill="none" stroke="#D9A441" stroke-width="2"/>'
-        +'<path d="M636 1146 V1128 H618" fill="none" stroke="#D9A441" stroke-width="2"/>'
-        +star(360,150,6,'#D9A441')
-        +'<path d="'+winPath+'" fill="#FFF3CC"/>'
-        +'<g clip-path="url(#winclip)">'+rays+'<circle cx="360" cy="360" r="150" fill="url(#glow)"/></g>'
-        +'<path d="'+winPath+'" fill="none" stroke="url(#gold)" stroke-width="4"/>'
-        +'<path d="'+winInner+'" fill="none" stroke="#7A4A16" stroke-width="1.5"/>'
-        +diamond(190,530,4,'#F2C94C')+diamond(530,530,4,'#F2C94C')
-        +star(170,214,5,'#D9A441')+star(550,214,5,'#D9A441')
-        +star(170,508,4,'#D9A441')+star(550,508,4,'#D9A441')
-        +'<rect x="234" y="256" width="264" height="264" fill="#1a1c2c" opacity="0.12"/>'
+        +'<rect width="'+W+'" height="'+H+'" fill="'+PAGE+'"/>'
+        +'<text x="56" y="74" font-size="26" font-weight="700" letter-spacing="5" fill="'+INK+'" font-family="'+SERIF+'">PULSE</text>'
+        +'<text x="56" y="102" font-size="13" letter-spacing="3" fill="'+AMBER+'" font-family="'+SANS+'">'+esc(T.tarotLabel)+'</text>'
+        +'<text x="664" y="80" text-anchor="end" font-size="18" fill="'+MUTED+'" font-family="'+SERIF+'">'+(now.getMonth()+1)+'/'+now.getDate()+'</text>'
+        +'<line x1="56" y1="124" x2="664" y2="124" stroke="'+INK+'" stroke-width="2"/>'
+        +'<rect x="168" y="168" width="400" height="496" fill="'+INK+'"/>'
+        +'<rect x="160" y="160" width="400" height="496" fill="'+CARD+'" stroke="'+INK+'" stroke-width="3"/>'
+        +'<text x="360" y="204" text-anchor="middle" font-size="26" letter-spacing="2" fill="'+AMBER+'" font-family="'+SERIF+'">'+esc(d.numeral)+'</text>'
         +artG
-        +'<rect x="228" y="248" width="264" height="264" fill="none" stroke="#1a1c2c" stroke-width="1" opacity="0.35"/>'
-        +'<text x="360" y="574" text-anchor="middle" font-size="38" fill="#8a6d1f" font-family="Georgia,serif">'+esc(d.numeral)+'</text>'
-        +'<line x1="250" y1="562" x2="315" y2="562" stroke="#B8862F" stroke-width="1"/>'
-        +'<line x1="405" y1="562" x2="470" y2="562" stroke="#B8862F" stroke-width="1"/>'
-        +diamond(250,562,3,'#D9A441')+diamond(470,562,3,'#D9A441')
-        +'<path d="M132 604 H588 L612 640 L588 676 H132 L108 640 Z" fill="url(#gold)" stroke="#1a1c2c" stroke-width="3"/>'
-        +'<path d="M108 626 L80 640 L108 654 Z" fill="#B8862F" stroke="#1a1c2c" stroke-width="2"/>'
-        +'<path d="M612 626 L640 640 L612 654 Z" fill="#B8862F" stroke="#1a1c2c" stroke-width="2"/>'
-        +'<path d="M146 614 H574 L592 640 L574 666 H146 L128 640 Z" fill="none" stroke="#B8862F" stroke-width="1"/>'
-        +star(96,640,5,'#F2C94C')+star(624,640,5,'#F2C94C')
-        +'<text x="360" y="652" text-anchor="middle" font-size="50" font-weight="700" fill="#1a1c2c" font-family="PingFang SC,Microsoft YaHei,sans-serif">'+esc(d.name)+'</text>'
-        +'<rect x="300" y="694" width="120" height="34" fill="#FFF9EC" stroke="#1a1c2c" stroke-width="2"/>'
-        +'<rect x="305" y="699" width="110" height="24" fill="none" stroke="#B8862F" stroke-width="1" stroke-dasharray="3 3"/>'
-        +'<text x="360" y="717" text-anchor="middle" font-size="18" letter-spacing="2" fill="#7A4A16" font-family="PingFang SC,Microsoft YaHei,sans-serif">'+esc(d.orient)+'</text>'
-        +'<line x1="276" y1="752" x2="342" y2="752" stroke="#B8862F" stroke-width="1"/>'
-        +'<line x1="378" y1="752" x2="444" y2="752" stroke="#B8862F" stroke-width="1"/>'
-        +diamond(360,752,4,'#D9A441')
-        +'<text x="360" y="790" text-anchor="middle" font-size="18" letter-spacing="4" fill="#8a6d1f" font-family="PingFang SC,Microsoft YaHei,sans-serif">'+esc(T.question)+'</text>'
-        +'<line x1="300" y1="804" x2="420" y2="804" stroke="#D9A441" stroke-width="1"/>'
-        +question.map(function(line,i){return '<text x="360" y="'+(842+i*42)+'" text-anchor="middle" font-size="27" font-weight="600" fill="#1a1c2c" font-family="Songti SC,STSong,SimSun,serif">'+esc(line)+'</text>';}).join('')
-        +slip(70,T.doLabel,d.good,'#2F5D2F','#F3F8E8')
-        +slip(390,T.avoidLabel,d.bad,'#7A2E2A','#FBE9E7')
-        +'<line x1="276" y1="1024" x2="342" y2="1024" stroke="#B8862F" stroke-width="1"/>'
-        +'<line x1="378" y1="1024" x2="444" y2="1024" stroke="#B8862F" stroke-width="1"/>'
-        +diamond(360,1024,4,'#D9A441')
+        +'<text x="360" y="536" text-anchor="middle" font-size="'+nameSize+'" font-weight="600" fill="'+INK+'" font-family="'+SERIF+'">'+esc(name)+'</text>'
+        +'<text x="360" y="588" text-anchor="middle" font-size="20" letter-spacing="2" fill="#7A5A1F" font-family="'+SANS+'">'+esc(d.orient)+'</text>'
+        +'<text x="360" y="708" text-anchor="middle" font-size="18" letter-spacing="4" fill="'+AMBER+'" font-family="'+SANS+'">'+esc(T.question)+'</text>'
+        +question.map(function(line,i){return '<text x="360" y="'+(qStart+i*qLineH)+'" text-anchor="middle" font-size="28" font-weight="600" fill="'+INK+'" font-family="'+SANS+'">'+esc(line)+'</text>';}).join('')
+        +slip(56,T.doLabel,d.good,'#EAF3DE','#2F5D2F')
+        +slip(376,T.avoidLabel,d.bad,'#FCEBEB','#C0392B')
         +qr
-        +'<path d="M330 1196 H390" stroke="#3A3F5C" stroke-width="1"/>'
-        +diamond(360,1196,3,'#D9A441')
-        +'<text x="360" y="1230" text-anchor="middle" font-size="15" letter-spacing="1" fill="#8E8AA0" font-family="PingFang SC,Microsoft YaHei,sans-serif">'+esc(T.footer)+'</text>'
+        +'<text x="360" y="1232" text-anchor="middle" font-size="15" fill="'+MUTED+'" font-family="'+SANS+'">'+esc(T.footer)+'</text>'
         +'</svg>';
     }
     function renderShare(d,cb){

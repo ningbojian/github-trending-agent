@@ -4,6 +4,7 @@ import {
   type SourceAdapter,
   type SourceItemInput,
 } from './types.js';
+import { cleanStoryDescription, htmlToText } from '../shared/html-text.js';
 
 /**
  * Hacker News：Algolia front_page（编辑精选首页）。
@@ -35,7 +36,9 @@ export const hackerNewsAdapter: SourceAdapter = {
       if (!raw || typeof raw !== 'object') continue;
       const hit = raw as Hit;
       const id = String(hit.objectID ?? '').trim();
-      const title = String(hit.title ?? '').trim();
+      // 标题与 story_text 来自 Algolia 的 HTML 字段：入库前先去标签、解实体，
+      // 否则面板里会露出 `&#x27;`、`<a href=...>` 这类乱码。
+      const title = htmlToText(String(hit.title ?? ''));
       if (id === '' || title === '') continue;
       const url =
         typeof hit.url === 'string' && hit.url !== ''
@@ -48,10 +51,7 @@ export const hackerNewsAdapter: SourceAdapter = {
         title,
         url,
         author: typeof hit.author === 'string' ? hit.author : null,
-        description:
-          typeof hit.story_text === 'string'
-            ? hit.story_text.slice(0, 280)
-            : null,
+        description: cleanStoryDescription(hit.story_text),
         topics: [],
         metrics: metricsOf(
           ['points', hit.points],

@@ -699,6 +699,56 @@ describe('移动端面板', () => {
     expect(en).toContain('HN · 342 pts · 128 comments');
   });
 
+  it('中文界面翻译缺失时留空摘要，不把英文/HTML 原文当中文展示', async () => {
+    hoisted.reads = [
+      {
+        source: 'hackernews',
+        title: 'GPT-6.3 Astra',
+        titleZh: 'GPT-6.3 Astra 发布',
+        abstract: '<a href="https://x.com/foo">https://x.com/foo</a>',
+        url: 'https://example.com/story',
+        discussionUrl: 'https://news.ycombinator.com/item?id=1',
+        score: 1,
+        comments: 1,
+        daysSeen: 1,
+      },
+    ];
+    const zh = await renderMobilePanelAsync('u1', 'tok', 'trending', 'https://ghtrending.cyou');
+    expect(zh).toContain('GPT-6.3 Astra 发布');
+    expect(zh).not.toContain('class="read-abs"');
+    expect(zh).not.toContain('x.com/foo');
+  });
+
+  it('英文界面热榜摘要去 HTML 标签、解实体，也不回退中文标题/摘要', async () => {
+    hoisted.reads = [
+      {
+        source: 'hackernews',
+        title: 'Ask HN: Something',
+        titleZh: '询问 HN',
+        abstract: '<p>Hello &amp; <a href="https://x.com">world</a></p>',
+        abstractZh: '中文摘要',
+        url: 'https://example.com/story',
+        discussionUrl: 'https://news.ycombinator.com/item?id=1',
+        score: 1,
+        comments: 1,
+        daysSeen: 1,
+      },
+    ];
+    const en = await renderMobilePanelAsync(
+      'u1',
+      'tok',
+      'trending',
+      'https://ghtrending.cyou',
+      1,
+      'en',
+    );
+    expect(en).toContain('Ask HN: Something');
+    expect(en).toContain('Hello &amp; world');
+    expect(en).not.toContain('&lt;p&gt;');
+    expect(en).not.toContain('询问 HN');
+    expect(en).not.toContain('中文摘要');
+  });
+
   it('中文标题/摘要完整换行显示，不省略', async () => {
     const longTitle = '这是一个很长的中文标题用来验证完整显示而不是在渲染前就被截成半句话或者加上省略号';
     const longAbstract = '这是一段很长的中文摘要，用来验证换行之后能完整显示，不会被省略号吃掉后半句。';

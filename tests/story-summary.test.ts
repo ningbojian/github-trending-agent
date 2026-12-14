@@ -118,7 +118,7 @@ describe('loadStorySummaries — 中文标题/摘要', () => {
     expect(dbMock.insertValues).toHaveLength(0);
   });
 
-  it('模型省略 abstract 字段不再让整批失败：标题照收，摘要先空着', async () => {
+  it('模型省略 abstract：标题照收用于本次展示，但不写缓存，下次重试补摘要', async () => {
     llmMock.generateObjectSafe.mockResolvedValue({
       items: [{ id: 'hackernews:1', title: '一种新的数据库' }],
     });
@@ -129,7 +129,7 @@ describe('loadStorySummaries — 中文标题/摘要', () => {
       title: '一种新的数据库',
       abstract: '',
     });
-    expect(dbMock.insertValues).toHaveLength(1);
+    expect(dbMock.insertValues).toHaveLength(0);
   });
 
   it('原文没有摘要：提示词要求根据标题概括出摘要，不能留空', async () => {

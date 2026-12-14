@@ -10,6 +10,7 @@ import { buildAuthorizeUrl } from '../github/oauth.js';
 import { loadBindingAuth } from '../github/stars.js';
 import { displayRepoName } from '../shared/repo-display.js';
 import { shortStars } from '../shared/news.js';
+import { cleanStoryDescription, htmlToText } from '../shared/html-text.js';
 import {
   associationRuleReason,
   associationRuleReasonEn,
@@ -507,11 +508,12 @@ function readingBlock(items: MobileReadingItem[], lang: UiLang, limit = 5): stri
   if (shown.length === 0) return '';
   const rows = shown
     .map((item) => {
-      const title = lang === 'zh' ? item.titleZh ?? item.title : item.title;
-      const abstract =
-        lang === 'zh'
-          ? item.abstractZh ?? item.abstract ?? ''
-          : item.abstract ?? item.abstractZh ?? '';
+      const rawTitle = lang === 'zh' ? item.titleZh ?? item.title : item.title;
+      const title = htmlToText(rawTitle) || rawTitle;
+      // 中文界面只显示中文摘要：翻译没回来时留空，绝不把英文/HTML 原文当中文展示。
+      // 英文界面也不回退中文摘要，避免整页语言混杂。
+      const rawAbstract = lang === 'zh' ? item.abstractZh ?? '' : item.abstract ?? '';
+      const abstract = cleanStoryDescription(rawAbstract) ?? '';
       // 原文站点（github.blog / arstechnica.com）放在标题同行；HN/Lobsters
       // 只是讨论入口，不是内容信源，所以不占这一行。
       let host = '';

@@ -18,8 +18,9 @@ import {
   readFeedback,
   type FeedbackKind,
 } from '../agent/taste.js';
-import { loadRepoSummaries } from '../agent/repo-summary.js';
-import { loadStorySummaries, storyCacheKey } from '../agent/story-summary.js';
+import { loadRepoSummaries, looksChinese } from '../agent/repo-summary.js';
+import { loadStorySummaries } from '../agent/story-summary.js';
+import { cleanStoryDescription, htmlToText } from '../shared/html-text.js';
 import type { SentDigest } from '../agent/sent-digest.js';
 import { shanghaiToday } from '../agent/time.js';
 
@@ -167,7 +168,7 @@ export interface MobileReadingItem {
   titleZh?: string;
   /** 原文摘要（HN story_text / Lobsters description_plain），可能为空。 */
   abstract?: string | null;
-  /** 中文摘要：原文有摘要且翻译成功时才有。 */
+  /** 中文摘要：翻译成功（或模型按标题生成）时才有。 */
   abstractZh?: string;
   url: string;
   /** 讨论页：HN 用 item?id=，Lobsters 用 /s/<id>。 */
@@ -195,13 +196,20 @@ export function rankWeeklyReads(rows: MobileReadingRow[]): MobileReadingItem[] {
     const key = `${source}:${row.sourceId}`;
     const score = Number(row.metrics?.points ?? row.metrics?.score ?? 0);
     const comments = Number(row.metrics?.comments ?? 0);
+    // 旧数据里 HN 的 story_text 可能还是原始 HTML：读取时再洗一次，
+    // 历史条目不用等重新抓取也能正常显示/翻译。
+    const title = htmlToText(row.title) || row.title;
+    const abstract =
+      source === 'hackernews'
+        ? cleanStoryDescription(row.description)
+        : row.description?.trim() || null;
     const existing = map.get(key);
     if (existing === undefined) {
       map.set(key, {
         source,
         sourceId: row.sourceId,
-        title: row.title,
-        abstract: row.description ?? null,
+        title,
+        abstract,
         url: row.url,
         discussionUrl:
           source === 'hackernews'
@@ -216,8 +224,8 @@ export function rankWeeklyReads(rows: MobileReadingRow[]): MobileReadingItem[] {
     existing.daysSeen += 1;
     if (score > existing.score) {
       existing.score = score;
-      existing.title = row.title;
-      existing.abstract = row.description ?? null;
+      existing.title = title;
+      existing.abstract = abstract;
       existing.url = row.url;
       existing.comments = comments;
     }
@@ -279,7 +287,8 @@ export async function mobileWeeklyReads(
       );
       return picked.map((item) => {
         if (!item.sourceId) return item;
-        const summary = summaries.get(storyCacheKey(item.source, item.sourceId));
+        // loadStorySummaries 的结果 key 是 `source:sourceId`（不是带前缀的 KV key）。
+        const summary = summaries.get(`${item.source}:${item.sourceId}`);
         return summary
           ? { ...item, titleZh: summary.title, abstractZh: summary.abstract || undefined }
           : item;

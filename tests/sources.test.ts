@@ -135,6 +135,40 @@ describe('Hacker News', () => {
       metrics: { points: 210, comments: 88 },
     });
   });
+
+  it('HTML 摘要转纯文本：去标签、解实体，纯链接不算摘要', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        json({
+          hits: [
+            {
+              objectID: '1',
+              title: 'Ask HN: What&#x27;s &amp; why?',
+              url: 'https://example.com/a',
+              points: 10,
+              num_comments: 2,
+              story_text: '<p>Hello &amp; <a href="https://x.com">world</a></p>',
+            },
+            {
+              objectID: '2',
+              title: 'Link only',
+              url: 'https://example.com/b',
+              points: 5,
+              num_comments: 0,
+              story_text: '<a href="https:&#x2F;&#x2F;x.com&#x2F;foo">https:&#x2F;&#x2F;x.com&#x2F;foo</a>',
+            },
+          ],
+        }),
+      ),
+    );
+
+    const items = await hackerNewsAdapter.fetch(new Date());
+
+    expect(items[0]?.title).toBe("Ask HN: What's & why?");
+    expect(items[0]?.description).toBe('Hello & world');
+    expect(items[1]?.description).toBeNull();
+  });
 });
 
 describe('Lobsters', () => {

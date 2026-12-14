@@ -216,6 +216,9 @@ export async function loadStorySummaries(
       if (title === '' || !hasChinese(title)) continue;
       const abstract = rawAbstract !== '' && hasChinese(rawAbstract) ? rawAbstract : '';
       result.set(id, { title, abstract });
+      // 摘要缺失（模型省略/返回英文）只用于本次展示，不写 180 天缓存：
+      // 写进去会让这条故事长期停在「有标题、没摘要」，下次访问也没机会补。
+      if (abstract === '') continue;
       const item = batch.find((i) => storyId(i) === id);
       if (item) {
         writes.push({

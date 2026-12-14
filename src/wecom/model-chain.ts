@@ -402,6 +402,9 @@ export function resolveProfileId(target: string): string | null {
     raw.includes(profile.short.toLowerCase().replace(/\s+/g, '')),
   );
   if (byShort !== undefined) return byShort.id;
+  if (raw.includes('openrouter') || raw.includes('nemotron')) {
+    return raw.includes('nano') ? 'openrouter-nemotron-nano' : 'openrouter-nemotron-super';
+  }
   if (raw.includes('glm') || raw.includes('bigmodel')) return 'zhipu-flash';
   if (raw.includes('深度求索') || raw.includes('ds')) return 'deepseek-chat';
   if (raw.includes('sonnet')) return 'anthropic-sonnet';

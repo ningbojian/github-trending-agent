@@ -14,6 +14,7 @@ const hoisted = vi.hoisted(() => ({
   env: {
     LLM_PROFILE: undefined as string | undefined,
     ZHIPU_API_KEY: 'zhipu-key' as string | undefined,
+    OPENROUTER_API_KEY: undefined as string | undefined,
     DEEPSEEK_API_KEY: undefined as string | undefined,
     OPENCODE_API_KEY: undefined as string | undefined,
     ANTHROPIC_API_KEY: undefined as string | undefined,
@@ -85,7 +86,6 @@ vi.mock('../src/agent/llm.js', () => ({
 }));
 
 import {
-  DEFAULT_CHAIN,
   LLM_PROFILES,
   PRICE_AS_OF,
   activeChain,
@@ -152,6 +152,7 @@ beforeEach(async () => {
   hoisted.generateObjectSafe.mockReset();
   hoisted.env.LLM_PROFILE = undefined;
   hoisted.env.ZHIPU_API_KEY = 'zhipu-key';
+  hoisted.env.OPENROUTER_API_KEY = undefined;
   hoisted.env.DEEPSEEK_API_KEY = undefined;
   hoisted.env.OPENCODE_API_KEY = undefined;
   hoisted.env.LLM_API_KEY = 'legacy-key';
@@ -195,8 +196,31 @@ describe('activeChain', () => {
   });
 
   it('没配 LLM_PROFILE、但有智谱 Key → 默认免费链', async () => {
-    expect(activeChain()).toEqual(DEFAULT_CHAIN);
     expect(activeChain()).toEqual([{ id: 'zhipu-flash' }, { id: 'zhipu-lite' }]);
+    expect(defaultChain()).toEqual([{ id: 'zhipu-flash' }, { id: 'zhipu-lite' }]);
+  });
+
+  it('同时配了智谱与 OpenRouter Key → 默认免费链自动追加两个 OpenRouter 档', async () => {
+    hoisted.env.OPENROUTER_API_KEY = 'or-key';
+    resetChainCache();
+    await refreshChain();
+    expect(activeChain()).toEqual([
+      { id: 'zhipu-flash' },
+      { id: 'zhipu-lite' },
+      { id: 'openrouter-nemotron-super' },
+      { id: 'openrouter-nemotron-nano' },
+    ]);
+  });
+
+  it('只配 OpenRouter Key → 默认免费链只走 OpenRouter 两个档', async () => {
+    hoisted.env.ZHIPU_API_KEY = undefined;
+    hoisted.env.OPENROUTER_API_KEY = 'or-key';
+    resetChainCache();
+    await refreshChain();
+    expect(activeChain()).toEqual([
+      { id: 'openrouter-nemotron-super' },
+      { id: 'openrouter-nemotron-nano' },
+    ]);
   });
 
   it('没配 LLM_PROFILE、也没有免费 Key → 空链（继续走旧路径）', async () => {
@@ -457,6 +481,9 @@ describe('resolveProfileId', () => {
     expect(resolveProfileId('智谱 Lite')).toBe('zhipu-lite');
     expect(resolveProfileId('claude')).toBe('anthropic-sonnet');
     expect(resolveProfileId('opencode')).toBe('opencode-go');
+    expect(resolveProfileId('nemotron super')).toBe('openrouter-nemotron-super');
+    expect(resolveProfileId('openrouter nano')).toBe('openrouter-nemotron-nano');
+    expect(resolveProfileId('openrouter')).toBe('openrouter-nemotron-super');
   });
 
   it('没提或提了不认识的 → null，不猜', () => {
@@ -605,6 +632,18 @@ describe('内置套餐表', () => {
   it('免费档标了 free，付费档没标；上下文按 K/M 显示', () => {
     expect(LLM_PROFILES['zhipu-flash']?.free).toBe(true);
     expect(LLM_PROFILES['zhipu-lite']?.free).toBe(true);
+    expect(LLM_PROFILES['openrouter-nemotron-super']).toMatchObject({
+      free: true,
+      model: 'nvidia/nemotron-3.5-super-vl:free',
+      keyEnvs: ['OPENROUTER_API_KEY'],
+      baseUrl: 'https://openrouter.ai/api/v1',
+    });
+    expect(LLM_PROFILES['openrouter-nemotron-nano']).toMatchObject({
+      free: true,
+      model: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+      keyEnvs: ['OPENROUTER_API_KEY'],
+      baseUrl: 'https://openrouter.ai/api/v1',
+    });
     expect(LLM_PROFILES['deepseek-chat']?.free).toBe(false);
     expect(formatContextK(200)).toBe('200K');
     expect(formatContextK(1000)).toBe('1M');

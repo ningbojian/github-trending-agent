@@ -82,6 +82,32 @@ export const LLM_PROFILES: Record<string, LlmProfile> = {
     free: true,
     note: '128K 上下文；免费档单并发',
   },
+  'openrouter-nemotron-super': {
+    id: 'openrouter-nemotron-super',
+    label: 'OpenRouter Nemotron 3.5 Super VL（免费）',
+    short: 'OR Super',
+    api: 'openai',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    model: 'nvidia/nemotron-3.5-super-vl:free',
+    keyEnvs: ['OPENROUTER_API_KEY'],
+    contextK: 1000,
+    priceNote: '免费（50 次/天）',
+    free: true,
+    note: '1M 上下文；OpenRouter 免费池共享，可能被上游 429；8 条约 20 秒',
+  },
+  'openrouter-nemotron-nano': {
+    id: 'openrouter-nemotron-nano',
+    label: 'OpenRouter Nemotron 3 Nano Omni（免费）',
+    short: 'OR Nano',
+    api: 'openai',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    model: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+    keyEnvs: ['OPENROUTER_API_KEY'],
+    contextK: 256,
+    priceNote: '免费（50 次/天）',
+    free: true,
+    note: '256K 上下文；单条更快，8 条约 25 秒，注意 30 秒超时',
+  },
   'deepseek-chat': {
     // id 沿用旧名，避免已经写进 LLM_PROFILE / kv 的链失效；
     // 官方 2026-07-24 已下线 deepseek-chat 这个模型名，现役模型是 deepseek-flash。
@@ -172,13 +198,18 @@ export function envChain(): ChainEntry[] {
 }
 
 /**
- * 一个 LLM_PROFILE 都没配时的默认免费链：智谱两个免费档。
+ * 一个 LLM_PROFILE 都没配时的默认免费链：智谱两个免费档 + OpenRouter 两个免费档。
  *
- * 只在「有智谱 Key」时生效——否则返回空链，继续走 LLM_PROVIDER 旧路径，
+ * 只保留配置了对应免费 Key 的套餐——否则返回空链，继续走 LLM_PROVIDER 旧路径，
  * 不会让只配了 LLM_API_KEY 的老部署突然一个模型都建不起来。
  * 想换付费模型仍可设 LLM_PROFILE 或在企微里切，默认不烧按量套餐。
  */
-export const DEFAULT_CHAIN: ChainEntry[] = [{ id: 'zhipu-flash' }, { id: 'zhipu-lite' }];
+export const DEFAULT_CHAIN: ChainEntry[] = [
+  { id: 'zhipu-flash' },
+  { id: 'zhipu-lite' },
+  { id: 'openrouter-nemotron-super' },
+  { id: 'openrouter-nemotron-nano' },
+];
 
 function profileHasKey(profile: LlmProfile): boolean {
   const bag = env as unknown as Record<string, string | undefined>;

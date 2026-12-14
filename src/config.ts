@@ -13,8 +13,9 @@ const envSchema = z.object({
   NEON_DATABASE_URL: z.string().min(1),
   // LLM 提供商（anthropic | openai | deepseek | ali | mimo | opencode | zhipu | moonshot |
   // doubao | siliconflow | openrouter | gemini | ollama | custom）
-  // 默认全免费：没配 LLM_PROFILE 时，只要有 ZHIPU_API_KEY 就自动走
-  // zhipu-flash → zhipu-lite；付费套餐只在显式配置或管理员切换后使用。
+  // 默认全免费：没配 LLM_PROFILE 时，按已配置的免费 Key 自动拼链
+  // （ZHIPU_API_KEY → zhipu-flash → zhipu-lite；OPENROUTER_API_KEY → 两个 OpenRouter 免费档）；
+  // 付费套餐只在显式配置或管理员切换后使用。
   // 注意：设置了 LLM_PROFILE 时，下面四项只作为「没配套餐」时的兼容回退。
   LLM_PROVIDER: z.string().min(1),
   LLM_API_KEY: z.string().min(1),
@@ -25,11 +26,12 @@ const envSchema = z.object({
   // 形如 `zhipu-flash,zhipu-lite`（逗号/空格分隔，主在前）；
   // 单个套餐可用 `zhipu-flash=glm-4.5-flash` 临时覆盖模型。运行时还可由管理员
   // 发「套餐 …」写入 kv_cache 覆盖本变量（无需重新部署）。
-  // 不设置时：有 ZHIPU_API_KEY 就默认免费链，否则回退旧路径。
+  // 不设置时：按已配置的免费 Key 自动走默认免费链，否则回退旧路径。
   LLM_PROFILE: optionalString,
   // 可选：各厂商 Key。套餐表按 keyEnv 读取，缺哪个就跳过哪个套餐；
   // 都不配时继续用 LLM_API_KEY + LLM_PROVIDER 的老路径。
   ZHIPU_API_KEY: optionalString,
+  OPENROUTER_API_KEY: optionalString,
   DEEPSEEK_API_KEY: optionalString,
   OPENCODE_API_KEY: optionalString,
   ANTHROPIC_API_KEY: optionalString,

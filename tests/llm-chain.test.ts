@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   env: {
     LLM_PROFILE: undefined as string | undefined,
     ZHIPU_API_KEY: 'zhipu-key' as string | undefined,
+    OPENROUTER_API_KEY: undefined as string | undefined,
     DEEPSEEK_API_KEY: 'deepseek-key' as string | undefined,
     OPENCODE_API_KEY: undefined as string | undefined,
     ANTHROPIC_API_KEY: undefined as string | undefined,
@@ -58,6 +59,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   mocks.env.LLM_PROFILE = undefined;
   mocks.env.ZHIPU_API_KEY = 'zhipu-key';
+  mocks.env.OPENROUTER_API_KEY = undefined;
   mocks.env.DEEPSEEK_API_KEY = 'deepseek-key';
   mocks.createOpenAICompatible.mockImplementation((settings: { name: string }) => ({
     chatModel: (modelId: string) => ({ provider: settings.name, modelId }),
@@ -116,6 +118,31 @@ describe('套餐链回退', () => {
     expect(mocks.generateObject).toHaveBeenCalledTimes(1);
     const call = mocks.generateObject.mock.calls[0][0] as { model: unknown };
     expect(call.model).toEqual({ provider: 'zhipu-flash', modelId: 'glm-4.7-flash' });
+  });
+
+  it('OpenRouter 免费档可接在智谱后兜底：用 OPENROUTER_API_KEY 与 /api/v1', async () => {
+    mocks.env.LLM_PROFILE = 'zhipu-flash,openrouter-nemotron-super';
+    mocks.env.OPENROUTER_API_KEY = 'or-key';
+    await refreshChain();
+    mocks.generateObject
+      .mockRejectedValueOnce(new Error('429 rate limited'))
+      .mockResolvedValueOnce({ object: { title: 'ok' } });
+
+    const result = await generateObjectSafe(schema, 'p');
+
+    expect(result).toEqual({ title: 'ok' });
+    expect(mocks.createOpenAICompatible).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'openrouter-nemotron-super',
+        baseURL: 'https://openrouter.ai/api/v1',
+        apiKey: 'or-key',
+      }),
+    );
+    const second = mocks.generateObject.mock.calls[1][0] as { model: unknown };
+    expect(second.model).toEqual({
+      provider: 'openrouter-nemotron-super',
+      modelId: 'nvidia/nemotron-3.5-super-vl:free',
+    });
   });
 
   it('id=model 的临时覆盖生效（换促销模型不用改代码）', async () => {

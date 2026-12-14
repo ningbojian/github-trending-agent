@@ -149,6 +149,7 @@ LLM_PROVIDER=zhipu          # 见下表
 LLM_API_KEY=...             # 智谱免费 Key（与控制台同一个 Key 填到 ZHIPU_API_KEY）
 LLM_MODEL=glm-4.7-flash
 # 未设置 LLM_PROFILE 且 ZHIPU_API_KEY 有值时，服务端自动用 zhipu-flash → zhipu-lite；
+# 配了 OPENROUTER_API_KEY 时会在末尾自动追加两个 OpenRouter 免费备用档；
 # 想换付费模型再设 LLM_PROFILE（如 deepseek-chat,opencode-go）。
 ```
 
@@ -170,7 +171,8 @@ LLM_MODEL=glm-4.7-flash
 | `custom` | 由 `LLM_BASE_URL` 指定（**必填**） | 任何 OpenAI 兼容网关 |
 
 - 提供商名不区分大小写、前后空格会被裁掉；填了 `LLM_BASE_URL` 会**覆盖**内置 endpoint（换中转/代理时不用改代码）。
-- **默认免费**：没配 `LLM_PROFILE` 时，只要有 `ZHIPU_API_KEY` 就自动使用 `zhipu-flash → zhipu-lite`（两个免费档），不会烧按量套餐；一个免费 Key 都没有才回退到 `LLM_PROVIDER` 旧路径。付费套餐（DeepSeek / OpenCode Go / Claude）仍在套餐表里，随时可切。
+- **默认免费**：没配 `LLM_PROFILE` 时，按已配置的免费 Key 自动拼默认链：`ZHIPU_API_KEY` → `zhipu-flash → zhipu-lite`，`OPENROUTER_API_KEY` → `openrouter-nemotron-super → openrouter-nemotron-nano`（接在智谱之后），不会烧按量套餐；一个免费 Key 都没有才回退到 `LLM_PROVIDER` 旧路径。付费套餐（DeepSeek / OpenCode Go / Claude）仍在套餐表里，随时可切。
+- **OpenRouter 免费备用**：`OPENROUTER_API_KEY` 的两个档分别是 `nvidia/nemotron-3.5-super-vl:free`（1M 上下文，质量优先）和 `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`（256K，单条更快）；免费池共享可能被上游 429，只有智谱两档都失败才会轮到它们。
 - 管理员可在企微里直接问「各模型多少钱、上下文多大」，或点状态卡的「价格」按钮；价格与上下文集中写在 `src/agent/llm-profiles.ts` 的套餐表里，调价只改一处。价格表带 `PRICE_AS_OF` 日期，以厂商官网为准。
 - `opencode` 走 [OpenCode Console](https://opencode.ai/console/login) 的 key：订阅 Go（$10/月）时留空 `LLM_BASE_URL`；改用按量付费余额时把它设为 `https://opencode.ai/inference/openai/v1`。该网关只提供 chat/completions，代码固定用 `.chatModel()` 入口。
 - **互动用用户自备 key**（`设置模型` 配置，AES-256-GCM 加密入库）：没配就**只走规则解析**（连共享解析缓存都不读），零模型调用；每日推送与当日快照仍走运营方 key，成本由部署方承担且不随互动量增长。

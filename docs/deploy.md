@@ -91,8 +91,9 @@ npm run db:audit
 | `LLM_API_KEY` | 必填 | LLM：提供商 API Key（`ollama` 本地部署可填任意非空串） |
 | `LLM_MODEL` | 必填 | LLM：模型 ID（如 `glm-4.7-flash`、`deepseek-flash`、`kimi-k2-0905-preview`、`doubao-seed-1-6`） |
 | `LLM_BASE_URL` | **可选** | LLM：覆盖或自定义 OpenAI 兼容 endpoint（如 `https://your-proxy.example.com/v1`）。`LLM_PROVIDER=custom` 时**必填**；其他提供商填了就覆盖内置 endpoint |
-| `LLM_PROFILE` | **可选** | 服务端模型套餐链（见下方「模型套餐」）：`zhipu-flash,zhipu-lite`（逗号/空格分隔，主在前）；单个套餐可写 `zhipu-flash=glm-4.5-flash` 临时换模型。管理员也可在企微用自然语言或卡片写进 `kv_cache` 覆盖本变量，无需重新部署。**不设置时，只要有 `ZHIPU_API_KEY` 就自动走免费链**；一个免费 Key 都没有才沿用 `LLM_PROVIDER` 旧路径 |
+| `LLM_PROFILE` | **可选** | 服务端模型套餐链（见下方「模型套餐」）：`zhipu-flash,zhipu-lite`（逗号/空格分隔，主在前）；单个套餐可写 `zhipu-flash=glm-4.5-flash` 临时换模型。管理员也可在企微用自然语言或卡片写进 `kv_cache` 覆盖本变量，无需重新部署。**不设置时，按已配置的免费 Key 自动走默认免费链**（智谱两个档 + OpenRouter 两个档）；一个免费 Key 都没有才沿用 `LLM_PROVIDER` 旧路径 |
 | `ZHIPU_API_KEY` | **可选** | 智谱 Key（套餐 `zhipu-flash` / `zhipu-lite` 用；免费注册，默认链靠它） |
+| `OPENROUTER_API_KEY` | **可选** | OpenRouter Key（套餐 `openrouter-nemotron-super` / `openrouter-nemotron-nano` 用；免费档 50 次/天，配了会自动追加到默认免费链末尾兜底） |
 | `DEEPSEEK_API_KEY` | **可选** | DeepSeek Key（套餐 `deepseek-chat` 用，模型为 `deepseek-flash`） |
 | `OPENCODE_API_KEY` | **可选** | OpenCode Key（套餐 `opencode-go` 用；也可继续复用 `LLM_API_KEY`） |
 | `ANTHROPIC_API_KEY` | **可选** | Anthropic Key（套餐 `anthropic-sonnet` 用） |
@@ -148,7 +149,8 @@ npm run db:audit
 
 `src/agent/llm-profiles.ts` 是一张声明表：每个套餐写明协议、endpoint、模型和 Key 环境变量。绝大多数厂商是 OpenAI 兼容协议，共用一个 `chat/completions` 适配器；新增厂商通常只加一行。
 
-- **默认免费**：不设 `LLM_PROFILE` 时，只要有 `ZHIPU_API_KEY` 就自动使用 `zhipu-flash → zhipu-lite` 两个免费档，不会烧按量套餐；一个免费 Key 都没有才回退到 `LLM_PROVIDER` 旧路径。
+- **默认免费**：不设 `LLM_PROFILE` 时，按已配置的免费 Key 自动拼默认链：`ZHIPU_API_KEY` → `zhipu-flash → zhipu-lite`，`OPENROUTER_API_KEY` → `openrouter-nemotron-super → openrouter-nemotron-nano`（接在智谱之后），不会烧按量套餐；一个免费 Key 都没有才回退到 `LLM_PROVIDER` 旧路径。
+- **OpenRouter 免费备用**：两个档分别是 `nvidia/nemotron-3.5-super-vl:free`（1M 上下文，质量优先）和 `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`（256K，单条更快）。免费模型走共享上游池，可能被上游 429；智谱两个档都失败才会轮到它们。需要临时换模型时可用 `openrouter-nemotron-super=模型ID` 覆盖。
 - 常态切换：改 `LLM_PROFILE`（如 `zhipu-flash,zhipu-lite`，主在前）。主套餐 429/5xx/超时自动换下一个，全部失败才回退到规则逻辑。
 - 免部署切换（`WECOM_ADMIN_USERID` 必须配置，只认管理员本人）：
   - 直接说人话即可，例如「现在用的什么模型」「主模型换成 deepseek」「兜底用 claude」「恢复默认」「各模型多少钱」。机器人用大模型理解意图，命中才处理，其它消息照常走搜索。

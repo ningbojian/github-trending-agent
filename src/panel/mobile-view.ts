@@ -179,12 +179,10 @@ function repoCard(
   const kind = opts.feedback ? (ctx.feedback.get(repo.fullName.toLowerCase()) ?? null) : null;
   const collapsible = opts.collapsible !== false;
   // 公开页/邮件/面板详情优先用两句推荐；旧快照没有 long 时回退 28 字 summary。
-  // 英文界面用 GitHub 原文，绝不把中文摘要当英文显示。
+  // 英文界面用 GitHub 原文，任何候选里只要含中文就跳过，绝不把中文当英文显示。
   const description =
     ctx.lang === 'en'
-      ? repo.descriptionEn?.trim() ||
-        repo.longDescriptionEn?.trim() ||
-        (looksChinese(repo.description ?? '') ? '' : repo.description?.trim() ?? '')
+      ? englishText(repo.descriptionEn, repo.longDescriptionEn, repo.description)
       : repo.longDescription?.trim() || repo.description?.trim() || '';
   // 「适合谁」是模型生成的中文短句，没有英文版；英文界面整行不显示，
   // 而不是把中文硬塞进去。
@@ -302,16 +300,14 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
     if (raw === '' || !looksChinese(raw)) return '';
     return raw;
   };
-  // 英文界面直接用归档里的 GitHub 原文；原文是中文也不冒充英文，照实显示。
+  // 英文界面只用归档里的 GitHub 原文（由 descriptionEn 传入）；原文本身是中文时
+  // 由 repoCard 的英文过滤器丢弃，退回仓库名当标题，不把中文混进英文页。
   const descriptionFor = (candidate: {
     fullName: string;
     description: string | null;
     summaryZh?: string;
     matchedTheme: string;
-  }): string =>
-    ctx.lang === 'en'
-      ? rawDescriptionOf(candidate.description).trim()
-      : zhFor(candidate);
+  }): string => (ctx.lang === 'en' ? '' : zhFor(candidate));
   // 「为什么推给你」：模型写的具体理由优先；旧规则层的「与你的关注「X」相关」
   // 所有卡片一个样，读到就按候选自己的语言/话题/星数重算。
   const reasonFor = (candidate: {
@@ -329,7 +325,7 @@ async function opportunityView(userid: string, token: string, ctx: CardCtx): Pro
       }
       return `推荐理由：${associationRuleReason(candidate)}`;
     }
-    if (raw !== '' && !looksChinese(raw) && !isGenericAssociationReason(raw)) {
+    if (raw !== '' && !CJK_CHAR.test(raw) && !isGenericAssociationReason(raw)) {
       return `Why: ${raw}`;
     }
     return `Why: ${associationRuleReasonEn(candidate)}`;
@@ -591,7 +587,7 @@ function onboardingBlock(
     .map((repo) => {
       const description =
         lang === 'en'
-          ? repo.descriptionEn?.trim() ?? ''
+          ? englishText(repo.descriptionEn, repo.description)
           : repo.description?.trim() ?? '';
       return `<a class="rec-row" href="${escapeHtml(
         buildClickLink(ctx.baseUrl, ctx.userid, repo.fullName),

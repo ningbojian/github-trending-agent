@@ -870,6 +870,113 @@ describe('移动端面板', () => {
     expect(html).toContain('推荐理由：你在看「agent」 · 42k★');
   });
 
+  it('英文界面不夹中文仓库介绍：原文是中文就退回仓库名，是英文才显示', async () => {
+    hoisted.archives = [
+      {
+        date: shanghaiToday(),
+        candidates: [
+          {
+            ...CAND,
+            fullName: 'o/zh-origin',
+            description: '一个中文仓库介绍，带 English words 也不算英文',
+          },
+          {
+            ...CAND,
+            fullName: 'o/zh-sum',
+            description: 'English original description',
+            summaryZh: '这段中文摘要不该出现',
+          },
+          {
+            ...CAND,
+            fullName: 'o/en-origin',
+            description: 'A useful English repository',
+          },
+        ],
+      },
+    ];
+    const en = await renderMobilePanelAsync(
+      'u1',
+      'tok',
+      'opportunity',
+      'https://ghtrending.cyou',
+      1,
+      'en',
+    );
+    expect(en).not.toContain('一个中文仓库介绍');
+    expect(en).not.toContain('这段中文摘要不该出现');
+    expect(en).toContain('<div class="headline">A useful English repository</div>');
+    expect(en).toContain('<div class="headline">English original description</div>');
+    expect(en).toContain('<div class="headline">zh-origin</div>');
+  });
+
+  it('英文界面往期简报不显示中文原文/中文简介', async () => {
+    hoisted.sent = [
+      {
+        date: '2026-12-02',
+        items: [
+          {
+            fullName: 'old/zh',
+            description: '旧存根中文简介文本',
+            descriptionEn: '旧存根中文原描述',
+            stars: 10,
+            htmlUrl: 'https://github.com/old/zh',
+            language: 'Go',
+          },
+          {
+            fullName: 'old/en',
+            description: '旧存根中文简介文本',
+            descriptionEn: 'An English original',
+            stars: 20,
+            htmlUrl: 'https://github.com/old/en',
+            language: 'Go',
+          },
+        ],
+      },
+    ];
+    const en = await renderMobilePanelAsync(
+      'u1',
+      'tok',
+      'trending',
+      'https://ghtrending.cyou',
+      1,
+      'en',
+    );
+    expect(en).toContain('Past digests');
+    expect(en).not.toContain('旧存根中文原描述');
+    expect(en).not.toContain('旧存根中文简介文本');
+    expect(en).toContain('An English original');
+  });
+
+  it('英文界面收藏卡不显示中文原描述/中文简介', async () => {
+    const data = await import('../src/panel/mobile-data');
+    vi.mocked(data.mobileFavorites).mockResolvedValueOnce({
+      items: [
+        {
+          fullName: 'fav/zh',
+          description: '收藏页中文摘要文本',
+          descriptionEn: '收藏页中文原描述文本',
+          stars: 5,
+          htmlUrl: 'https://github.com/fav/zh',
+          language: 'Go',
+        },
+      ],
+      total: 1,
+      page: 1,
+      pages: 1,
+    });
+    const en = await renderMobilePanelAsync(
+      'u1',
+      'tok',
+      'favorites',
+      'https://ghtrending.cyou',
+      1,
+      'en',
+    );
+    expect(en).not.toContain('收藏页中文原描述文本');
+    expect(en).not.toContain('收藏页中文摘要文本');
+    expect(en).toContain('tab=favorites');
+  });
+
   it('机会/热榜/收藏三个 Tab 的卡片都走点击短链（行为记录）', async () => {
     hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
     for (const tab of ['opportunity', 'trending', 'favorites']) {

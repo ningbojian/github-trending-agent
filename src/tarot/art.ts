@@ -6,8 +6,11 @@
  * 牌名、问题与画面对得上，翻牌时才不会觉得只是换了个字。
  *
  * 字符 → 颜色：K 墨线、B 棕、A 琥珀、Y 金、C 奶白、W 白、R 红、G 绿、U 蓝。
+ * 背景层在 art-bg.ts，每张牌一幅不同的浅色场景；这里只负责把两层叠起来。
  * 同一行同色会合并成一个 rect，22 张图也不会把页面撑大。
  */
+import { TAROT_BACKGROUNDS, TAROT_BG_PALETTE } from './art-bg.js';
+
 export const TAROT_ART_PALETTE: Record<string, string> = {
   K: '#1a1c2c',
   B: '#7A4A16',
@@ -420,10 +423,8 @@ export const TAROT_ART: Record<number, readonly string[]> = {
   ],
 };
 
-/** 把像素矩阵压成 SVG rect 串；分享图与牌面共用同一份坐标。 */
-export function tarotArtRects(id: number): string {
-  const rows = TAROT_ART[id];
-  if (rows === undefined) return '';
+/** 把一张像素矩阵压成 SVG rect 串；同色横向合并。 */
+function matrixRects(rows: readonly string[], palette: Record<string, string>): string {
   let rects = '';
   rows.forEach((row, y) => {
     let x = 0;
@@ -431,7 +432,7 @@ export function tarotArtRects(id: number): string {
       const ch = row[x]!;
       let run = 1;
       while (x + run < row.length && row[x + run] === ch) run += 1;
-      const fill = TAROT_ART_PALETTE[ch];
+      const fill = palette[ch];
       if (fill !== undefined) {
         rects += `<rect x="${x}" y="${y}" width="${run}" height="1" fill="${fill}"/>`;
       }
@@ -439,6 +440,17 @@ export function tarotArtRects(id: number): string {
     }
   });
   return rects;
+}
+
+/**
+ * 把背景层与前景层压成 SVG rect 串；分享图与牌面共用同一份坐标。
+ * 背景先画、前景后画，空着的格子不再直接露出纸色。
+ */
+export function tarotArtRects(id: number): string {
+  const bg = TAROT_BACKGROUNDS[id];
+  const rows = TAROT_ART[id];
+  if (bg === undefined || rows === undefined) return '';
+  return matrixRects(bg, TAROT_BG_PALETTE) + matrixRects(rows, TAROT_ART_PALETTE);
 }
 
 /** 牌面上的像素画；逆位由外层旋转 180°。 */

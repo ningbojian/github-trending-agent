@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TAROT_ART, TAROT_ART_PALETTE, tarotArtRects, tarotArtSvg } from '../src/tarot/art.js';
+import { TAROT_BACKGROUNDS, TAROT_BG_PALETTE } from '../src/tarot/art-bg.js';
 import { TAROT_CARDS } from '../src/tarot/deck.js';
 import { tarotFaceHtml, tarotReadingHtml } from '../src/panel/tarot-view.js';
 
@@ -36,12 +37,42 @@ describe('塔罗像素画', () => {
     }
   });
 
+  it('22 张牌都有 16×16 的背景，铺满整幅且互不相同', () => {
+    expect(Object.keys(TAROT_BACKGROUNDS)).toHaveLength(22);
+    const seen = new Set<string>();
+    for (const meta of TAROT_CARDS) {
+      const rows = TAROT_BACKGROUNDS[meta.id];
+      expect(rows, `牌 ${meta.id} ${meta.name} 缺背景`).toBeDefined();
+      expect(rows).toHaveLength(16);
+      for (const row of rows!) {
+        expect(row).toHaveLength(16);
+        for (const ch of row) {
+          expect(TAROT_BG_PALETTE[ch] !== undefined, `未知背景字符 ${ch}`).toBe(true);
+        }
+      }
+      const key = rows!.join('\n');
+      expect(seen.has(key), `牌 ${meta.name} 的背景重复了`).toBe(false);
+      seen.add(key);
+    }
+  });
+
   it('rect 合并后仍保留颜色与坐标，未知 id 返回空串', () => {
     const rects = tarotArtRects(17);
     expect(rects).toContain('<rect x="0" y="5" width="6" height="1" fill="#1a1c2c"/>');
     expect(rects).not.toContain('undefined');
     expect(tarotArtRects(99)).toBe('');
     expect(tarotArtSvg(99)).toBe('');
+  });
+
+  it('背景在下、前景在上，同一张牌两层都画出来', () => {
+    const rects = tarotArtRects(17);
+    const bgAt = rects.indexOf(`fill="${TAROT_BG_PALETTE.c}"`);
+    const fgAt = rects.indexOf('fill="#1a1c2c"');
+    expect(bgAt).toBeGreaterThanOrEqual(0);
+    expect(fgAt).toBeGreaterThan(bgAt);
+    const svg = tarotArtSvg(17);
+    expect(svg).toContain(`fill="${TAROT_BG_PALETTE.c}"`);
+    expect(svg).toContain('fill="#F2C94C"');
   });
 
   it('翻开的牌面带上画；逆位时外层加旋转标记', () => {

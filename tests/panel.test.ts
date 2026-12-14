@@ -28,8 +28,12 @@ const starsMock = vi.hoisted(() => ({
       | { kind: 'expired' }
     > => ({ kind: 'ok' as const, token: 'gho_test', login: 'alice-gh' }),
   ),
-  favoriteRepo: vi.fn(async () => 'synced' as const),
-  unfavoriteRepo: vi.fn(async () => 'removed' as const),
+  favoriteRepo: vi.fn(
+    async (): Promise<'synced' | 'auth_failed' | 'sync_failed'> => 'synced',
+  ),
+  unfavoriteRepo: vi.fn(
+    async (): Promise<'removed' | 'auth_failed' | 'failed'> => 'removed',
+  ),
   clearGithubBinding: vi.fn(async () => undefined),
   importGithubStars: vi.fn(async () => 0),
 }));
@@ -506,6 +510,45 @@ describe('api/panel 视图', () => {
     expect(payload.url).toContain('github.com/login/oauth/authorize');
     // 未绑定就没有 star 可写，不能触达写路径
     expect(starsMock.favoriteRepo).not.toHaveBeenCalled();
+  });
+
+  it('H5 已收藏但 GitHub 授权失效 → 仍返回成功（本地已收藏），不误报失败', async () => {
+    starsMock.favoriteRepo.mockResolvedValueOnce('auth_failed');
+    dbMock.selectQueue.push([]); // 收藏冷却查询：空 = 没在冷却
+    dbMock.selectQueue.push([{ starred: false }]); // 尚未同步过
+    const { state, res } = response();
+    await handler(
+      {
+        method: 'POST',
+        query: { t: token(), view: 'mobile', action: 'favorite', tab: 'trending' },
+        body: { repo: 'owner/repo' },
+      },
+      res,
+    );
+    expect(state.status).toBe(200);
+    const payload = JSON.parse(state.body) as { ok: boolean; message: string };
+    expect(payload.ok).toBe(true);
+    expect(payload.message).toContain('已收藏到 Pulse：owner/repo');
+    expect(payload.message).toContain('GitHub 授权已过期');
+    expect(starsMock.favoriteRepo).toHaveBeenCalledWith('alice', 'gho_test', 'owner/repo');
+  });
+
+  it('H5 取消收藏遇到 GitHub 授权失效 → 报失败，不谎称已取消', async () => {
+    starsMock.unfavoriteRepo.mockResolvedValueOnce('auth_failed');
+    dbMock.selectQueue.push([]); // 收藏冷却查询：空 = 没在冷却
+    const { state, res } = response();
+    await handler(
+      {
+        method: 'POST',
+        query: { t: token(), view: 'mobile', action: 'unfavorite', tab: 'favorites' },
+        body: { repo: 'vercel/next.js' },
+      },
+      res,
+    );
+    expect(state.status).toBe(400);
+    const payload = JSON.parse(state.body) as { ok: boolean; message: string };
+    expect(payload.ok).toBe(false);
+    expect(payload.message).toContain('没取消成功');
   });
 
   it('H5 取消收藏 → 带回剩几张、共几页，收藏页才能就地判空', async () => {

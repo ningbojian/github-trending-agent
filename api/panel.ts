@@ -788,11 +788,16 @@ export default async function handler(
             // 元数据抓取不阻塞回复：收藏成功是用户要的结果，描述晚几百毫秒落库无妨。
             waitUntil(ensureRepoMeta(fullName).catch(() => undefined));
             const result = await favoriteRepo(userid, auth.token, fullName);
+            // favoriteRepo 先落本地收藏行再同步 GitHub star。授权失效时本地已经收藏
+            // 成功，不能按失败返回——否则前端不点亮按钮还弹红字「授权过期」。
             json(
-              result === 'auth_failed' ? 400 : 200,
-              result !== 'auth_failed',
+              200,
+              true,
               result === 'auth_failed'
-                ? L('GitHub 授权过期，请重新绑定。', 'GitHub authorization expired — please reconnect.')
+                ? L(
+                    `已收藏到 Pulse：${fullName}。GitHub 授权已过期，star 没同步上。`,
+                    `Saved in Pulse: ${fullName}. GitHub authorization expired, so the star wasn’t synced.`,
+                  )
                 : result === 'sync_failed'
                   ? L(
                       `记下了：${fullName}。GitHub 没同步上，以后不会再推它。`,
@@ -807,6 +812,15 @@ export default async function handler(
             const result = await unfavoriteRepo(userid, auth.token, fullName);
             if (result === 'failed') {
               json(400, false, L('没取消成功，稍后再试。', 'Couldn’t unsave — try again shortly.'));
+            } else if (result === 'auth_failed') {
+              json(
+                400,
+                false,
+                L(
+                  'GitHub 授权已过期，没取消成功；重新绑定后再试。',
+                  'GitHub authorization expired — couldn’t unsave. Reconnect and try again.',
+                ),
+              );
             } else {
               // 收藏页要就地把这张卡摘掉，摘完得知道还剩几张、总共还有几页——
               // 否则「这一页空了」到底是该显示空态还是该退一页，前端只能靠刷新去问。

@@ -140,6 +140,20 @@ function heartButton(kind: FeedbackKind, active: boolean, lang: UiLang): string 
     </button>`;
 }
 
+const CJK_CHAR = /[㐀-䶿一-鿿豈-﫿]/;
+
+/**
+ * 英文界面只取第一条真的不含中文的文本：GitHub 原描述本身是中文时宁可留空
+ * （卡片退回仓库名当标题），也不能把中文混进英文页。
+ */
+function englishText(...candidates: Array<string | null | undefined>): string {
+  for (const candidate of candidates) {
+    const text = candidate?.trim() ?? '';
+    if (text !== '' && !CJK_CHAR.test(text)) return text;
+  }
+  return '';
+}
+
 /**
  * 卡片信息层级（方案 B）：仓库名缩进首行元信息，中文简介升为标题。
  *
@@ -438,7 +452,11 @@ function sentDigestBlock(digests: SentDigest[], today: string, ctx: CardCtx): st
       ${d.items
         .map((it) => {
           const description =
-            ctx.lang === 'en' ? it.descriptionEn ?? null : it.description;
+            ctx.lang === 'en'
+              ? englishText(it.descriptionEn, it.description)
+              : it.description && looksChinese(it.description)
+                ? it.description
+                : '';
           return `<a class="sent-row" href="${escapeHtml(
             buildClickLink(ctx.baseUrl, ctx.userid, it.fullName),
           )}">

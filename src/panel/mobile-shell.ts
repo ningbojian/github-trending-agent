@@ -114,14 +114,14 @@ export const MOBILE_CSS = `
   .pg-form input{width:44px;padding:5px 4px;border:2px solid var(--ink);font:inherit;font-size:12px;text-align:center;background:#fff;color:var(--ink);}
   .pg-form button{padding:5px 9px;border:2px solid var(--ink);background:var(--ink);color:#fff;font:inherit;font-size:11px;cursor:pointer;}
   .fold{display:none;}
-  /* 往期简报：按日期列出，每条带当时推送的中文简介；比卡片轻，不抢今天的榜 */
+  /* 往期简报：按日期列出，每条带当时推送的中文简介；全文换行，不截断 */
   .sent-day{font-size:11px;color:var(--muted);font-weight:600;padding:6px 0 2px;}
   .sent-row{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding:7px 0;
     border-bottom:1px dashed #ddd;color:var(--ink);text-decoration:none;font-size:12px;}
   .sent-row .sr-main{flex:1;min-width:0;}
-  .sent-row .sr-name{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-  .sent-row .sr-desc{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
-    overflow:hidden;margin-top:2px;font-size:11.5px;line-height:1.45;color:var(--muted);}
+  .sent-row .sr-name{display:block;overflow-wrap:anywhere;word-break:break-word;}
+  .sent-row .sr-desc{display:block;overflow-wrap:anywhere;word-break:break-word;
+    margin-top:2px;font-size:11.5px;line-height:1.45;color:var(--muted);}
   .sent-row .sr-star{flex:none;font-size:11px;color:var(--muted);}
   /* 新用户首屏：三步引导 + 方向 chips + 热榜推荐行（不是又一张大卡） */
   .start{margin:12px;background:#fff;border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:12px;}

@@ -1246,6 +1246,45 @@ describe('移动端面板', () => {
     expect(html).toContain('★ 500');
   });
 
+  it('中文界面往期简报不显示英文简介；简介和仓库名都全文换行不截断', async () => {
+    const longName = 'serhii-londar/open-source-mac-os-apps';
+    const longZh =
+      '一个很长很长的中文简介，需要在往期里完整换行显示，不能被省略号截断，也不能有的换行有的被截断。';
+    hoisted.sent = [
+      {
+        date: '2026-12-02',
+        items: [
+          {
+            fullName: 'old/en',
+            description: 'The agent that grows with you',
+            descriptionEn: 'The agent that grows with you',
+            stars: 10,
+            htmlUrl: 'https://github.com/old/en',
+            language: 'TypeScript',
+          },
+          {
+            fullName: longName,
+            description: longZh,
+            descriptionEn: 'Long repo',
+            stars: 20,
+            htmlUrl: `https://github.com/${longName}`,
+            language: 'Swift',
+          },
+        ],
+      },
+    ];
+    const html = await renderMobilePanelAsync('u1', 'tok', 'trending', 'https://ghtrending.cyou');
+    expect(html).not.toContain('The agent that grows with you');
+    expect(html).toContain(`class="sr-desc">${longZh}</span>`);
+    expect(html).toContain(
+      '.sent-row .sr-name{display:block;overflow-wrap:anywhere;word-break:break-word;}',
+    );
+    expect(html).toContain(
+      '.sent-row .sr-desc{display:block;overflow-wrap:anywhere;word-break:break-word;',
+    );
+    expect(html).not.toContain('.sent-row .sr-desc{display:-webkit-box');
+  });
+
   it('当天的那期不重复出现在往期里', async () => {
     hoisted.sent = [
       {

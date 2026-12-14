@@ -238,7 +238,14 @@ export async function loadRepoSummaries(
   for (const row of rows) {
     if (new Date(row.expiresAt).getTime() <= now) continue;
     const value = row.value as Partial<CacheValue> | null;
-    if (value && typeof value.zh === 'string' && typeof value.src === 'string') {
+    // LLM 失败时会把英文截断当 `zh` 写进短缓存；这种命中不算中文简介，
+    // 当作 miss 重试，否则英文会顶着「中文简介」永久留在各面板里。
+    if (
+      value &&
+      typeof value.zh === 'string' &&
+      looksChinese(value.zh) &&
+      typeof value.src === 'string'
+    ) {
       cached.set(row.key, { zh: value.zh, src: value.src });
     }
   }

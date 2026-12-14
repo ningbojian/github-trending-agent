@@ -142,6 +142,26 @@ describe('loadRepoSummaries — 缓存命中', () => {
     expect(prompt).toContain('new desc');
   });
 
+  it('缓存 zh 是英文降级值（非中文）：视为未命中，重新调 LLM 生成', async () => {
+    dbMock.selectRows.push(
+      cacheRow(
+        'a/one',
+        'Open-source AI video editor: edit your…',
+        'desc one',
+      ),
+    );
+    llmMock.generateObjectSafe.mockResolvedValue({
+      summaries: [{ fullName: 'a/one', zh: '用 AI 剪辑视频的开源编辑器' }],
+    });
+
+    const map = await loadRepoSummaries([
+      { fullName: 'a/one', description: 'desc one' },
+    ]);
+
+    expect(map.get('a/one')).toBe('用 AI 剪辑视频的开源编辑器');
+    expect(llmMock.generateObjectSafe).toHaveBeenCalledTimes(1);
+  });
+
   it('已过期（expiresAt <= now）的行视为未命中，重新生成', async () => {
     dbMock.selectRows.push({
       key: 'repo-zh:a/one',

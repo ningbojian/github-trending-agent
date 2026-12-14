@@ -383,7 +383,11 @@ export interface SentDigestEnrichment {
 /**
  * 往期简报补简介：早期只存了 fullName（description=null、stars=0），
  * 渲染出来只剩「名字 + 星数」。推送时这些仓库几乎都进过 `repo-zh` 全局缓存，
- * 所以先零成本读缓存；没命中的用 repos 行兜底（英文先显示），并排队后台补翻。
+ * 所以先零成本读缓存；没命中的排队后台补翻。
+ *
+ * 中文界面只认真正的中文简介：存根/缓存里可能残留英文降级值（LLM 失败时
+ * 直接把 description 截断写进 `zh`），不能把它当中文展示；同时把英文原文
+ * 留给英文界面并排队补翻，下次打开就是中文。
  */
 export async function enrichSentDigests(
   digests: SentDigest[],
@@ -391,7 +395,9 @@ export async function enrichSentDigests(
   const names = new Map<string, string>();
   for (const digest of digests) {
     for (const item of digest.items) {
-      if (item.description !== null && item.stars > 0) continue;
+      const hasZhDescription =
+        item.description !== null && looksChinese(item.description);
+      if (hasZhDescription && item.stars > 0) continue;
       names.set(item.fullName.toLowerCase(), item.fullName);
     }
   }
@@ -431,20 +437,39 @@ export async function enrichSentDigests(
     items: digest.items.map((item) => {
       const key = item.fullName.toLowerCase();
       const row = meta.get(key);
-      const zhDesc = zh.get(key);
-      const description = item.description ?? zhDesc ?? row?.description ?? null;
+      const storedZh =
+        item.description !== null && looksChinese(item.description)
+          ? item.description.trim()
+          : null;
+      const cachedZhRaw = zh.get(key);
+      const cachedZh =
+        cachedZhRaw !== undefined && looksChinese(cachedZhRaw)
+          ? cachedZhRaw
+          : null;
+      const rowDescription = row?.description?.trim() || null;
+      const rowZh =
+        rowDescription !== null && looksChinese(rowDescription)
+          ? rowDescription
+          : null;
+      const description = storedZh ?? cachedZh ?? rowZh ?? null;
+      const storedEn = item.descriptionEn?.trim() || null;
+      const storedRaw = item.description?.trim() || null;
       // 老存根没有英文原文：repos 行的原始描述就是英文，用它补上。
-      const descriptionEn = item.descriptionEn ?? row?.description ?? null;
+      const descriptionEn = storedEn ?? rowDescription ?? storedRaw ?? null;
+      const translateSource =
+        (descriptionEn !== null && !looksChinese(descriptionEn)
+          ? descriptionEn
+          : null) ??
+        (storedRaw !== null && !looksChinese(storedRaw) ? storedRaw : null);
       const stars = item.stars > 0 ? item.stars : (row?.stars ?? 0);
       const language = item.language ?? row?.language ?? null;
       if (
-        item.description === null &&
-        zhDesc === undefined &&
-        row?.description &&
+        description === null &&
+        translateSource !== null &&
         !queued.has(key)
       ) {
         queued.add(key);
-        translate.push({ fullName: item.fullName, description: row.description });
+        translate.push({ fullName: item.fullName, description: translateSource });
       }
       return { ...item, description, descriptionEn, stars, language };
     }),

@@ -64,6 +64,10 @@ export const MOBILE_CSS = `
   /* 空态里的绑定按钮：和卡片按钮同一套硬边框像素语言 */
   .bind-btn{display:inline-flex;align-items:center;gap:8px;padding:9px 18px;border:2px solid var(--ink);background:#fff;color:var(--ink);box-shadow:3px 3px 0 var(--ink);font-size:13px;font-family:inherit;text-decoration:none;}
   .bind-btn:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink);}
+  /* 收藏页 token 缺失/过期提示条：说明 + 可点的重绑入口 */
+  .bind-note{margin:0 12px 12px;padding:9px 10px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#FFF6E0;border:2px solid var(--ink);box-shadow:3px 3px 0 var(--ink);font-size:12px;line-height:1.5;}
+  .bind-note > span{flex:1;min-width:0;}
+  .bind-note .bind-btn{flex:none;padding:5px 10px;font-size:11px;gap:5px;box-shadow:2px 2px 0 var(--ink);}
   .empty a{display:inline-block;margin-top:10px;padding:7px 12px;border:2px solid var(--ink);background:#fff;color:var(--ink);text-decoration:none;font-size:12px;box-shadow:3px 3px 0 var(--ink);}
   /* 像素按钮：硬边框 + 偏移阴影 + 按下位移，和 Tab 同一套手感 */
   .pix-btn{display:inline-flex;align-items:center;gap:5px;padding:4px 8px;background:#fff;color:var(--ink);
@@ -239,7 +243,12 @@ export const MOBILE_CSS = `
   .lang-choice + .lang-choice{border-left:2px solid var(--ink);}
   .lang-choice.on{background:var(--ink);color:#fff;}
   .hint{font-size:12px;color:var(--muted);}
-  .toast{position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:30;padding:9px 14px;border:2px solid var(--ink);font-size:12px;box-shadow:3px 3px 0 var(--ink);}
+  .toast{position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:30;padding:9px 14px;border:2px solid var(--ink);font-size:12px;line-height:1.5;box-shadow:3px 3px 0 var(--ink);max-width:calc(100vw - 24px);box-sizing:border-box;}
+  .toast[hidden]{display:none;}
+  .toast:not([hidden]){display:flex;align-items:center;gap:8px;}
+  .toast .toast-msg{min-width:0;overflow-wrap:anywhere;}
+  .toast .bind-btn{flex:none;padding:5px 9px;font-size:11px;gap:4px;box-shadow:2px 2px 0 var(--ink);}
+  .toast .toast-x{flex:none;width:22px;height:22px;padding:0;border:2px solid var(--ink);background:#fff;color:var(--ink);font:inherit;font-size:13px;line-height:1;cursor:pointer;}
   /* 数量快选：推送条数 3 / 5 / 8，点一下填进输入框。
      选择器写成 .chips .chip：要压过 .info button 的深色底（那条是给主按钮的） */
   .chips{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 2px;}

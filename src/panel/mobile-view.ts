@@ -752,31 +752,38 @@ function panelPager(
 
 async function favoritesView(userid: string, ctx: CardCtx, page = 1): Promise<string> {
   const { items, total, page: current, pages } = await mobileFavorites(userid, page);
+  // 绑定状态一进来就查：空态要引导绑定，非空态也要在 token 过期/缺失时给出重绑入口，
+  // 否则用户只能看到「星数补不齐/同步失败」，找不到修复入口。
+  const auth = await loadBindingAuth(userid).catch(() => ({ kind: 'unbound' as const }));
+  let bindUrl: string | null = null;
+  if (auth.kind !== 'ok') {
+    const back = `/api/panel?view=mobile&tab=favorites&t=${encodeURIComponent(ctx.token)}`;
+    bindUrl = await buildAuthorizeUrl(userid, { returnPath: back }).catch(() => null);
+  }
+  const bindAction = (url: string | null): string => {
+    if (url === null) {
+      return `<div class="hint">${tx(
+        ctx.lang,
+        '暂时没能生成绑定链接，请稍后重试。',
+        'Couldn’t create a GitHub connect link — please try again shortly.',
+      )}</div>`;
+    }
+    return `<a class="bind-btn" href="${escapeHtml(url)}">${pixelIcon('starFill', 14)}<span>${tx(
+      ctx.lang,
+      '去绑定 GitHub',
+      'Connect GitHub',
+    )}</span></a>`;
+  };
   if (items.length === 0) {
     // 空态分岔：没绑 GitHub 的用户点了收藏只会拿到 400，别让他去点一个必然失败的东西。
-    const auth = await loadBindingAuth(userid).catch(() => ({ kind: 'unbound' as const }));
     if (auth.kind !== 'ok') {
-      const back = `/api/panel?view=mobile&tab=favorites&t=${encodeURIComponent(ctx.token)}`;
-      const bindUrl = await buildAuthorizeUrl(userid, { returnPath: back }).catch(() => null);
-      const action =
-        bindUrl === null
-          ? `<div class="hint">${tx(
-              ctx.lang,
-              '回微信发「绑定 GitHub」即可完成绑定。',
-              'Send “bind GitHub” in WeChat to connect.',
-            )}</div>`
-          : `<a class="bind-btn" href="${escapeHtml(bindUrl)}">${pixelIcon('starFill', 14)}<span>${tx(
-              ctx.lang,
-              '绑定 GitHub',
-              'Connect GitHub',
-            )}</span></a>`;
       return `<div class="empty">
         <div>${tx(
           ctx.lang,
-          '收藏会同步成你 GitHub 的 star。先绑定 GitHub。',
-          'Saving a repo stars it on GitHub. Connect GitHub first.',
+          '没有绑定 GitHub Token。收藏会同步成你 GitHub 的 star，先绑定 GitHub。',
+          'No GitHub token connected. Saving stars the repo on GitHub — connect GitHub first.',
         )}</div>
-        <div class="empty-act">${action}</div>
+        <div class="empty-act">${bindAction(bindUrl)}</div>
       </div>`;
     }
     return `<div class="empty">${tx(
@@ -795,15 +802,15 @@ async function favoritesView(userid: string, ctx: CardCtx, page = 1): Promise<st
       )}</a></div>`;
   }
   // 历史收藏补星：绑定 GitHub 时导入的 star 只存了仓库名，repos 里没有对应行，
-  // 卡片上就没有 ★。进页时用一次 GraphQL 批量补齐这一页，首屏直接显示星标；
-  // 拿不到（无 token / 请求失败）也照常渲染，后台再用 REST 补一次。
+  // 卡片上就没有 ★。进页时先用 GraphQL 批量补齐这一页；没有有效 token 或
+  // GraphQL 被拒时 backfillFavoriteMeta 内部会退回 REST/匿名，仍拿不到的再异步补。
   let favoriteMeta: Awaited<ReturnType<typeof backfillFavoriteMeta>> = new Map();
+  const userToken = auth.kind === 'ok' ? auth.token : undefined;
   const needStars = items.filter((item) => item.stars <= 0);
   if (needStars.length > 0) {
-    const auth = await loadBindingAuth(userid).catch(() => ({ kind: 'unbound' as const }));
     favoriteMeta = await backfillFavoriteMeta(
       needStars.map((item) => item.fullName),
-      auth.kind === 'ok' ? auth.token : undefined,
+      userToken,
     );
   }
   const shownItems = items.map((item) => {
@@ -821,7 +828,9 @@ async function favoritesView(userid: string, ctx: CardCtx, page = 1): Promise<st
   const missing = shownItems.filter((item) => item.stars <= 0).slice(0, 6);
   if (missing.length > 0) {
     try {
-      waitUntil(Promise.allSettled(missing.map((m) => ensureRepoMeta(m.fullName))));
+      waitUntil(
+        Promise.allSettled(missing.map((m) => ensureRepoMeta(m.fullName, userToken))),
+      );
     } catch {
       // 非 Vercel 环境（测试、本地脚本）没有 waitUntil，忽略
     }
@@ -845,7 +854,25 @@ async function favoritesView(userid: string, ctx: CardCtx, page = 1): Promise<st
           `我的收藏 · <span id="fav-total">${total}</span>`,
           `Saved · <span id="fav-total">${total}</span>`,
         );
+  // 非空收藏页里也要提示 token 没了/过期了，并给出可点的重绑入口，
+  // 让用户知道为什么同步/星数不对，而不是只看到一条无路可走的提示。
+  const bindNote =
+    auth.kind === 'ok'
+      ? ''
+      : `<div class="bind-note">
+          <span>${tx(
+            ctx.lang,
+            auth.kind === 'expired'
+              ? 'GitHub Token 已过期，收藏同步和星数更新会受影响。重新绑定后自动恢复。'
+              : '没有绑定 GitHub Token，收藏无法同步、部分星数也补不齐。绑定后自动恢复。',
+            auth.kind === 'expired'
+              ? 'Your GitHub token expired — saving and star counts are out of sync. Reconnect to restore.'
+              : 'No GitHub token connected — saves won’t sync and some star counts are missing. Connect to restore.',
+          )}</span>
+          ${bindAction(bindUrl)}
+        </div>`;
   return `<div class="daylabel" id="fav-head">${head}</div>
+    ${bindNote}
     <div class="list">${shownItems
       .map((r) =>
         repoCard(r, shownItems.map((x) => x.fullName), favCtx, {
@@ -1384,6 +1411,8 @@ export function renderMobilePanel(
           ),
         )},
         pickOne:${JSON.stringify(tx(lang, '去热榜挑一个 →', 'Pick one from Trending →'))},
+        bind:${JSON.stringify(tx(lang, '去绑定 GitHub', 'Connect GitHub'))},
+        close:${JSON.stringify(tx(lang, '关闭', 'Close'))},
         favPageUrl:'/api/panel?view=mobile&tab=favorites&page=',
         trendingUrl:'/api/panel?view=mobile&tab=trending&t=${encodeURIComponent(token)}'
       };
@@ -1410,7 +1439,42 @@ export function renderMobilePanel(
         }
       }catch(e){}
       var toast=document.getElementById('card-toast');
-      function show(msg,ok){ if(!toast)return; toast.textContent=msg; toast.style.background=ok?'#EAF3DE':'#FCEBEB'; toast.hidden=false; setTimeout(function(){toast.hidden=true;},2600); }
+      var toastTimer=null;
+      function clearToast(){ if(toastTimer){ clearTimeout(toastTimer); toastTimer=null; } if(toast) toast.hidden=true; }
+      function show(msg,ok){
+        if(!toast)return;
+        clearToast();
+        toast.textContent=msg;
+        toast.style.background=ok?'#EAF3DE':'#FCEBEB';
+        toast.hidden=false;
+        toastTimer=setTimeout(function(){toast.hidden=true;toastTimer=null;},2600);
+      }
+      // 绑定提醒不能只弹一句就消失：带上可点的绑定入口，用户当场就能修好。
+      function showBind(msg,url){
+        if(!toast)return;
+        clearToast();
+        toast.textContent='';
+        var text=document.createElement('span');
+        text.className='toast-msg';
+        text.textContent=msg;
+        toast.appendChild(text);
+        if(url){
+          var a=document.createElement('a');
+          a.className='bind-btn';
+          a.href=url;
+          a.textContent=MSG.bind;
+          toast.appendChild(a);
+        }
+        var x=document.createElement('button');
+        x.type='button';
+        x.className='toast-x';
+        x.setAttribute('aria-label',MSG.close);
+        x.textContent='×';
+        x.addEventListener('click',function(){ clearToast(); });
+        toast.appendChild(x);
+        toast.style.background='#FFF6E0';
+        toast.hidden=false;
+      }
       // 刷新会把 toast 一起冲掉，操作结果先寄存到 sessionStorage，页面重载后再弹一次。
       // 否则用户只看到「叮」一下白屏，回来时状态已经变了却不知道自己做成了什么。
       function keep(msg){ try{ sessionStorage.setItem('pulse-toast',msg); }catch(e){} }
@@ -1480,8 +1544,14 @@ export function renderMobilePanel(
           fetch('/api/panel?view=mobile&action='+postAction+'&tab=${encodeURIComponent(current)}&t=${encodeURIComponent(token)}',{
             method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:body
           }).then(function(r){return r.json();}).then(function(j){
-            // 未绑定 GitHub：后端把授权链接带回来，直接送过去，别让用户自己找路
-            if(j.needBind&&j.url){ show(j.message,true); location.href=j.url; return; }
+            // 未绑定/授权过期：后端把授权链接带回来，弹出带绑定入口的提醒，不自动跳走。
+            // 收藏遇到授权过期时本地已经收藏成功（j.ok=true），顺手把按钮点亮。
+            if(j.needBind){
+              if(btn) btn.disabled=false;
+              if(j.ok&&!isHeart&&action==='favorite') setFav(true);
+              if(j.url) showBind(j.message,j.url); else show(j.message,false);
+              return;
+            }
             if(!j.ok){ if(btn) btn.disabled=false; show(j.message,false); return; }
             if(isHeart){
               setFeedback(next);

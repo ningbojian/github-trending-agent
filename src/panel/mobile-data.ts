@@ -491,68 +491,6 @@ export async function enrichSentDigests(
   return { digests: enriched, translate: translate.slice(0, 24) };
 }
 
-/**
- * 确保一个仓库的元数据落进 `repos`。收藏时调用，收藏页就永远不必再发网络请求。
- *
- * 已有描述直接返回——既省 GitHub 额度，也让「收藏→取消→收藏」的连点不产生外呼。
- * token 缺省用运营方的 `GITHUB_TOKEN`：不依赖用户绑定 GitHub，谁都能补上。
- *
- * 冲突时只补空、不覆盖：热榜抓来的 description/stars 更权威，
- * 但「行存在而 description 是 null」的情况要能补上（否则永远补不进去）。
- */
-export async function ensureRepoMeta(fullName: string, token?: string): Promise<void> {
-  const authToken = token ?? env.GITHUB_TOKEN;
-  if (!authToken) return;
-  const [existing] = await db()
-    .select({ description: repos.description })
-    .from(repos)
-    .where(eq(repos.fullName, fullName))
-    .limit(1);
-  if (existing?.description) return;
-  const response = await fetch(`https://api.github.com/repos/${fullName}`, {
-    headers: {
-      authorization: `Bearer ${authToken}`,
-      accept: 'application/vnd.github+json',
-      'user-agent': 'ghtrending-agent/1.0',
-    },
-    signal: AbortSignal.timeout(BACKFILL_TIMEOUT_MS),
-  });
-  if (!response.ok) return;
-  const data = (await response.json()) as {
-    name?: unknown;
-    owner?: { login?: unknown };
-    description?: unknown;
-    language?: unknown;
-    topics?: unknown;
-    stargazers_count?: unknown;
-    html_url?: unknown;
-  };
-  const [owner, name] = fullName.split('/');
-  if (!owner || !name) return;
-  await db()
-    .insert(repos)
-    .values({
-      fullName,
-      name: typeof data.name === 'string' ? data.name : name,
-      owner: typeof data.owner?.login === 'string' ? data.owner.login : owner,
-      description: typeof data.description === 'string' ? data.description : null,
-      language: typeof data.language === 'string' ? data.language : null,
-      topics: Array.isArray(data.topics)
-        ? data.topics.filter((t): t is string => typeof t === 'string')
-        : [],
-      stars: typeof data.stargazers_count === 'number' ? data.stargazers_count : 0,
-      htmlUrl: typeof data.html_url === 'string' ? data.html_url : `https://github.com/${fullName}`,
-    })
-    .onConflictDoUpdate({
-      target: repos.fullName,
-      set: {
-        description: sql`coalesce(${repos.description}, excluded.description)`,
-        stars: sql`greatest(${repos.stars}, excluded.stars)`,
-        topics: sql`case when cardinality(${repos.topics}) = 0 then excluded.topics else ${repos.topics} end`,
-      },
-    });
-}
-
 export interface FavoriteRepoMeta {
   fullName: string;
   description: string | null;
@@ -560,8 +498,178 @@ export interface FavoriteRepoMeta {
   stars: number;
 }
 
+/** 落 `repos` 表需要的完整元数据。 */
+interface RepoMetaRow extends FavoriteRepoMeta {
+  name: string;
+  owner: string;
+  topics: string[];
+  htmlUrl: string;
+}
+
+type RepoRestResult =
+  | { kind: 'ok'; repo: RepoMetaRow }
+  | { kind: 'unauthorized' }
+  | { kind: 'not_found' }
+  | { kind: 'failed' };
+
+/**
+ * 调 GitHub REST 取单个仓库元数据；不传 token 时匿名读公开仓库。
+ * 401/403 交给调用方换下一个 token 候选。
+ */
+async function fetchRepoMetaRest(
+  fullName: string,
+  token?: string,
+): Promise<RepoRestResult> {
+  const parts = fullName.split('/');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    return { kind: 'failed' };
+  }
+  const [owner, name] = parts as [string, string];
+  const headers: Record<string, string> = {
+    accept: 'application/vnd.github+json',
+    'user-agent': 'ghtrending-agent/1.0',
+  };
+  if (token) headers.authorization = `Bearer ${token}`;
+  try {
+    const response = await fetch(
+      `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
+      {
+        headers,
+        signal: AbortSignal.timeout(BACKFILL_TIMEOUT_MS),
+      },
+    );
+    if (response.status === 401 || response.status === 403) {
+      return { kind: 'unauthorized' };
+    }
+    if (response.status === 404) return { kind: 'not_found' };
+    if (!response.ok) return { kind: 'failed' };
+    const data = (await response.json()) as {
+      full_name?: unknown;
+      name?: unknown;
+      owner?: { login?: unknown };
+      description?: unknown;
+      language?: unknown;
+      topics?: unknown;
+      stargazers_count?: unknown;
+      html_url?: unknown;
+    };
+    if (typeof data.stargazers_count !== 'number') return { kind: 'failed' };
+    const canonicalFullName =
+      typeof data.full_name === 'string' && data.full_name.includes('/')
+        ? data.full_name
+        : fullName;
+    const [canonicalOwner, canonicalName] = canonicalFullName.split('/');
+    return {
+      kind: 'ok',
+      repo: {
+        fullName: canonicalFullName,
+        name: typeof data.name === 'string' ? data.name : (canonicalName || name),
+        owner:
+          typeof data.owner?.login === 'string'
+            ? data.owner.login
+            : (canonicalOwner || owner),
+        description: typeof data.description === 'string' ? data.description : null,
+        language: typeof data.language === 'string' ? data.language : null,
+        topics: Array.isArray(data.topics)
+          ? data.topics.filter((t): t is string => typeof t === 'string')
+          : [],
+        stars: data.stargazers_count,
+        htmlUrl:
+          typeof data.html_url === 'string'
+            ? data.html_url
+            : `https://github.com/${canonicalFullName}`,
+      },
+    };
+  } catch {
+    return { kind: 'failed' };
+  }
+}
+
+/** 依次尝试候选 token（用户 token → 运营方 token → 匿名），401/403 才换下一个。 */
+async function fetchRepoMetaRestWithTokens(
+  fullName: string,
+  tokens: Array<string | undefined>,
+): Promise<RepoMetaRow | null> {
+  const tried = new Set<string>();
+  for (const token of tokens) {
+    const key = token ?? '';
+    if (tried.has(key)) continue;
+    tried.add(key);
+    const result = await fetchRepoMetaRest(fullName, token);
+    if (result.kind === 'ok') return result.repo;
+    if (result.kind === 'unauthorized') continue;
+    return null;
+  }
+  return null;
+}
+
+/** 写回 repos：只补空/取更大星数，不降级热榜抓来的数据；写失败不影响页面。 */
+async function upsertRepoRows(rows: RepoMetaRow[]): Promise<void> {
+  if (rows.length === 0) return;
+  try {
+    await db()
+      .insert(repos)
+      .values(rows)
+      .onConflictDoUpdate({
+        target: repos.fullName,
+        set: {
+          description: sql`coalesce(${repos.description}, excluded.description)`,
+          stars: sql`greatest(${repos.stars}, excluded.stars)`,
+          language: sql`coalesce(${repos.language}, excluded.language)`,
+          topics: sql`case when cardinality(${repos.topics}) = 0 then excluded.topics else ${repos.topics} end`,
+        },
+      });
+  } catch (err) {
+    console.warn(
+      '[mobile] repo meta upsert failed:',
+      err instanceof Error ? err.message : err,
+    );
+  }
+}
+
+/**
+ * 确保一个仓库的元数据落进 `repos`。收藏时调用，收藏页就永远不必再发网络请求。
+ *
+ * 已有描述直接返回——既省 GitHub 额度，也让「收藏→取消→收藏」的连点不产生外呼。
+ * 优先用户自己的 token，其次运营方 `GITHUB_TOKEN`，都没有时匿名读公开仓库
+ * （GitHub 匿名限额较低，但结果会落库，同一仓库只请求一次）。
+ */
+export async function ensureRepoMeta(fullName: string, token?: string): Promise<void> {
+  const [existing] = await db()
+    .select({ description: repos.description })
+    .from(repos)
+    .where(eq(repos.fullName, fullName))
+    .limit(1);
+  if (existing?.description) return;
+  const userToken = token?.trim() || undefined;
+  const operatorToken = env.GITHUB_TOKEN?.trim() || undefined;
+  const repo = await fetchRepoMetaRestWithTokens(fullName, [
+    ...(userToken ? [userToken] : []),
+    ...(operatorToken ? [operatorToken] : []),
+    undefined,
+  ]);
+  if (repo === null) return;
+  await upsertRepoRows([repo]);
+}
+
 /** GitHub GraphQL 一次批量取元数据的上限：收藏一页 20 个。 */
 const FAVORITE_META_BATCH = 20;
+
+/** 小并发跑异步任务：补拉 REST 时别把 GitHub 匿名限额瞬间打满。 */
+async function forEachWithConcurrency<T>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const item = items[cursor++];
+      await worker(item);
+    }
+  });
+  await Promise.all(runners);
+}
 
 /**
  * 历史收藏的星数补拉：绑定 GitHub 时导入的 star 只有名字，repos 里没有行，
@@ -569,15 +677,16 @@ const FAVORITE_META_BATCH = 20;
  * 首屏就能显示星标，同时写回 repos，下次零成本。
  *
  * GraphQL 读公开仓库只需要任意有效 token：优先用户自己的绑定 token，
- * 没有/过期时退回运营方 GITHUB_TOKEN。任何失败都返回空 Map——收藏页照常渲染。
+ * 其次运营方 GITHUB_TOKEN。没有 token 或 GraphQL 被拒（401/403）时退回
+ * REST 逐仓补拉：先试运营方 token，再匿名读公开仓库，保证没绑定的用户
+ * 也能看到星数。任何失败都返回已拿到的部分，不抛错——收藏页照常渲染。
  */
 export async function backfillFavoriteMeta(
   fullNames: string[],
   token?: string,
 ): Promise<Map<string, FavoriteRepoMeta>> {
   const result = new Map<string, FavoriteRepoMeta>();
-  const authToken = token ?? env.GITHUB_TOKEN;
-  if (!authToken || fullNames.length === 0) return result;
+  if (fullNames.length === 0) return result;
 
   const unique = new Map<string, { fullName: string; owner: string; name: string }>();
   for (const fullName of fullNames) {
@@ -588,112 +697,118 @@ export async function backfillFavoriteMeta(
   const entries = [...unique.values()].slice(0, FAVORITE_META_BATCH);
   if (entries.length === 0) return result;
 
-  const defs: string[] = [];
-  const fields: string[] = [];
-  const variables: Record<string, string> = {};
-  entries.forEach((entry, index) => {
-    defs.push(`$o${index}: String!`, `$n${index}: String!`);
-    variables[`o${index}`] = entry.owner;
-    variables[`n${index}`] = entry.name;
-    fields.push(
-      `r${index}: repository(owner: $o${index}, name: $n${index}) { nameWithOwner description stargazerCount primaryLanguage { name } url }`,
-    );
-  });
-
-  let data: Record<string, unknown>;
-  try {
-    const response = await fetch('https://api.github.com/graphql', {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${authToken}`,
-        accept: 'application/vnd.github+json',
-        'content-type': 'application/json',
-        'user-agent': 'ghtrending-agent/1.0',
-      },
-      body: JSON.stringify({
-        query: `query(${defs.join(', ')}) { ${fields.join(' ')} }`,
-        variables,
-      }),
-      signal: AbortSignal.timeout(BACKFILL_TIMEOUT_MS),
-    });
-    if (!response.ok) return result;
-    const payload = (await response.json()) as { data?: Record<string, unknown> };
-    data = payload.data ?? {};
-  } catch {
-    return result;
-  }
-
-  const inserts: Array<{
-    fullName: string;
-    name: string;
-    owner: string;
-    description: string | null;
-    language: string | null;
-    topics: string[];
-    stars: number;
-    htmlUrl: string;
-  }> = [];
+  const userToken = token?.trim() || undefined;
+  const operatorToken = env.GITHUB_TOKEN?.trim() || undefined;
+  const graphqlToken = userToken ?? operatorToken;
+  const inserts: RepoMetaRow[] = [];
   const seen = new Set<string>();
-  for (const [alias, raw] of Object.entries(data)) {
-    const index = Number(alias.slice(1));
-    const entry = entries[index];
-    if (!entry || typeof raw !== 'object' || raw === null) continue;
-    const repo = raw as {
-      nameWithOwner?: unknown;
-      description?: unknown;
-      stargazerCount?: unknown;
-      primaryLanguage?: { name?: unknown } | null;
-      url?: unknown;
-    };
-    if (typeof repo.nameWithOwner !== 'string' || typeof repo.stargazerCount !== 'number') {
-      continue;
-    }
+  // 调用方按收藏行里的原始大小写查；同时写入 GitHub 的规范名，下一轮 join 能命中。
+  const remember = (lookupFullName: string, repo: RepoMetaRow): void => {
     const meta: FavoriteRepoMeta = {
-      fullName: repo.nameWithOwner,
-      description: typeof repo.description === 'string' ? repo.description : null,
-      language:
-        typeof repo.primaryLanguage?.name === 'string' ? repo.primaryLanguage.name : null,
-      stars: repo.stargazerCount,
+      fullName: repo.fullName,
+      description: repo.description,
+      language: repo.language,
+      stars: repo.stars,
     };
-    // 调用方按收藏行里的原始大小写查；同时写入 GitHub 的规范名，下一轮 join 能命中。
-    result.set(entry.fullName.toLowerCase(), meta);
-    result.set(meta.fullName.toLowerCase(), meta);
-    if (seen.has(meta.fullName.toLowerCase())) continue;
-    seen.add(meta.fullName.toLowerCase());
-    const [owner, name] = meta.fullName.split('/');
-    inserts.push({
-      fullName: meta.fullName,
-      name: name ?? entry.name,
-      owner: owner ?? entry.owner,
-      description: meta.description,
-      language: meta.language,
-      topics: [],
-      stars: meta.stars,
-      htmlUrl: typeof repo.url === 'string' ? repo.url : `https://github.com/${meta.fullName}`,
+    result.set(lookupFullName.toLowerCase(), meta);
+    result.set(repo.fullName.toLowerCase(), meta);
+    const key = repo.fullName.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    inserts.push(repo);
+  };
+
+  let needRest = graphqlToken === undefined;
+  let graphqlRejected = false;
+
+  if (graphqlToken !== undefined) {
+    const defs: string[] = [];
+    const fields: string[] = [];
+    const variables: Record<string, string> = {};
+    entries.forEach((entry, index) => {
+      defs.push(`$o${index}: String!`, `$n${index}: String!`);
+      variables[`o${index}`] = entry.owner;
+      variables[`n${index}`] = entry.name;
+      fields.push(
+        `r${index}: repository(owner: $o${index}, name: $n${index}) { nameWithOwner description stargazerCount primaryLanguage { name } url }`,
+      );
+    });
+
+    try {
+      const response = await fetch('https://api.github.com/graphql', {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${graphqlToken}`,
+          accept: 'application/vnd.github+json',
+          'content-type': 'application/json',
+          'user-agent': 'ghtrending-agent/1.0',
+        },
+        body: JSON.stringify({
+          query: `query(${defs.join(', ')}) { ${fields.join(' ')} }`,
+          variables,
+        }),
+        signal: AbortSignal.timeout(BACKFILL_TIMEOUT_MS),
+      });
+      if (!response.ok) {
+        needRest = true;
+        graphqlRejected = response.status === 401 || response.status === 403;
+      } else {
+        const payload = (await response.json()) as { data?: Record<string, unknown> };
+        const data = payload.data ?? {};
+        for (const [alias, raw] of Object.entries(data)) {
+          const index = Number(alias.slice(1));
+          const entry = entries[index];
+          if (!entry || typeof raw !== 'object' || raw === null) continue;
+          const repo = raw as {
+            nameWithOwner?: unknown;
+            description?: unknown;
+            stargazerCount?: unknown;
+            primaryLanguage?: { name?: unknown } | null;
+            url?: unknown;
+          };
+          if (typeof repo.nameWithOwner !== 'string' || typeof repo.stargazerCount !== 'number') {
+            continue;
+          }
+          const [owner, name] = repo.nameWithOwner.split('/');
+          remember(entry.fullName, {
+            fullName: repo.nameWithOwner,
+            name: name ?? entry.name,
+            owner: owner ?? entry.owner,
+            description: typeof repo.description === 'string' ? repo.description : null,
+            language:
+              typeof repo.primaryLanguage?.name === 'string'
+                ? repo.primaryLanguage.name
+                : null,
+            topics: [],
+            stars: repo.stargazerCount,
+            htmlUrl:
+              typeof repo.url === 'string' ? repo.url : `https://github.com/${repo.nameWithOwner}`,
+          });
+        }
+      }
+    } catch {
+      needRest = true;
+    }
+  }
+
+  if (needRest) {
+    // token 被 GitHub 拒绝时别再拿它打 REST；运营方 token 与匿名依次兜底。
+    const restTokens: Array<string | undefined> = graphqlRejected
+      ? [
+          ...(operatorToken !== undefined && operatorToken !== graphqlToken
+            ? [operatorToken]
+            : []),
+          undefined,
+        ]
+      : [graphqlToken, operatorToken, undefined];
+    const pending = entries.filter((entry) => !result.has(entry.fullName.toLowerCase()));
+    await forEachWithConcurrency(pending, 4, async (entry) => {
+      const repo = await fetchRepoMetaRestWithTokens(entry.fullName, restTokens);
+      if (repo !== null) remember(entry.fullName, repo);
     });
   }
 
-  if (inserts.length > 0) {
-    try {
-      await db()
-        .insert(repos)
-        .values(inserts)
-        .onConflictDoUpdate({
-          target: repos.fullName,
-          set: {
-            description: sql`coalesce(${repos.description}, excluded.description)`,
-            stars: sql`greatest(${repos.stars}, excluded.stars)`,
-            language: sql`coalesce(${repos.language}, excluded.language)`,
-          },
-        });
-    } catch (err) {
-      // 写库失败不影响这一屏：返回值已经能让卡片显示星数
-      console.warn(
-        '[mobile] favorite meta backfill failed:',
-        err instanceof Error ? err.message : err,
-      );
-    }
-  }
+  await upsertRepoRows(inserts);
   return result;
 }
 

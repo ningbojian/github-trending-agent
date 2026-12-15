@@ -504,12 +504,44 @@ describe('api/panel 视图', () => {
       res,
     );
     expect(state.status).toBe(400);
-    const payload = JSON.parse(state.body) as { ok: boolean; needBind?: boolean; url?: string };
+    const payload = JSON.parse(state.body) as {
+      ok: boolean;
+      message: string;
+      needBind?: boolean;
+      url?: string;
+    };
     expect(payload.ok).toBe(false);
     expect(payload.needBind).toBe(true);
+    expect(payload.message).toContain('没有绑定 GitHub Token');
     expect(payload.url).toContain('github.com/login/oauth/authorize');
     // 未绑定就没有 star 可写，不能触达写路径
     expect(starsMock.favoriteRepo).not.toHaveBeenCalled();
+  });
+
+  it('H5 未绑定 GitHub 时点取消收藏 → 同样返回绑定入口', async () => {
+    starsMock.loadBindingAuth.mockResolvedValueOnce({ kind: 'unbound' });
+    const { state, res } = response();
+    await handler(
+      {
+        method: 'POST',
+        query: { t: token(), view: 'mobile', action: 'unfavorite', tab: 'favorites' },
+        body: { repo: 'o/r' },
+      },
+      res,
+    );
+    expect(state.status).toBe(400);
+    const payload = JSON.parse(state.body) as {
+      ok: boolean;
+      needBind?: boolean;
+      url?: string;
+      message: string;
+    };
+    expect(payload.ok).toBe(false);
+    expect(payload.needBind).toBe(true);
+    expect(payload.url).toContain('github.com/login/oauth/authorize');
+    expect(payload.message).toContain('没有绑定 GitHub Token');
+    expect(payload.message).toContain('取消收藏前先绑定 GitHub');
+    expect(starsMock.unfavoriteRepo).not.toHaveBeenCalled();
   });
 
   it('H5 已收藏但 GitHub 授权失效 → 仍返回成功（本地已收藏），不误报失败', async () => {
@@ -526,10 +558,18 @@ describe('api/panel 视图', () => {
       res,
     );
     expect(state.status).toBe(200);
-    const payload = JSON.parse(state.body) as { ok: boolean; message: string };
+    const payload = JSON.parse(state.body) as {
+      ok: boolean;
+      message: string;
+      needBind?: boolean;
+      url?: string;
+    };
     expect(payload.ok).toBe(true);
     expect(payload.message).toContain('已收藏到 Pulse：owner/repo');
     expect(payload.message).toContain('GitHub 授权已过期');
+    // 授权过期也必须有可点的重新绑定入口
+    expect(payload.needBind).toBe(true);
+    expect(payload.url).toContain('github.com/login/oauth/authorize');
     expect(starsMock.favoriteRepo).toHaveBeenCalledWith('alice', 'gho_test', 'owner/repo');
   });
 
@@ -546,9 +586,16 @@ describe('api/panel 视图', () => {
       res,
     );
     expect(state.status).toBe(400);
-    const payload = JSON.parse(state.body) as { ok: boolean; message: string };
+    const payload = JSON.parse(state.body) as {
+      ok: boolean;
+      message: string;
+      needBind?: boolean;
+      url?: string;
+    };
     expect(payload.ok).toBe(false);
     expect(payload.message).toContain('没取消成功');
+    expect(payload.needBind).toBe(true);
+    expect(payload.url).toContain('github.com/login/oauth/authorize');
   });
 
   it('H5 取消收藏 → 带回剩几张、共几页，收藏页才能就地判空', async () => {

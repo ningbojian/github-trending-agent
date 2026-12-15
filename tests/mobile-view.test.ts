@@ -19,6 +19,7 @@ const hoisted = vi.hoisted(() => ({
   }>,
   preferences: { topics: [] as string[] },
   bound: true,
+  expired: false,
   feedback: new Map<string, 'like' | 'dislike'>(),
 }));
 
@@ -26,10 +27,14 @@ vi.mock('../src/config', () => ({
   env: { TOKEN_ENCRYPT_KEY: 'test-key-for-mobile-clicks' },
 }));
 
-// 收藏页空态要看绑定状态：未绑定才显示「绑定 GitHub」按钮。
+// 收藏页要看绑定状态：未绑定/过期时显示绑定按钮或提示条。
 vi.mock('../src/github/stars.js', () => ({
   loadBindingAuth: vi.fn(async () =>
-    hoisted.bound ? { kind: 'ok', token: 'gho_test' } : { kind: 'unbound' },
+    hoisted.expired
+      ? { kind: 'expired' }
+      : hoisted.bound
+        ? { kind: 'ok', token: 'gho_test' }
+        : { kind: 'unbound' },
   ),
 }));
 vi.mock('../src/github/oauth.js', () => ({
@@ -124,6 +129,7 @@ vi.mock('../src/panel/mobile-data', () => ({
         { fullName: string; description: string | null; language: string | null; stars: number }
       >(),
   ),
+  ensureRepoMeta: vi.fn(async () => {}),
   mobileFavorites: vi.fn(async () => ({
     items: [
       { fullName: 'fav/repo', description: '收藏项目', descriptionEn: 'A saved project', stars: 200, htmlUrl: 'https://github.com/fav/repo', language: 'Go' },
@@ -169,6 +175,7 @@ describe('移动端面板', () => {
     hoisted.preferences = { topics: [] };
     hoisted.shuffleLeft = 3;
     hoisted.bound = true;
+    hoisted.expired = false;
     hoisted.feedback = new Map();
   });
 
@@ -1069,6 +1076,35 @@ describe('移动端面板', () => {
     hoisted.bound = true;
   });
 
+  it('收藏页非空但 token 过期/缺失：显示绑定提示条和可点入口，卡片照常渲染', async () => {
+    hoisted.expired = true;
+    const expiredHtml = await renderMobilePanelAsync('u1', 'tok', 'favorites', 'https://ghtrending.cyou');
+    expect(expiredHtml).toContain('class="bind-note"');
+    expect(expiredHtml).toContain('GitHub Token 已过期');
+    expect(expiredHtml).toContain('github.com/login/oauth/authorize');
+    expect(expiredHtml).toContain('去绑定 GitHub');
+    expect(expiredHtml).toContain('fav/repo');
+
+    hoisted.expired = false;
+    hoisted.bound = false;
+    const unboundHtml = await renderMobilePanelAsync('u1', 'tok', 'favorites', 'https://ghtrending.cyou');
+    expect(unboundHtml).toContain('class="bind-note"');
+    expect(unboundHtml).toContain('没有绑定 GitHub Token');
+    expect(unboundHtml).toContain('去绑定 GitHub');
+  });
+
+  it('needBind 弹出带绑定入口的持久提醒，不自动跳走', async () => {
+    hoisted.archives = [{ date: '2026-12-02', candidates: [CAND] }];
+    const html = await renderMobilePanelAsync('u1', 'tok', 'opportunity', 'https://ghtrending.cyou');
+    expect(html).toContain('function showBind(msg,url)');
+    expect(html).toContain("a.className='bind-btn'");
+    expect(html).toContain('a.href=url');
+    expect(html).toContain("x.className='toast-x'");
+    expect(html).not.toContain('location.href=j.url');
+    expect(html).toContain('if(j.needBind){');
+    expect(html).toContain('showBind(j.message,j.url)');
+  });
+
   it('已绑定但没收藏时，空态是「去热榜挑一个」', async () => {
     hoisted.bound = true;
     const data = await import('../src/panel/mobile-data');
@@ -1298,6 +1334,42 @@ describe('移动端面板', () => {
     expect(html).toContain('★ 12,345');
     // 优先用用户自己的绑定 token；没有/过期才退回运营方 token
     expect(data.backfillFavoriteMeta).toHaveBeenCalledWith(['old/repo'], 'gho_test');
+  });
+
+  it('批量补星失败后的异步兜底带上用户 token；token 过期时交给服务端匿名兜底', async () => {
+    const data = await import('../src/panel/mobile-data');
+    vi.mocked(data.ensureRepoMeta).mockClear();
+    vi.mocked(data.backfillFavoriteMeta).mockClear();
+    const item = {
+      fullName: 'old/repo',
+      description: '一个仓库',
+      stars: 0,
+      htmlUrl: 'https://github.com/old/repo',
+      language: 'Go',
+    };
+    vi.mocked(data.mobileFavorites).mockResolvedValueOnce({
+      items: [item],
+      total: 1,
+      page: 1,
+      pages: 1,
+    });
+    vi.mocked(data.backfillFavoriteMeta).mockResolvedValueOnce(new Map());
+    await renderMobilePanelAsync('u1', 'tok', 'favorites', 'https://ghtrending.cyou');
+    expect(data.ensureRepoMeta).toHaveBeenCalledWith('old/repo', 'gho_test');
+
+    hoisted.expired = true;
+    vi.mocked(data.ensureRepoMeta).mockClear();
+    vi.mocked(data.backfillFavoriteMeta).mockClear();
+    vi.mocked(data.mobileFavorites).mockResolvedValueOnce({
+      items: [item],
+      total: 1,
+      page: 1,
+      pages: 1,
+    });
+    vi.mocked(data.backfillFavoriteMeta).mockResolvedValueOnce(new Map());
+    await renderMobilePanelAsync('u1', 'tok', 'favorites', 'https://ghtrending.cyou');
+    expect(data.backfillFavoriteMeta).toHaveBeenLastCalledWith(['old/repo'], undefined);
+    expect(data.ensureRepoMeta).toHaveBeenLastCalledWith('old/repo', undefined);
   });
 
   it('补拉确认是 0 星：也显示 ★ 0，而不是当作未知藏起来', async () => {

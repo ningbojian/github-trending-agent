@@ -317,9 +317,24 @@ function llmLabel(): { provider: string; model: string } {
  */
 export const DEFAULT_TIMEOUT_MS = 30_000;
 
+/**
+ * 同一次构建/批处理共享的熔断器：一次调用整条套餐链都失败后打开，
+ * 后续调用直接返回 null，不再把「全链超时」按批次重复放大。
+ */
+export interface LlmCircuit {
+  open: boolean;
+}
+
 export interface GenerateOptions {
   /** 覆盖默认超时（毫秒）。超时即中止请求，安全函数返回 null。 */
   timeoutMs?: number;
+  /**
+   * 整次调用（包含换下一个套餐）的绝对截止时间（epoch ms）。
+   * 快照重建用它把「4 个套餐 × 30 秒」封顶为有限等待；截止后不再尝试备选。
+   */
+  deadlineMs?: number;
+  /** 共享熔断器；打开时直接返回 null，不再发起请求。 */
+  circuit?: LlmCircuit;
 }
 
 /**
@@ -343,6 +358,14 @@ export async function generateObjectSafe<T>(
   override?: LlmOverride,
   options: GenerateOptions = {},
 ): Promise<T | null> {
+  if (options.circuit?.open) return null;
+  const deadlineMs = options.deadlineMs;
+  if (deadlineMs !== undefined && Date.now() >= deadlineMs) {
+    // 已经过了构建截止时间：直接熔断，别再启动整条套餐链。
+    if (options.circuit) options.circuit.open = true;
+    return null;
+  }
+
   // override 模式下不读运营方 env：用户的 Key 与 env 配置好坏无关。
   let attempts: LlmAttempt[];
   if (override !== undefined) {
@@ -366,15 +389,29 @@ export async function generateObjectSafe<T>(
   }
 
   let lastMessage = '';
+  let lastProvider = attempts[attempts.length - 1].provider;
+  let lastModel = attempts[attempts.length - 1].model;
   for (let index = 0; index < attempts.length; index += 1) {
+    const remainingMs =
+      deadlineMs === undefined ? undefined : deadlineMs - Date.now();
+    if (remainingMs !== undefined && remainingMs <= 0) {
+      lastMessage = lastMessage || 'LLM deadline exceeded';
+      break;
+    }
     const attempt = attempts[index];
+    lastProvider = attempt.provider;
+    lastModel = attempt.model;
+    const attemptTimeoutMs =
+      remainingMs === undefined
+        ? options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+        : Math.max(1, Math.min(options.timeoutMs ?? DEFAULT_TIMEOUT_MS, remainingMs));
     try {
       const result = await generateObject({
         model: attempt.languageModel,
         schema,
         prompt,
         maxRetries: 0,
-        abortSignal: AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+        abortSignal: AbortSignal.timeout(attemptTimeoutMs),
       });
       const usage = result.usage as
         | {
@@ -410,10 +447,10 @@ export async function generateObjectSafe<T>(
     }
   }
 
-  const last = attempts[attempts.length - 1];
+  if (options.circuit) options.circuit.open = true;
   await recordLlmFailure({
-    provider: last.provider,
-    model: last.model,
+    provider: lastProvider,
+    model: lastModel,
     message: lastMessage,
   });
   return null;

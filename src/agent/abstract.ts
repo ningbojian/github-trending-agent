@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { generateObjectSafe } from './llm.js';
+import { generateObjectSafe, type GenerateOptions } from './llm.js';
 
 /**
  * 每日简报开头的 Abstract：把当天榜单整合成一段 2–3 句的概览。
@@ -14,6 +14,31 @@ import { generateObjectSafe } from './llm.js';
 export const ABSTRACT_MAX_CHARS = 320;
 
 const abstractSchema = z.object({ abstract: z.string() });
+
+/** 可选调用预算：快照构建用它把可选字段（概览）限制在总时限内。 */
+export interface AbstractCallOptions {
+  deadlineMs?: number;
+  callBudgetMs?: number;
+  circuit?: { open: boolean };
+}
+
+/** 把构建预算折算成一次 generateObjectSafe 的选项；已超时/熔断返回 null。 */
+function resolveAbstractCall(
+  options: AbstractCallOptions,
+  now: number = Date.now(),
+): GenerateOptions | null {
+  if (options.circuit?.open) return null;
+  if (options.deadlineMs !== undefined && now >= options.deadlineMs) return null;
+  const deadlines: number[] = [];
+  if (options.deadlineMs !== undefined) deadlines.push(options.deadlineMs);
+  if (options.callBudgetMs !== undefined && options.callBudgetMs > 0) {
+    deadlines.push(now + options.callBudgetMs);
+  }
+  const out: GenerateOptions = {};
+  if (deadlines.length > 0) out.deadlineMs = Math.min(...deadlines);
+  if (options.circuit !== undefined) out.circuit = options.circuit;
+  return out;
+}
 
 /** 参与概览的最小条目形状（仓库名 + 可选中文简介都由 summaries 提供）。 */
 export interface AbstractSourceItem {
@@ -86,15 +111,19 @@ export async function loadAbstractSafe(
   items: AbstractSourceItem[],
   summaries: Map<string, string>,
   previousAbstracts: string[] = [],
+  options: AbstractCallOptions = {},
 ): Promise<string | null> {
   if (items.length === 0) {
     return null;
   }
+  const call = resolveAbstractCall(options);
+  if (call === null) return null;
   try {
-    const out = await generateObjectSafe(
-      abstractSchema,
-      buildAbstractPrompt(items, summaries, previousAbstracts),
-    );
+    const prompt = buildAbstractPrompt(items, summaries, previousAbstracts);
+    const out =
+      call.deadlineMs !== undefined || call.circuit !== undefined
+        ? await generateObjectSafe(abstractSchema, prompt, undefined, call)
+        : await generateObjectSafe(abstractSchema, prompt);
     const text = dedupeSentences(out?.abstract?.trim() ?? '');
     if (!text) return null;
     return truncateChars(text, ABSTRACT_MAX_CHARS);

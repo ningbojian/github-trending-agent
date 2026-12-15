@@ -1,10 +1,15 @@
-import { eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, lte, sql, type SQL } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { kvCache } from '../db/schema.js';
 import { shanghaiToday } from './time.js';
 import { filterByDirections, directionByAlias } from './directions.js';
 import { loadAbstractSafe } from './abstract.js';
-import { loadRepoLongSummaries, loadRepoShortSummaries, loadRepoSummaries } from './repo-summary.js';
+import {
+  loadRepoLongSummaries,
+  loadRepoShortSummaries,
+  loadRepoSummaries,
+  type SummaryCallOptions,
+} from './repo-summary.js';
 
 /**
  * 每日快照：一天只构建一次，企微与邮件两个渠道共用（一轮模型）。
@@ -59,6 +64,26 @@ const GLOBAL_TOP = 20;
 const LANGUAGE_TOP = 20;
 /** 简介批量大小（每批一次 LLM）。 */
 const SUMMARY_BATCH = 40;
+
+/**
+ * 快照重建总预算（毫秒）：从 getDailySnapshot 开始算起，包含等构建锁。
+ * 到点后所有可选字段（短句/长简介/概览）立即降级跳过并照常落库，
+ * 绝不让模型慢失败把 300 秒的 Vercel 函数拖到被强杀（那样连快照都没有）。
+ */
+export const SNAPSHOT_BUILD_BUDGET_MS = 150_000;
+/** 单次批量调用跨整条套餐链的总时限；不封顶的话 4 个套餐 × 30 秒 = 120 秒。 */
+const SNAPSHOT_LLM_CALL_BUDGET_MS = 40_000;
+/**
+ * 每次重建最多为多少条「缓存缺失」的条目请求模型；缓存命中不占额度。
+ * 长简介是可选展示字段，缺口可能有 370+ 条——没有上限时每次重建都会把
+ * 几十个批次全量重放，免费模型（尤其单并发）必然被打爆。
+ */
+const SHORT_LLM_MAX_ITEMS = 30;
+const LONG_LLM_MAX_ITEMS = 24;
+/** 缺口重试最多补多少条；距总截止不足 20 秒也不再重试。 */
+const RETRY_MAX_ITEMS = 8;
+const RETRY_RESERVE_MS = 20_000;
+const SUMMARY_RETRY_MAX_MISSING = 10;
 
 function snapshotKey(date: string): string {
   return `${CACHE_PREFIX}${date}`;
@@ -158,15 +183,51 @@ export function selectSnapshotPool(candidates: DigestSnapshotItem[]): DigestSnap
   return picked;
 }
 
+function buildBudgetOptions(
+  deadline: number,
+  circuit: { open: boolean },
+  maxLlmItems?: number,
+): SummaryCallOptions {
+  const options: SummaryCallOptions = {
+    deadlineMs: deadline,
+    callBudgetMs: SNAPSHOT_LLM_CALL_BUDGET_MS,
+    circuit,
+  };
+  if (maxLlmItems !== undefined) options.maxLlmItems = maxLlmItems;
+  return options;
+}
+
+/**
+ * 可选字段（短句/长简介）缺口重试的门槛：
+ * - 熔断器已打开 → 不再重试；
+ * - 接近总截止时间 → 不再重试；
+ * - 首轮一条都没成功且缺口很大 → 大概率是套餐链整体不可用，不重放同样的超时。
+ */
+function shouldRetryOptional(
+  circuit: { open: boolean },
+  deadline: number,
+  firstRoundCount: number,
+  missingCount: number,
+): boolean {
+  if (missingCount === 0) return false;
+  if (circuit.open) return false;
+  if (deadline - Date.now() < RETRY_RESERVE_MS) return false;
+  if (firstRoundCount === 0 && missingCount > SUMMARY_RETRY_MAX_MISSING) {
+    return false;
+  }
+  return true;
+}
+
 async function loadSummaryBatch(
   items: DigestSnapshotItem[],
   batchSize: number,
+  options: SummaryCallOptions,
 ): Promise<Map<string, string>> {
   const merged = new Map<string, string>();
   for (let start = 0; start < items.length; start += batchSize) {
     const batch = items.slice(start, start + batchSize);
     try {
-      const result = await loadRepoSummaries(batch);
+      const result = await loadRepoSummaries(batch, { kind: 'operator' }, options);
       for (const [fullName, zh] of result) {
         merged.set(fullName, zh);
       }
@@ -179,12 +240,17 @@ async function loadSummaryBatch(
 
 async function loadSummariesSafe(
   items: DigestSnapshotItem[],
+  deadline: number,
+  circuit: { open: boolean },
 ): Promise<Map<string, string>> {
-  const merged = await loadSummaryBatch(items, SUMMARY_BATCH);
+  const options = buildBudgetOptions(deadline, circuit);
+  const merged = await loadSummaryBatch(items, SUMMARY_BATCH, options);
   // 批间失败会丢掉整批简介：对缺口再补一轮小批次，避免整天没描述。
   const missing = items.filter((item) => !merged.has(item.fullName));
   if (missing.length === 0) return merged;
-  const retried = await loadSummaryBatch(missing, 10);
+  if (circuit.open || Date.now() >= deadline) return merged;
+  const retryOptions = buildBudgetOptions(deadline, circuit);
+  const retried = await loadSummaryBatch(missing, 10, retryOptions);
   for (const [fullName, zh] of retried) merged.set(fullName, zh);
   return merged;
 }
@@ -198,9 +264,10 @@ interface ShortSource {
 
 async function loadShortsOnce(
   items: ShortSource[],
+  options: SummaryCallOptions,
 ): Promise<Map<string, string>> {
   try {
-    return await loadRepoShortSummaries(items);
+    return await loadRepoShortSummaries(items, { kind: 'operator' }, options);
   } catch (err) {
     // 卡片标题会退回「完整分句」或不写简介，快照本身绝不能因此失败。
     console.error('snapshot short summaries failed (degrade to clause):', err);
@@ -211,6 +278,8 @@ async function loadShortsOnce(
 async function loadShortsSafe(
   items: DigestSnapshotItem[],
   summaries: Map<string, string>,
+  deadline: number,
+  circuit: { open: boolean },
 ): Promise<Map<string, string>> {
   const withSummary = items
     .filter((item) => (summaries.get(item.fullName) ?? '').trim() !== '')
@@ -221,20 +290,35 @@ async function loadShortsSafe(
       topics: item.topics,
     }));
   if (withSummary.length === 0) return new Map();
-  const merged = await loadShortsOnce(withSummary);
-  // 模型漏条目时标题只剩仓库名：对缺口再补一轮。
+  const merged = await loadShortsOnce(
+    withSummary,
+    buildBudgetOptions(deadline, circuit, SHORT_LLM_MAX_ITEMS),
+  );
+  // 模型漏条目时标题只剩仓库名：对缺口再补一轮（有上限，不放大故障）。
   const missing = withSummary.filter((item) => !merged.has(item.fullName));
-  if (missing.length === 0) return merged;
-  const retried = await loadShortsOnce(missing);
+  if (
+    !shouldRetryOptional(circuit, deadline, merged.size, missing.length)
+  ) {
+    return merged;
+  }
+  const retried = await loadShortsOnce(
+    missing,
+    buildBudgetOptions(
+      deadline,
+      circuit,
+      Math.min(RETRY_MAX_ITEMS, missing.length),
+    ),
+  );
   for (const [fullName, short] of retried) merged.set(fullName, short);
   return merged;
 }
 
 async function loadLongsOnce(
   items: ShortSource[],
+  options: SummaryCallOptions,
 ): Promise<Map<string, { long: string; fit: string }>> {
   try {
-    return await loadRepoLongSummaries(items);
+    return await loadRepoLongSummaries(items, { kind: 'operator' }, options);
   } catch (err) {
     // 公开页/邮件回退到 28 字 summary；快照本身绝不能因此失败。
     console.error('snapshot long summaries failed (degrade to summary):', err);
@@ -245,6 +329,8 @@ async function loadLongsOnce(
 async function loadLongsSafe(
   items: DigestSnapshotItem[],
   summaries: Map<string, string>,
+  deadline: number,
+  circuit: { open: boolean },
 ): Promise<Map<string, { long: string; fit: string }>> {
   const withSummary = items
     .filter((item) => (summaries.get(item.fullName) ?? '').trim() !== '')
@@ -255,11 +341,25 @@ async function loadLongsSafe(
       topics: item.topics,
     }));
   if (withSummary.length === 0) return new Map();
-  const merged = await loadLongsOnce(withSummary);
+  const merged = await loadLongsOnce(
+    withSummary,
+    buildBudgetOptions(deadline, circuit, LONG_LLM_MAX_ITEMS),
+  );
   // 模型漏条目/单批失败：对缺口再补一轮，避免整页全是 28 字旧文案。
   const missing = withSummary.filter((item) => !merged.has(item.fullName));
-  if (missing.length === 0) return merged;
-  const retried = await loadLongsOnce(missing);
+  if (
+    !shouldRetryOptional(circuit, deadline, merged.size, missing.length)
+  ) {
+    return merged;
+  }
+  const retried = await loadLongsOnce(
+    missing,
+    buildBudgetOptions(
+      deadline,
+      circuit,
+      Math.min(RETRY_MAX_ITEMS, missing.length),
+    ),
+  );
   for (const [fullName, value] of retried) merged.set(fullName, value);
   return merged;
 }
@@ -274,17 +374,26 @@ function isSnapshot(value: unknown): value is DigestSnapshot {
   return Array.isArray(snapshot.items);
 }
 
-async function readCache(date: string): Promise<DigestSnapshot | null> {
+async function readSnapshotRow(
+  date: string,
+  options: { allowExpired?: boolean } = {},
+): Promise<DigestSnapshot | null> {
   const rows = await db()
     .select()
     .from(kvCache)
     .where(sql`${kvCache.key} = ${snapshotKey(date)}`);
   const row = rows[0];
   if (!row) return null;
-  if (new Date(row.expiresAt).getTime() <= Date.now()) return null;
+  if (!options.allowExpired && new Date(row.expiresAt).getTime() <= Date.now()) {
+    return null;
+  }
   const value = row.value;
   if (!isSnapshot(value) || value.date !== date) return null;
   return value;
+}
+
+async function readCache(date: string): Promise<DigestSnapshot | null> {
+  return readSnapshotRow(date);
 }
 
 /**
@@ -296,6 +405,20 @@ export async function readDailySnapshotCache(
 ): Promise<DigestSnapshot | null> {
   try {
     return await readCache(shanghaiToday(now));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 面板展示用的最近一期快照：允许读取已过期（TTL 24h）的历史行。
+ * 当天快照构建失败时，昨天那份虽然过期仍比空白页诚实；不重建、不调模型。
+ */
+export async function readSnapshotCacheForDisplay(
+  date: string,
+): Promise<DigestSnapshot | null> {
+  try {
+    return await readSnapshotRow(date, { allowExpired: true });
   } catch {
     return null;
   }
@@ -348,16 +471,18 @@ async function buildSnapshot(
   date: string,
   candidates: DigestSnapshotItem[],
   dataDate: string | null,
+  deadline: number,
 ): Promise<DigestSnapshot> {
   const items = selectSnapshotPool(candidates);
-  const summaries = await loadSummariesSafe(items);
+  const circuit = { open: false };
+  const summaries = await loadSummariesSafe(items, deadline, circuit);
   for (const item of items) {
     const zh = summaries.get(item.fullName);
     if (zh !== undefined) item.summary = zh;
   }
   const [shorts, longs] = await Promise.all([
-    loadShortsSafe(items, summaries),
-    loadLongsSafe(items, summaries),
+    loadShortsSafe(items, summaries, deadline, circuit),
+    loadLongsSafe(items, summaries, deadline, circuit),
   ]);
   for (const item of items) {
     const short = shorts.get(item.fullName);
@@ -369,7 +494,11 @@ async function buildSnapshot(
     }
   }
   const previousAbstracts = await loadPreviousAbstracts(date);
-  const abstract = await loadAbstractSafe(items, summaries, previousAbstracts);
+  const abstract = await loadAbstractSafe(items, summaries, previousAbstracts, {
+    deadlineMs: deadline,
+    callBudgetMs: SNAPSHOT_LLM_CALL_BUDGET_MS,
+    circuit,
+  });
   // 极少数仓库没有 description 且模型也漏了：给一条完整的诚实兜底，
   // 保证简报里每条都有描述。放在 abstract 之后，避免兜底文案污染概览。
   for (const item of items) {
@@ -384,35 +513,50 @@ async function buildSnapshot(
 const BUILD_LOCK_PREFIX = 'snapshot-build:v1:';
 const BUILD_LOCK_TTL_MS = 5 * 60 * 1000;
 /**
- * 单测的 db mock 不带 onConflictDoNothing/returning；锁只在生产启用，
- * 避免为一个并发优化改动十几个快照断言。
+ * 单测的 db mock 默认不覆盖 update/returning/onConflictDoNothing；锁只在生产启用。
+ * 测锁的用例显式设 SNAPSHOT_BUILD_LOCK_TEST=1 打开。
  */
-const BUILD_LOCK_ENABLED = process.env.VITEST !== 'true';
+function buildLockEnabled(): boolean {
+  return (
+    process.env.VITEST !== 'true' ||
+    process.env.SNAPSHOT_BUILD_LOCK_TEST === '1'
+  );
+}
 
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
 /** 抢锁；抢不到返回 false。任何异常都当作抢到（fail-open，宁可重复构建也不缺数据）。 */
-async function tryClaimBuild(date: string): Promise<boolean> {
-  if (!BUILD_LOCK_ENABLED) return true;
+export async function tryClaimBuild(
+  date: string,
+  now: Date = new Date(),
+): Promise<boolean> {
+  if (!buildLockEnabled()) return true;
+  const key = `${BUILD_LOCK_PREFIX}${date}`;
+  const value = { at: now.toISOString() };
+  const expiresAt = new Date(now.getTime() + BUILD_LOCK_TTL_MS);
   try {
-    const rows = await db()
+    // 超时被杀的函数不会执行 finally，锁行会残留。先原子接管 expires_at 已过的锁，
+    // 否则 onConflictDoNothing 会把它当永远占用：当天后续每个 tick 都白等 90 秒。
+    const takenOver = await db()
+      .update(kvCache)
+      .set({ value, expiresAt })
+      .where(and(eq(kvCache.key, key), lte(kvCache.expiresAt, now)))
+      .returning({ key: kvCache.key });
+    if (takenOver.length > 0) return true;
+    const inserted = await db()
       .insert(kvCache)
-      .values({
-        key: `${BUILD_LOCK_PREFIX}${date}`,
-        value: { at: new Date().toISOString() },
-        expiresAt: new Date(Date.now() + BUILD_LOCK_TTL_MS),
-      })
+      .values({ key, value, expiresAt })
       .onConflictDoNothing({ target: kvCache.key })
       .returning({ key: kvCache.key });
-    return rows.length > 0;
+    return inserted.length > 0;
   } catch {
     return true;
   }
 }
 
 async function releaseBuildLock(date: string): Promise<void> {
-  if (!BUILD_LOCK_ENABLED) return;
+  if (!buildLockEnabled()) return;
   try {
     await db()
       .delete(kvCache)
@@ -435,6 +579,8 @@ export async function getDailySnapshot(
 ): Promise<DigestSnapshot | null> {
   try {
     const date = shanghaiToday(now);
+    // 预算从进入函数开始算（含等锁），保证快照一定在函数时限内落库。
+    const deadline = Date.now() + SNAPSHOT_BUILD_BUDGET_MS;
     const { rows } = await db().execute(composeCandidatesSql());
     const raw = rows as unknown as CandidateRow[];
     const candidates = raw.map(toItem);
@@ -452,12 +598,13 @@ export async function getDailySnapshot(
         await sleep(2000);
         const waited = await readCache(date);
         if (waited && waited.dataDate === dataDate) return waited;
+        if (Date.now() >= deadline) break;
       }
-      // 等不到（持锁实例挂了）：自己建，fail-open。
+      // 等不到（持锁实例挂了或太慢）：自己建，fail-open。
     }
 
     try {
-      const snapshot = await buildSnapshot(date, candidates, dataDate);
+      const snapshot = await buildSnapshot(date, candidates, dataDate, deadline);
       if (snapshot.items.length === 0) {
         // 空榜不写缓存：稍后数据补齐时可重新构建。
         return snapshot;

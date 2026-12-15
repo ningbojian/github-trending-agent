@@ -120,4 +120,19 @@ describe('loadAbstractSafe', () => {
     expect(await loadAbstractSafe([], new Map())).toBeNull();
     expect(llmState.prompts).toHaveLength(0);
   });
+
+  it('预算已耗尽或熔断器打开时不调用模型', async () => {
+    llmState.result = { abstract: '不该被用到' };
+    expect(
+      await loadAbstractSafe([item('a/one')], new Map(), [], {
+        deadlineMs: Date.now() - 1,
+      }),
+    ).toBeNull();
+    expect(
+      await loadAbstractSafe([item('a/one')], new Map(), [], {
+        circuit: { open: true },
+      }),
+    ).toBeNull();
+    expect(llmState.prompts).toHaveLength(0);
+  });
 });

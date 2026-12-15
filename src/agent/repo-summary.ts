@@ -4,7 +4,7 @@ import { displayWidth } from '../text-width.js';
 import { env } from '../config.js';
 import { db } from '../db/client.js';
 import { kvCache } from '../db/schema.js';
-import { generateObjectSafe, type LlmChoice } from './llm.js';
+import { generateObjectSafe, type GenerateOptions, type LlmChoice } from './llm.js';
 
 /**
  * 仓库中文简介（全局 kv 缓存 + 批量 LLM + 失败降级）。
@@ -22,6 +22,40 @@ export interface SummaryInput {
   fullName: string;
   description: string | null;
   topics?: string[];
+}
+
+/** 可选调用预算：快照重建用它把批量生成限制在函数时限内。 */
+export interface SummaryCallOptions {
+  /** 整体绝对截止时间（epoch ms）；到点后只读缓存/降级，不再发起模型调用。 */
+  deadlineMs?: number;
+  /** 单次调用（跨整个套餐链）的时间上限；与 deadlineMs 取更早者。 */
+  callBudgetMs?: number;
+  /** 同一次构建共享的熔断器；打开后直接跳过模型调用。 */
+  circuit?: { open: boolean };
+  /** 本次最多为多少条缺失条目请求模型；缓存命中不受限制。 */
+  maxLlmItems?: number;
+}
+
+/** 把构建预算折算成 generateObjectSafe 选项；已超时或熔断返回 null。 */
+function resolveLlmOptions(
+  options: SummaryCallOptions,
+  now: number = Date.now(),
+): GenerateOptions | null {
+  if (options.circuit?.open) return null;
+  if (options.deadlineMs !== undefined && now >= options.deadlineMs) return null;
+  const deadlines: number[] = [];
+  if (options.deadlineMs !== undefined) deadlines.push(options.deadlineMs);
+  if (options.callBudgetMs !== undefined && options.callBudgetMs > 0) {
+    deadlines.push(now + options.callBudgetMs);
+  }
+  const out: GenerateOptions = {};
+  if (deadlines.length > 0) out.deadlineMs = Math.min(...deadlines);
+  if (options.circuit !== undefined) out.circuit = options.circuit;
+  return out;
+}
+
+function hasBudgetArgs(options: GenerateOptions): boolean {
+  return options.deadlineMs !== undefined || options.circuit !== undefined;
 }
 
 const CACHE_PREFIX = 'repo-zh:';
@@ -215,6 +249,7 @@ function buildPrompt(items: SummaryInput[]): string {
 export async function loadRepoSummaries(
   items: SummaryInput[],
   choice: LlmChoice = { kind: 'operator' },
+  options: SummaryCallOptions = {},
 ): Promise<Map<string, string>> {
   const result = new Map<string, string>();
   if (items.length === 0) return result;
@@ -290,11 +325,16 @@ export async function loadRepoSummaries(
   if (llmTargets.length > 0 && env.REPO_SUMMARY_MODE !== 'off') {
     let out: z.infer<typeof summariesSchema> | null = null;
     try {
-      // 运营方路径保持两参调用（既有测试与诊断记录的入参形状不变）。
-      out =
-        choice.kind === 'user'
-          ? await generateObjectSafe(summariesSchema, buildPrompt(llmTargets), choice.config)
-          : await generateObjectSafe(summariesSchema, buildPrompt(llmTargets));
+      const call = resolveLlmOptions(options);
+      if (call !== null) {
+        // 无预算时保持两参调用（既有测试与诊断记录的入参形状不变）。
+        out =
+          choice.kind === 'user'
+            ? await generateObjectSafe(summariesSchema, buildPrompt(llmTargets), choice.config)
+            : hasBudgetArgs(call)
+              ? await generateObjectSafe(summariesSchema, buildPrompt(llmTargets), undefined, call)
+              : await generateObjectSafe(summariesSchema, buildPrompt(llmTargets));
+      }
     } catch {
       out = null;
     }
@@ -403,6 +443,7 @@ function contentSrc(item: ShortSummaryInput): string {
 export async function loadRepoShortSummaries(
   items: ShortSummaryInput[],
   choice: LlmChoice = { kind: 'operator' },
+  options: SummaryCallOptions = {},
 ): Promise<Map<string, string>> {
   const result = new Map<string, string>();
   if (items.length === 0) return result;
@@ -446,22 +487,33 @@ export async function loadRepoShortSummaries(
   // 没配 Key 的互动路径 / 全局关闭：只读缓存，不调模型。
   if (choice.kind === 'none' || env.REPO_SUMMARY_MODE === 'off') return result;
 
+  // 缓存命中不占额度；只对缺失条目的前 N 条调模型，剩下慢慢补。
+  const targets =
+    options.maxLlmItems === undefined
+      ? misses
+      : misses.slice(0, Math.max(0, options.maxLlmItems));
+  if (targets.length === 0) return result;
+
   // 分批**并行**：一次塞 60 条会让 prompt/输出过大直接超时；串行 6 批又会
   // 超过 Cloudflare 的 100 秒源站超时（实测 524）。每批独立，单批失败只影响自己。
   const batches: ShortSummaryInput[][] = [];
-  for (let start = 0; start < misses.length; start += SHORT_BATCH_SIZE) {
-    batches.push(misses.slice(start, start + SHORT_BATCH_SIZE));
+  for (let start = 0; start < targets.length; start += SHORT_BATCH_SIZE) {
+    batches.push(targets.slice(start, start + SHORT_BATCH_SIZE));
   }
 
   const writes: CacheWrite[] = [];
   const finished = await Promise.all(
     batches.map(async (batch) => {
       try {
+        const call = resolveLlmOptions(options);
+        if (call === null) return { batch, out: null };
         const prompt = buildShortPrompt(batch);
         const out =
           choice.kind === 'user'
             ? await generateObjectSafe(shortSchema, prompt, choice.config)
-            : await generateObjectSafe(shortSchema, prompt);
+            : hasBudgetArgs(call)
+              ? await generateObjectSafe(shortSchema, prompt, undefined, call)
+              : await generateObjectSafe(shortSchema, prompt);
         return { batch, out };
       } catch {
         return { batch, out: null };
@@ -570,6 +622,7 @@ function buildLongPrompt(items: ShortSummaryInput[]): string {
 export async function loadRepoLongSummaries(
   items: ShortSummaryInput[],
   choice: LlmChoice = { kind: 'operator' },
+  options: SummaryCallOptions = {},
 ): Promise<Map<string, RepoLongSummary>> {
   const result = new Map<string, RepoLongSummary>();
   if (items.length === 0) return result;
@@ -620,20 +673,30 @@ export async function loadRepoLongSummaries(
   // 没配 Key 的互动路径 / 全局关闭：只读缓存，不调模型、不写缓存。
   if (choice.kind === 'none' || env.REPO_SUMMARY_MODE === 'off') return result;
 
+  const targets =
+    options.maxLlmItems === undefined
+      ? misses
+      : misses.slice(0, Math.max(0, options.maxLlmItems));
+  if (targets.length === 0) return result;
+
   const batches: ShortSummaryInput[][] = [];
-  for (let start = 0; start < misses.length; start += LONG_BATCH_SIZE) {
-    batches.push(misses.slice(start, start + LONG_BATCH_SIZE));
+  for (let start = 0; start < targets.length; start += LONG_BATCH_SIZE) {
+    batches.push(targets.slice(start, start + LONG_BATCH_SIZE));
   }
 
   const writes: CacheWrite[] = [];
   const finished = await Promise.all(
     batches.map(async (batch) => {
       try {
+        const call = resolveLlmOptions(options);
+        if (call === null) return { batch, out: null };
         const prompt = buildLongPrompt(batch);
         const out =
           choice.kind === 'user'
             ? await generateObjectSafe(longSchema, prompt, choice.config)
-            : await generateObjectSafe(longSchema, prompt);
+            : hasBudgetArgs(call)
+              ? await generateObjectSafe(longSchema, prompt, undefined, call)
+              : await generateObjectSafe(longSchema, prompt);
         return { batch, out };
       } catch {
         return { batch, out: null };

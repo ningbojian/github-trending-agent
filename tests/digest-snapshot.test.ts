@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /**
  * 每日快照：db / llm / repo-summary 全部打桩，绝不触网。
@@ -10,6 +10,9 @@ const dbState = vi.hoisted(() => ({
   executeRows: [] as unknown[],
   executeCalls: 0,
   executeError: null as Error | null,
+  updateCalls: [] as Array<{ value: unknown; expiresAt: Date }>,
+  takeoverRows: [] as Array<{ key: string }>,
+  lockInsertRows: [] as Array<{ key: string }>,
 }));
 
 vi.mock('../src/db/client', () => ({
@@ -30,8 +33,21 @@ vi.mock('../src/db/client', () => ({
               values,
             ];
           },
+          onConflictDoNothing: () => ({
+            returning: async () => [...dbState.lockInsertRows],
+          }),
         };
       },
+    }),
+    update: () => ({
+      set: (values: { value: unknown; expiresAt: Date }) => ({
+        where: () => ({
+          returning: async () => {
+            dbState.updateCalls.push(values);
+            return [...dbState.takeoverRows];
+          },
+        }),
+      }),
     }),
     execute: async () => {
       dbState.executeCalls += 1;
@@ -62,6 +78,7 @@ const summaryState = vi.hoisted(() => ({
   /** 首次调用抛错、之后恢复（模拟瞬时失败，用于验证重试）。 */
   failFirstCallFor: new Set<string>(),
   calls: [] as string[][],
+  options: [] as Array<Record<string, unknown> | undefined>,
 }));
 
 const shortState = vi.hoisted(() => ({
@@ -69,6 +86,7 @@ const shortState = vi.hoisted(() => ({
   /** 首次调用故意遗漏、之后恢复（模拟模型漏条目，用于验证重试）。 */
   missFirstCallFor: new Set<string>(),
   calls: [] as string[][],
+  options: [] as Array<Record<string, unknown> | undefined>,
 }));
 
 const longState = vi.hoisted(() => ({
@@ -78,11 +96,17 @@ const longState = vi.hoisted(() => ({
   /** 整批抛错：快照必须降级到 28 字 summary，而不是构建失败。 */
   fail: false,
   calls: [] as string[][],
+  options: [] as Array<Record<string, unknown> | undefined>,
 }));
 
 vi.mock('../src/agent/repo-summary', () => ({
-  loadRepoSummaries: async (items: Array<{ fullName: string }>) => {
+  loadRepoSummaries: async (
+    items: Array<{ fullName: string }>,
+    _choice?: unknown,
+    options?: Record<string, unknown>,
+  ) => {
     summaryState.calls.push(items.map((item) => item.fullName));
+    summaryState.options.push(options);
     if (items.some((item) => summaryState.failFor.has(item.fullName))) {
       throw new Error('summary batch failed');
     }
@@ -102,8 +126,13 @@ vi.mock('../src/agent/repo-summary', () => ({
     }
     return out;
   },
-  loadRepoShortSummaries: async (items: Array<{ fullName: string; zh: string }>) => {
+  loadRepoShortSummaries: async (
+    items: Array<{ fullName: string; zh: string }>,
+    _choice?: unknown,
+    options?: Record<string, unknown>,
+  ) => {
     shortState.calls.push(items.map((item) => item.fullName));
+    shortState.options.push(options);
     const out = new Map<string, string>();
     for (const item of items) {
       if (shortState.missFirstCallFor.has(item.fullName)) {
@@ -115,8 +144,13 @@ vi.mock('../src/agent/repo-summary', () => ({
     }
     return out;
   },
-  loadRepoLongSummaries: async (items: Array<{ fullName: string }>) => {
+  loadRepoLongSummaries: async (
+    items: Array<{ fullName: string }>,
+    _choice?: unknown,
+    options?: Record<string, unknown>,
+  ) => {
     longState.calls.push(items.map((item) => item.fullName));
+    longState.options.push(options);
     if (longState.fail) throw new Error('long batch failed');
     const out = new Map<string, { long: string; fit: string }>();
     for (const item of items) {
@@ -134,8 +168,11 @@ vi.mock('../src/agent/repo-summary', () => ({
 import {
   composeCandidatesSql,
   getDailySnapshot,
+  readDailySnapshotCache,
+  readSnapshotCacheForDisplay,
   selectEntriesForPreferences,
   selectSnapshotPool,
+  tryClaimBuild,
   type DigestSnapshotItem,
 } from '../src/agent/digest-snapshot';
 import { PgDialect } from 'drizzle-orm/pg-core';
@@ -181,6 +218,9 @@ beforeEach(() => {
   dbState.executeRows = [];
   dbState.executeCalls = 0;
   dbState.executeError = null;
+  dbState.updateCalls = [];
+  dbState.takeoverRows = [];
+  dbState.lockInsertRows = [];
   llmState.abstract = '今天的榜单集中在 AI 工具与开发效率上。';
   llmState.fail = false;
   llmState.prompts = [];
@@ -188,13 +228,16 @@ beforeEach(() => {
   summaryState.failFor = new Set();
   summaryState.failFirstCallFor = new Set();
   summaryState.calls = [];
+  summaryState.options = [];
   shortState.shorts = new Map();
   shortState.missFirstCallFor = new Set();
   shortState.calls = [];
+  shortState.options = [];
   longState.longs = new Map();
   longState.missFirstCallFor = new Set();
   longState.fail = false;
   longState.calls = [];
+  longState.options = [];
 });
 
 describe('getDailySnapshot', () => {
@@ -519,6 +562,112 @@ describe('getDailySnapshot', () => {
 
     const snapshot = await getDailySnapshot(NOW);
     expect(Array.from(snapshot?.abstract ?? '')).toHaveLength(320);
+  });
+
+  it('把构建预算、单次调用预算、共享熔断器与条目上限传给模型层', async () => {
+    dbState.executeRows = [row('a/one')];
+    summaryState.summaries.set('a/one', '中文简介。');
+    shortState.shorts.set('a/one', '短句');
+    longState.longs.set('a/one', { long: '长简介', fit: '适合谁' });
+
+    await getDailySnapshot(NOW);
+
+    expect(summaryState.options[0]).toEqual(
+      expect.objectContaining({
+        deadlineMs: expect.any(Number),
+        callBudgetMs: 40_000,
+        circuit: expect.objectContaining({ open: false }),
+      }),
+    );
+    expect(shortState.options[0]).toEqual(
+      expect.objectContaining({ maxLlmItems: 30 }),
+    );
+    expect(longState.options[0]).toEqual(
+      expect.objectContaining({ maxLlmItems: 24 }),
+    );
+    // 短句/长简介/概览共享同一个熔断器实例。
+    expect(shortState.options[0]?.circuit).toBe(
+      longState.options[0]?.circuit,
+    );
+  });
+
+  it('首轮短句/长简介全部落空且缺口很大时不重试（避免放大故障）', async () => {
+    dbState.executeRows = Array.from({ length: 12 }, (_, index) =>
+      row(`a/repo-${index}`),
+    );
+    for (let index = 0; index < 12; index += 1) {
+      summaryState.summaries.set(`a/repo-${index}`, '中文简介。');
+    }
+
+    const snapshot = await getDailySnapshot(NOW);
+    expect(snapshot?.items).toHaveLength(12);
+    expect(summaryState.calls).toHaveLength(1);
+    expect(shortState.calls).toHaveLength(1);
+    expect(longState.calls).toHaveLength(1);
+  });
+});
+
+describe('快照读取与重建锁', () => {
+  const original = process.env.SNAPSHOT_BUILD_LOCK_TEST;
+
+  afterEach(() => {
+    if (original === undefined) delete process.env.SNAPSHOT_BUILD_LOCK_TEST;
+    else process.env.SNAPSHOT_BUILD_LOCK_TEST = original;
+  });
+
+  it('过期快照允许用于展示读取，但不算今日有效快照', async () => {
+    dbState.cacheRows = [
+      {
+        key: 'digest-snapshot:2026-10-25',
+        value: {
+          date: '2026-10-25',
+          dataDate: '2026-10-25',
+          abstract: null,
+          items: [item('old/repo')],
+        },
+        expiresAt: new Date(Date.now() - 1000),
+      },
+    ];
+
+    expect(await readDailySnapshotCache(NOW)).toBeNull();
+    const display = await readSnapshotCacheForDisplay('2026-10-25');
+    expect(display?.items.map((entry) => entry.fullName)).toEqual(['old/repo']);
+    expect(await readSnapshotCacheForDisplay('2026-10-24')).toBeNull();
+  });
+
+  it('锁已过期：原子接管并成功抢到锁', async () => {
+    process.env.SNAPSHOT_BUILD_LOCK_TEST = '1';
+    dbState.takeoverRows = [{ key: 'snapshot-build:v1:2026-10-25' }];
+
+    const claimed = await tryClaimBuild('2026-10-25', NOW);
+
+    expect(claimed).toBe(true);
+    expect(dbState.updateCalls).toHaveLength(1);
+    expect(dbState.updateCalls[0]?.expiresAt.getTime()).toBe(
+      NOW.getTime() + 5 * 60 * 1000,
+    );
+    expect(dbState.insertCalls).toHaveLength(0);
+  });
+
+  it('锁未过期：接管不到、插入也冲突 → 抢锁失败', async () => {
+    process.env.SNAPSHOT_BUILD_LOCK_TEST = '1';
+    dbState.takeoverRows = [];
+    dbState.lockInsertRows = [];
+
+    const claimed = await tryClaimBuild('2026-10-25', NOW);
+
+    expect(claimed).toBe(false);
+    expect(dbState.updateCalls).toHaveLength(1);
+    expect(dbState.insertCalls).toHaveLength(1);
+    expect(dbState.insertCalls[0]?.key).toBe('snapshot-build:v1:2026-10-25');
+  });
+
+  it('没有锁行：插入成功即抢到锁', async () => {
+    process.env.SNAPSHOT_BUILD_LOCK_TEST = '1';
+    dbState.takeoverRows = [];
+    dbState.lockInsertRows = [{ key: 'snapshot-build:v1:2026-10-25' }];
+
+    expect(await tryClaimBuild('2026-10-25', NOW)).toBe(true);
   });
 });
 

@@ -170,4 +170,38 @@ describe('套餐链回退', () => {
       expect.objectContaining({ message: expect.stringContaining('没有可用的模型套餐') }),
     );
   });
+
+  it('deadlineMs 到点后不再换下一个套餐', async () => {
+    mocks.env.LLM_PROFILE = 'zhipu-flash,deepseek-chat';
+    await refreshChain();
+    mocks.generateObject.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      throw new Error('timeout');
+    });
+
+    const result = await generateObjectSafe(schema, 'p', undefined, {
+      deadlineMs: Date.now() + 10,
+    });
+
+    expect(result).toBeNull();
+    expect(mocks.generateObject).toHaveBeenCalledTimes(1);
+  });
+
+  it('共享熔断器打开后不再调用模型', async () => {
+    mocks.env.LLM_PROFILE = 'zhipu-flash,deepseek-chat';
+    await refreshChain();
+    mocks.generateObject.mockRejectedValue(new Error('down'));
+    const circuit = { open: false };
+
+    await expect(
+      generateObjectSafe(schema, 'p', undefined, { circuit }),
+    ).resolves.toBeNull();
+    expect(circuit.open).toBe(true);
+    mocks.generateObject.mockClear();
+
+    await expect(
+      generateObjectSafe(schema, 'p', undefined, { circuit }),
+    ).resolves.toBeNull();
+    expect(mocks.generateObject).not.toHaveBeenCalled();
+  });
 });

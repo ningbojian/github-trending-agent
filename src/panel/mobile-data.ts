@@ -2,7 +2,11 @@ import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { env } from '../config.js';
 import { favorites, kvCache, repos, sourceItems } from '../db/schema.js';
-import { readDailySnapshotCache, type DigestSnapshotItem } from '../agent/digest-snapshot.js';
+import {
+  readDailySnapshotCache,
+  readSnapshotCacheForDisplay,
+  type DigestSnapshotItem,
+} from '../agent/digest-snapshot.js';
 import { listTracked } from '../agent/tracking-service.js';
 import { readSubscription } from '../agent/subscription-store.js';
 import { normalizePreferences } from '../agent/preferences.js';
@@ -81,13 +85,22 @@ function mapSnapshot(items: DigestSnapshotItem[]): MobileRepo[] {
  *
  * 快照在北京时间 08:30 之后才有。零点到 08:30 之间「今天」还是空的——
  * 这时候往下找最近一期（最多 3 天）并标注日期，比给用户一个空白页诚实。
+ * 往期那一期允许读已过期的快照行：当天重建失败时，昨天的榜单仍应能看。
  */
 export async function mobileTrending(now: Date = new Date()): Promise<MobileTrending> {
   try {
     const today = shanghaiToday(now);
-    for (let back = 0; back < 3; back += 1) {
-      const at = back === 0 ? now : new Date(now.getTime() - back * 24 * 60 * 60 * 1000);
-      const snapshot = await readDailySnapshotCache(at);
+    const current = await readDailySnapshotCache(now);
+    if (current && current.items.length > 0) {
+      return {
+        items: mapSnapshot(current.items),
+        date: current.date,
+        fresh: current.date === today,
+      };
+    }
+    for (let back = 1; back < 3; back += 1) {
+      const at = new Date(now.getTime() - back * 24 * 60 * 60 * 1000);
+      const snapshot = await readSnapshotCacheForDisplay(shanghaiToday(at));
       if (!snapshot || snapshot.items.length === 0) continue;
       return {
         items: mapSnapshot(snapshot.items),

@@ -855,3 +855,88 @@ describe('loadRepoLongSummaries — 两句推荐缓存', () => {
     expect(prompt).toContain('cli, rust');
   });
 });
+
+describe('构建预算 — 快照重建不因模型慢失败拖死', () => {
+  it('deadlineMs 已过：不调用模型，摘要降级为英文截断', async () => {
+    llmMock.generateObjectSafe.mockResolvedValue({
+      summaries: [{ fullName: 'a/one', zh: '不该被用到' }],
+    });
+
+    const map = await loadRepoSummaries(
+      [{ fullName: 'a/one', description: 'English desc' }],
+      { kind: 'operator' },
+      { deadlineMs: Date.now() - 1 },
+    );
+
+    expect(llmMock.generateObjectSafe).not.toHaveBeenCalled();
+    expect(map.get('a/one')).toBe('English desc');
+  });
+
+  it('熔断器已打开：短句/长简介直接跳过模型', async () => {
+    const circuit = { open: true };
+    const shorts = await loadRepoShortSummaries(
+      [{ fullName: 'a/one', zh: '中文简介' }],
+      { kind: 'operator' },
+      { circuit },
+    );
+    const longs = await loadRepoLongSummaries(
+      [{ fullName: 'a/one', zh: '中文简介' }],
+      { kind: 'operator' },
+      { circuit },
+    );
+
+    expect(shorts.size).toBe(0);
+    expect(longs.size).toBe(0);
+    expect(llmMock.generateObjectSafe).not.toHaveBeenCalled();
+  });
+
+  it('把 deadline / circuit 折算后传给 generateObjectSafe', async () => {
+    llmMock.generateObjectSafe.mockResolvedValue({ summaries: [] });
+    const circuit = { open: false };
+    const before = Date.now();
+
+    await loadRepoSummaries(
+      [{ fullName: 'a/one', description: 'English desc' }],
+      { kind: 'operator' },
+      { deadlineMs: before + 90_000, callBudgetMs: 5_000, circuit },
+    );
+
+    const call = llmMock.generateObjectSafe.mock.calls[0];
+    const options = call?.[3] as { deadlineMs?: number; circuit?: unknown } | undefined;
+    expect(options?.circuit).toBe(circuit);
+    expect(options?.deadlineMs).toBeGreaterThanOrEqual(before + 4_000);
+    expect(options?.deadlineMs).toBeLessThanOrEqual(Date.now() + 5_000);
+  });
+
+  it('maxLlmItems 只限制缺失条目的模型调用，缓存命中不受限', async () => {
+    dbMock.selectRows.push({
+      key: 'repo-short:v3:a/hit',
+      value: { short: '命中短句', src: '中文简介一|desc hit' },
+      expiresAt: new Date(Date.now() + LONG_TTL_MS),
+    });
+    llmMock.generateObjectSafe.mockImplementation(async (_schema, prompt: string) => ({
+      summaries: [...prompt.matchAll(/- (a\/miss\d+)：/g)].map((m) => ({
+        fullName: m[1]!,
+        short: '模型短句',
+      })),
+    }));
+
+    const map = await loadRepoShortSummaries(
+      [
+        { fullName: 'a/hit', zh: '中文简介一', description: 'desc hit' },
+        { fullName: 'a/miss1', zh: '中文简介二', description: 'desc 1' },
+        { fullName: 'a/miss2', zh: '中文简介三', description: 'desc 2' },
+        { fullName: 'a/miss3', zh: '中文简介四', description: 'desc 3' },
+      ],
+      { kind: 'operator' },
+      { maxLlmItems: 2 },
+    );
+
+    expect(map.get('a/hit')).toBe('命中短句');
+    expect(map.get('a/miss1')).toBe('模型短句');
+    expect(map.get('a/miss2')).toBe('模型短句');
+    expect(map.has('a/miss3')).toBe(false);
+    const prompt = String(llmMock.generateObjectSafe.mock.calls[0]?.[1]);
+    expect(prompt).not.toContain('a/miss3');
+  });
+});

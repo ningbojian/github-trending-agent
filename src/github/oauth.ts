@@ -10,8 +10,9 @@ import type { InboundMessage } from '../shared/wecom-types.js';
  * GitHub OAuth 绑定：
  * - buildAuthorizeUrl：拼授权链接（scope 固定 public_repo，最小权限）；
  *   state 用一次性随机 nonce（防绑定 CSRF），nonce → wecomUserid 映射存 kv_cache
- * - exchangeCode：code → access_token → 拉取用户 login
- * - encryptSecret/decryptSecret：AES-256-GCM 加密用户 token 后入库
+ * - exchangeCode：code → access/refresh_token + expires_in → 拉取用户 login
+ * - token 存储/续期见 src/github/token.ts（AES-256-GCM 加密 v2 JSON 信封，
+ *   含 refresh token 与过期时间，到期前自动续期）
  *   （独立实现，不复用 WeCom 的 WXBizMsgCrypt——其格式与企业微信协议绑定）
  * - bindHandler：「绑定」消息 → 回复授权链接
  */
@@ -79,6 +80,9 @@ export async function buildAuthorizeUrl(
 
 interface TokenResponse {
   access_token?: string;
+  refresh_token?: string;
+  expires_in?: number;
+  refresh_token_expires_in?: number;
   error?: string;
   error_description?: string;
 }
@@ -87,13 +91,31 @@ interface GithubUser {
   login?: string;
 }
 
+export interface GithubTokens {
+  login: string;
+  /** 兼容旧调用方的 access token 别名（与 accessToken 同值）。 */
+  token: string;
+  accessToken: string;
+  refreshToken: string | null;
+  /** epoch 毫秒；响应未给 expires_in 时为 null。 */
+  expiresAt: number | null;
+  refreshTokenExpiresAt: number | null;
+}
+
+function epochFromSeconds(value: unknown): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return null;
+  }
+  const expiresAt = Date.now() + value * 1000;
+  return Number.isFinite(expiresAt) ? expiresAt : null;
+}
+
 /**
- * 用授权 code 换取 access_token，并拉取用户 login。
+ * 用授权 code 换取 access_token（及开启 Token expiration 后的 refresh token），
+ * 并拉取用户 login。
  * HTTP 非 2xx、响应缺 access_token、拉 user 失败均抛错（由调用方兜住转错误页）。
  */
-export async function exchangeCode(
-  code: string,
-): Promise<{ login: string; token: string }> {
+export async function exchangeCode(code: string): Promise<GithubTokens> {
   const res = await fetch('https://github.com/login/oauth/access_token', {
     method: 'POST',
     headers: {
@@ -131,7 +153,18 @@ export async function exchangeCode(
   if (!user.login) {
     throw new Error('github user fetch: missing login');
   }
-  return { login: user.login, token };
+  const refreshToken =
+    typeof body.refresh_token === 'string' && body.refresh_token !== ''
+      ? body.refresh_token
+      : null;
+  return {
+    login: user.login,
+    token,
+    accessToken: token,
+    refreshToken,
+    expiresAt: epochFromSeconds(body.expires_in),
+    refreshTokenExpiresAt: epochFromSeconds(body.refresh_token_expires_in),
+  };
 }
 
 // ---------------------------------------------------------------------------

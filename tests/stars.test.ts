@@ -1357,8 +1357,7 @@ describe('出站兜底日志（零日志盲区补齐）', () => {
       AUTH_EXPIRED_REPLY,
     );
     expect(console.warn).toHaveBeenCalledWith(
-      'favorite token decrypt failed:',
-      expect.any(Error),
+      expect.stringContaining('[github-token] decrypt failed:'),
     );
   });
 
@@ -1374,8 +1373,7 @@ describe('出站兜底日志（零日志盲区补齐）', () => {
       AUTH_EXPIRED_REPLY,
     );
     expect(console.warn).toHaveBeenCalledWith(
-      'github token decrypt failed:',
-      expect.any(Error),
+      expect.stringContaining('[github-token] decrypt failed:'),
     );
   });
 });

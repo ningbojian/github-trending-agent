@@ -34,11 +34,12 @@ vi.mock('../src/db/client', () => ({
   }),
 }));
 
-vi.mock('../src/github/oauth', () => ({
+vi.mock('../src/crypto/secret', () => ({
   decryptSecret: (enc: string) => {
     if (enc === 'corrupt') throw new Error('bad ciphertext');
     return 'gho_test_token';
   },
+  encryptSecret: (plain: string) => `enc:${plain}`,
 }));
 
 import {

@@ -241,6 +241,8 @@ curl -i https://<domain>/api/oauth-github
 2. 创建后记录 **Client ID**、生成 **Client secret** → 存入 Vercel `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`。
 3. Vercel `GITHUB_OAUTH_REDIRECT_URI` = `https://<domain>/api/oauth-github`（与第 1 条完全相同）。
 4. 授权 scope 由代码固定为 `public_repo`（最小权限，star 仓库够用），后台无需另配。
+5. **Token expiration（可选，但推荐开启）**：GitHub OAuth App 若开启 Token expiration，授权响应会同时下发 `refresh_token`（access token 约 8 小时、refresh token 轮换）。Pulse 会把它加密存成 v2 JSON 信封（`{v:2, accessToken, refreshToken, expiresAt, refreshTokenExpiresAt}`），在 access token 到期前 5 分钟用 `refresh_token` 自动续期并条件写回；关闭时响应没有刷新凭据/过期时间，仍按长期 token 使用。升级前的裸 token 密文按 legacy 兼容，8 小时过期或 401 后仍需用户重新发「绑定」。
+6. **回调幂等**：同一 `state` 回调首次用条件 UPDATE 原子抢占为 `processing`，成功后写 30 分钟完成标记；重复点击同一回调链接会直接回成功页，并发回调轮询完成标记（超时 409），不会重复 exchange；exchange 失败、找不到订阅者或写库失败会释放抢占（保留原 state 有效期），错误日志只记 message，不打印 code/token/state。
 
 **验证**
 
@@ -285,8 +287,8 @@ curl -i https://<domain>/api/oauth-github
 
 - **生成**：一串足够长的随机值，例如 `openssl rand -hex 32`（或任意长随机字符串）。
 - **配置位置：只配 Vercel**（Production）。`daily.yml` 对它填占位字面量，**永远不要**把它设为 Actions secret。
-- **作用**：`sha256(TOKEN_ENCRYPT_KEY)` 派生 AES-256-GCM 密钥，加密入库的用户 GitHub token（`subscribers.github_token_enc`）。
-- **轮换代价**：更换该值后，已入库密文全部解不开——用户「收藏 N」会收到 `授权已过期，请重新发'绑定'`，**需要所有用户重新发「绑定」完成 OAuth 重新授权**。没有别的数据会丢。
+- **作用**：`sha256(TOKEN_ENCRYPT_KEY)` 派生 AES-256-GCM 密钥，加密入库的用户 GitHub token（`subscribers.github_token_enc`，新绑定为 v2 JSON 信封密文，含 access/refresh token 与过期时间）。
+- **轮换代价**：更换该值后，已入库密文全部解不开——用户「收藏 N」会收到 `授权已过期，请重新发'绑定'`，**需要所有用户重新发「绑定」完成 OAuth 重新授权**（v2 信封中的 refresh token 也一并失效）。没有别的数据会丢。
 - **验证**：完成一次绑定（联调第 ③ 项）后查库：
   `select github_login, left(github_token_enc, 12) from subscribers;`
   —— `github_login` 为 GitHub 用户名，`github_token_enc` 是 base64 密文片段；**绝不应**出现 `gho_`/`ghp_` 开头的明文 token。
@@ -323,6 +325,8 @@ curl -i https://<domain>/api/oauth-github
   2. 浏览器成功页含 `已绑定 GitHub 账号：` 与真实 login；授权页不报 redirect_uri 错误。
   3. Neon：`subscribers.github_login` = login，`github_token_enc` 为密文（见第 6 步验证 SQL）。
   4. 回微信发「我的收藏」→ 不再出现 `先发'绑定'授权 GitHub` 引导（空态文案则正常）。
+  5. 再次点击/刷新同一回调链接：仍显示 `GitHub 绑定成功`（30 分钟完成标记内不重复 exchange、不重复写 `subscribers`）；过 30 分钟后再点才提示链接失效。
+  6. 开启 Token expiration 后等待 access token 临近过期（或缩短有效期观察日志）：首次收藏/我的收藏会触发 `refresh_token` 续期，Neon 中 `github_token_enc` 更新为新密文；无需用户重新绑定。若刷新失败但 access token 尚未过期，本次操作仍成功。
 
 ### ④ 「收藏 1」→ GitHub 出现 star
 

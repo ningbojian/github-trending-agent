@@ -2,7 +2,7 @@ import { eq, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { kvCache } from '../db/schema.js';
 import { normalizeRepoName } from '../shared/repo-name.js';
-import { decryptSecret } from './oauth.js';
+import { resolveGithubToken } from './token.js';
 
 /**
  * 网页端 star 名单（只读）。
@@ -152,16 +152,13 @@ export async function loadStarredNames(
     return { names: cached.names, cached: true };
   }
 
-  let token: string;
-  try {
-    token = decryptSecret(tokenEnc);
-  } catch (err) {
-    // 密文损坏 / 密钥轮换：旧的 star 名单仍然有效（只用来「不推」），照用。
-    console.warn('[starred-names] decrypt failed:', err instanceof Error ? err.message : err);
+  const auth = await resolveGithubToken(userid, tokenEnc, login, now.getTime());
+  if (auth.kind !== 'ok') {
+    // 密文损坏 / 密钥轮换 / 续期失败且已过期：旧的 star 名单仍有效（只用来「不推」）。
     return cached === null ? null : { names: cached.names, cached: true };
   }
 
-  const fetched = await fetchStarredNames(token, login);
+  const fetched = await fetchStarredNames(auth.token, auth.login ?? login);
   if (fetched === null) {
     return cached === null ? null : { names: cached.names, cached: true };
   }

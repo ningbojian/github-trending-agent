@@ -22,58 +22,140 @@ const ENV = vi.hoisted(() => ({
 vi.mock('../src/config', () => ({ env: ENV }));
 
 /**
- * db mock（供回调端点更新 subscribers 行 + OAuth state 的 kv_cache 读写删）。
- * 桩沿用 digest.test.ts 的宽松风格：只记录调用，不拟合 drizzle 内部类型。
- * delete().where() 会把 kvSelectRows 首行弹出（模拟 state 行被一次性消费）。
+ * db mock（供回调端点读写 kv_cache 原子状态 + 更新 subscribers 行）。
+ * 桩沿用 digest.test.ts 的宽松风格：只模拟本端点用到的 SQL 语义，
+ * 不拟合 drizzle 内部类型。
  */
 const dbState = vi.hoisted(() => ({
+  /** kv_cache 当前行（原子抢占/释放/完成标记都读写这张表）。 */
+  kvRows: new Map<string, { key: string; value: unknown; expiresAt: Date }>(),
+  /** 非 kv_cache 的 select 结果（router ensureSubscriber 占位用）。 */
   kvSelectRows: [] as Array<{ key: string; value: unknown; expiresAt: Date }>,
   kvSelectCalls: [] as unknown[],
   kvInsertCalls: [] as Array<{ key: string; value: unknown; expiresAt: Date }>,
   kvDeleteCalls: [] as unknown[],
+  kvUpdateCalls: [] as Array<{
+    values: Record<string, unknown>;
+    condition: unknown;
+    matched: boolean;
+  }>,
   updateCalls: [] as Array<{
     values: Record<string, unknown>;
     condition: unknown;
   }>,
   updateRows: [] as Array<{ id: number }>,
+  failSubscriberUpdate: false,
 }));
 
-vi.mock('../src/db/client', () => ({
-  db: () => ({
-    select: () => ({
-      from: () => ({
-        where: (condition: unknown) => {
-          dbState.kvSelectCalls.push(condition);
-          return Promise.resolve([...dbState.kvSelectRows]);
-        },
-      }),
-    }),
-    insert: () => ({
-      values: (values: { key: string; value: unknown; expiresAt: Date }) => {
-        dbState.kvInsertCalls.push(values);
-        return Promise.resolve();
-      },
-    }),
-    delete: () => ({
-      where: (condition: unknown) => {
-        dbState.kvDeleteCalls.push(condition);
-        // 一次性消费：真实库中 DELETE 已删除该 key 行，mock 同步弹出首行。
-        dbState.kvSelectRows.shift();
-        return Promise.resolve();
-      },
-    }),
-    update: () => ({
-      set: (values: Record<string, unknown>) => ({
-        where: (condition: unknown) => ({
-          returning: async () => {
-            dbState.updateCalls.push({ values, condition });
-            return dbState.updateRows;
+vi.mock('../src/db/client', async () => {
+  const { getTableName } = await import('drizzle-orm');
+  const { PgDialect } = await import('drizzle-orm/pg-core');
+  const dialect = new PgDialect();
+  const tableName = (table: unknown): string => {
+    try {
+      return getTableName(table as never);
+    } catch {
+      return '';
+    }
+  };
+  const clone = <T,>(value: T): T =>
+    value === undefined ? value : (structuredClone(value) as T);
+
+  return {
+    db: () => ({
+      select: () => ({
+        from: (table: unknown) => ({
+          where: (condition: unknown) => {
+            dbState.kvSelectCalls.push(condition);
+            if (tableName(table) === 'kv_cache') {
+              return Promise.resolve(
+                [...dbState.kvRows.values()].map((row) => ({
+                  ...row,
+                  value: clone(row.value),
+                })),
+              );
+            }
+            return Promise.resolve([...dbState.kvSelectRows]);
           },
         }),
       }),
+      insert: (table: unknown) => ({
+        values: (values: { key: string; value: unknown; expiresAt: Date }) => {
+          dbState.kvInsertCalls.push(values);
+          if (tableName(table) === 'kv_cache') {
+            dbState.kvRows.set(values.key, {
+              key: values.key,
+              value: clone(values.value),
+              expiresAt: values.expiresAt,
+            });
+          }
+          return Promise.resolve();
+        },
+      }),
+      delete: () => ({
+        where: (condition: unknown) => {
+          dbState.kvDeleteCalls.push(condition);
+          return Promise.resolve();
+        },
+      }),
+      update: () => ({
+        set: (values: Record<string, unknown>) => ({
+          where: (condition: unknown) => ({
+            returning: async () => {
+              // subscribers 更新（绑定写入）：记录并返回预置 updateRows。
+              if ('githubTokenEnc' in values) {
+                dbState.updateCalls.push({ values, condition });
+                if (dbState.failSubscriberUpdate) {
+                  throw new Error('db down');
+                }
+                return dbState.updateRows;
+              }
+              // kv_cache 条件更新：claim / release / completion marker。
+              const compiled = dialect.sqlToQuery(condition as SQL);
+              const stateKey = compiled.params.find(
+                (p): p is string =>
+                  typeof p === 'string' && p.startsWith('oauth_state_'),
+              );
+              const target =
+                stateKey === undefined ? undefined : dbState.kvRows.get(stateKey);
+              const nextValue = values.value as
+                | { status?: unknown }
+                | undefined;
+              const isClaim =
+                /status.*is null/i.test(compiled.sql) ||
+                (compiled.sql.includes('is null') &&
+                  compiled.sql.includes('status'));
+              const isMarker = nextValue?.status === 'completed';
+              const currentStatus = (
+                target?.value as { status?: unknown } | null | undefined
+              )?.status;
+              let matched = false;
+              if (target !== undefined) {
+                if (isClaim) {
+                  matched =
+                    currentStatus == null &&
+                    target.expiresAt.getTime() > Date.now();
+                } else if (isMarker) {
+                  matched = true;
+                } else {
+                  matched = currentStatus === 'processing';
+                }
+              }
+              if (matched) {
+                target!.value = clone(values.value);
+                if (values.expiresAt instanceof Date) {
+                  target!.expiresAt = values.expiresAt;
+                }
+              }
+              dbState.kvUpdateCalls.push({ values, condition, matched });
+              return matched ? [{ key: target!.key }] : [];
+            },
+          }),
+        }),
+      }),
     }),
-  }),
-}));
+  };
+});
 
 const apiMock = vi.hoisted(() => ({
   sendWeComText: vi.fn(),
@@ -135,18 +217,27 @@ function stubFetch(steps: FetchStep[]): ReturnType<typeof vi.fn> {
   return fetchMock;
 }
 
-/** 成功的 GitHub 换 token + 拉 user 两连击。 */
+/** 成功的 GitHub 换 token（含 refresh token 与过期秒数）+ 拉 user 两连击。 */
 const SUCCESS_STEPS: FetchStep[] = [
   {
     ok: true,
     status: 200,
-    json: { access_token: 'gho_secret_token', token_type: 'bearer', scope: 'public_repo' },
+    json: {
+      access_token: 'gho_secret_token',
+      refresh_token: 'ghr_secret_refresh',
+      expires_in: 28800,
+      refresh_token_expires_in: 15897600,
+      token_type: 'bearer',
+      scope: 'public_repo',
+    },
   },
   { ok: true, status: 200, json: { login: 'alice-gh' } },
 ];
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 // ---------------------------------------------------------------------------
@@ -194,12 +285,25 @@ describe('buildAuthorizeUrl', () => {
 // exchangeCode
 // ---------------------------------------------------------------------------
 describe('exchangeCode', () => {
-  it('成功：POST 换 token 后拉取用户 login，返回 { login, token }', async () => {
+  it('成功：POST 换 token 后拉取用户 login，返回 access/refresh token 与 epoch 毫秒过期时间', async () => {
     const fetchMock = stubFetch(SUCCESS_STEPS);
+    const before = Date.now();
 
     const result = await exchangeCode('oauth-code');
 
-    expect(result).toEqual({ login: 'alice-gh', token: 'gho_secret_token' });
+    const after = Date.now();
+    expect(result.login).toBe('alice-gh');
+    expect(result.token).toBe('gho_secret_token');
+    expect(result.accessToken).toBe('gho_secret_token');
+    expect(result.refreshToken).toBe('ghr_secret_refresh');
+    expect(result.expiresAt).toBeGreaterThanOrEqual(before + 28800 * 1000);
+    expect(result.expiresAt).toBeLessThanOrEqual(after + 28800 * 1000);
+    expect(result.refreshTokenExpiresAt).toBeGreaterThanOrEqual(
+      before + 15897600 * 1000,
+    );
+    expect(result.refreshTokenExpiresAt).toBeLessThanOrEqual(
+      after + 15897600 * 1000,
+    );
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
     const [tokenUrl, tokenInit] = fetchMock.mock.calls[0] as [string, RequestInit];
@@ -298,13 +402,17 @@ const searchHandlerMock = vi.fn();
 beforeEach(() => {
   vi.clearAllMocks();
   allowAllQuota();
+  dbState.kvRows.clear();
   dbState.kvSelectRows.length = 0;
   dbState.kvSelectCalls.length = 0;
   dbState.kvInsertCalls.length = 0;
   dbState.kvDeleteCalls.length = 0;
+  dbState.kvUpdateCalls.length = 0;
   dbState.updateCalls.length = 0;
   dbState.updateRows.length = 0;
+  dbState.failSubscriberUpdate = false;
   apiMock.sendWeComText.mockResolvedValue(undefined);
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
   // 仅替换 search 兜底，保留 router 模块作用域注册的真实 bindHandler。
   registerHandlers({ search: searchHandlerMock });
 });
@@ -407,11 +515,19 @@ function compileCondition(condition: unknown): { sql: string; params: unknown[] 
 function seedStateRow(
   nonce: string,
   wecomUserid: string,
-  options: { expired?: boolean } = {},
+  options: {
+    expired?: boolean;
+    status?: 'processing' | 'completed';
+    login?: string;
+  } = {},
 ): void {
-  dbState.kvSelectRows.push({
-    key: `oauth_state_${nonce}`,
-    value: { wecomUserid },
+  const key = `oauth_state_${nonce}`;
+  const value: Record<string, unknown> = { wecomUserid };
+  if (options.status !== undefined) value.status = options.status;
+  if (options.login !== undefined) value.login = options.login;
+  dbState.kvRows.set(key, {
+    key,
+    value,
     expiresAt: options.expired
       ? new Date(Date.now() - 1000)
       : new Date(Date.now() + 10 * 60 * 1000),
@@ -419,7 +535,7 @@ function seedStateRow(
 }
 
 describe('api/oauth-github 回调端点', () => {
-  it('成功：查 state 行 → 一次性消费 → exchange → 加密 token → 按映射 userid 更新 subscribers → 中文成功页', async () => {
+  it('成功：查 state → 原子抢占 → exchange → 加密 v2 信封 → 更新 subscribers → 完成标记 → 中文成功页', async () => {
     stubFetch(SUCCESS_STEPS);
     seedStateRow('a'.repeat(32), 'alice');
     dbState.updateRows.push({ id: 7 });
@@ -431,25 +547,57 @@ describe('api/oauth-github 回调端点', () => {
     expect(res.headers['content-type']).toContain('text/html');
     expect(res.body).toContain('成功');
     expect(res.body).toContain('我的收藏');
+    expect(console.warn).not.toHaveBeenCalled();
 
-    // state 行被一次性消费（DELETE）。
-    expect(dbState.kvDeleteCalls).toHaveLength(1);
-    expect(dbState.kvSelectRows).toHaveLength(0);
+    // 不再 DELETE state：改为原子抢占 + 完成标记（保留 30 分钟）。
+    expect(dbState.kvDeleteCalls).toHaveLength(0);
+    expect(dbState.kvUpdateCalls).toHaveLength(2);
+    expect(dbState.kvUpdateCalls[0]?.matched).toBe(true);
+    expect(dbState.kvUpdateCalls[0]?.values.value).toMatchObject({
+      wecomUserid: 'alice',
+      status: 'processing',
+    });
+    expect(dbState.kvUpdateCalls[1]?.matched).toBe(true);
+    expect(dbState.kvUpdateCalls[1]?.values.value).toMatchObject({
+      wecomUserid: 'alice',
+      status: 'completed',
+      login: 'alice-gh',
+    });
+    // 抢占条件：status 为空 + expires_at 未过期。
+    const claimSql = compileCondition(dbState.kvUpdateCalls[0]?.condition);
+    expect(claimSql.sql.toLowerCase()).toContain('is null');
+    expect(claimSql.sql).toContain('"kv_cache"."expires_at"');
+    // 完成标记保留 30 分钟，供重复回调直接回成功页。
+    const markerExpiresAt = dbState.kvUpdateCalls[1]?.values.expiresAt as Date;
+    expect(markerExpiresAt.getTime()).toBeGreaterThan(Date.now() + 29 * 60 * 1000);
+    const stored = dbState.kvRows.get(`oauth_state_${'a'.repeat(32)}`);
+    expect(stored?.value).toMatchObject({ status: 'completed', login: 'alice-gh' });
 
     expect(dbState.updateCalls).toHaveLength(1);
     const { values, condition } = dbState.updateCalls[0];
     expect(values.githubLogin).toBe('alice-gh');
-    // 落库的是密文，且能用 decryptSecret 解回明文 token。
+    // 落库的是密文：解密后是 v2 JSON 信封（含 refresh token 与过期时间）。
     expect(typeof values.githubTokenEnc).toBe('string');
     expect(values.githubTokenEnc).not.toBe('gho_secret_token');
-    expect(decryptSecret(String(values.githubTokenEnc))).toBe('gho_secret_token');
+    const envelope = JSON.parse(
+      decryptSecret(String(values.githubTokenEnc)),
+    ) as Record<string, unknown>;
+    expect(envelope).toMatchObject({
+      v: 2,
+      accessToken: 'gho_secret_token',
+      refreshToken: 'ghr_secret_refresh',
+    });
+    expect(envelope.expiresAt).toEqual(expect.any(Number));
+    expect(envelope.refreshTokenExpiresAt).toEqual(expect.any(Number));
+    expect(String(values.githubTokenEnc)).not.toContain('gho_secret_token');
+    expect(String(values.githubTokenEnc)).not.toContain('ghr_secret_refresh');
 
     const compiled = compileCondition(condition);
     expect(compiled.sql).toContain('"subscribers"."wecom_userid"');
     expect(compiled.params).toContain('alice');
   });
 
-  it('重放防护：同一 state 第二次使用 → 错误页，不再写 subscribers', async () => {
+  it('重复回调（state 已完成）→ 直接成功页，不再 exchange、不再写 subscribers', async () => {
     stubFetch(SUCCESS_STEPS);
     seedStateRow('b'.repeat(32), 'alice');
     dbState.updateRows.push({ id: 7 });
@@ -458,21 +606,21 @@ describe('api/oauth-github 回调端点', () => {
     await handler(makeReq({ code: 'oauth-code', state: 'b'.repeat(32) }), first);
     expect(first.statusCode).toBe(200);
     expect(dbState.updateCalls).toHaveLength(1);
+    expect(dbState.kvUpdateCalls).toHaveLength(2);
 
-    // 第二次：state 行已被消费（mock 的 delete 已弹出）。
+    // 第二次点击同一回调链接：完成标记有效 → 成功页，零新写入、零新请求。
     const second = mockRes();
     await handler(makeReq({ code: 'oauth-code', state: 'b'.repeat(32) }), second);
 
-    expect(second.statusCode).toBeGreaterThanOrEqual(400);
-    expect(second.body).toContain('失败');
-    // 无任何新的 subscriber 写入，也不再触发 exchange。
+    expect(second.statusCode).toBe(200);
+    expect(second.body).toContain('成功');
+    expect(second.body).toContain('alice-gh');
     expect(dbState.updateCalls).toHaveLength(1);
-    expect(dbState.kvDeleteCalls).toHaveLength(1);
-    const fetchCallsAfterFirst = 2; // SUCCESS_STEPS 两连击只发生在第一次
-    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(fetchCallsAfterFirst);
+    expect(dbState.kvUpdateCalls).toHaveLength(2);
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2);
   });
 
-  it('state 行已过期 → 错误页，不 exchange、不写库、不消费（零写入）', async () => {
+  it('state 行已过期 → 错误页，不 exchange、不写库（零写入）', async () => {
     const fetchMock = stubFetch([]);
     seedStateRow('c'.repeat(32), 'alice', { expired: true });
     const res = mockRes();
@@ -483,8 +631,9 @@ describe('api/oauth-github 回调端点', () => {
     expect(res.body).toContain('失败');
     expect(fetchMock).not.toHaveBeenCalled();
     expect(dbState.updateCalls).toHaveLength(0);
+    expect(dbState.kvUpdateCalls).toHaveLength(0);
     expect(dbState.kvDeleteCalls).toHaveLength(0);
-    expect(dbState.kvSelectRows).toHaveLength(1); // 过期行原样保留（零写入）
+    expect(dbState.kvRows.size).toBe(1); // 过期行原样保留（零写入）
   });
 
   it('state 行不存在（伪造/未知 state）→ 错误页，不 exchange、不写库', async () => {
@@ -523,7 +672,7 @@ describe('api/oauth-github 回调端点', () => {
     expect(dbState.updateCalls).toHaveLength(0);
   });
 
-  it('exchange 失败（401）→ 中文错误页，不写库（state 已被消费，需重新绑定）', async () => {
+  it('exchange 失败（401）→ 中文错误页，不写 subscribers，释放抢占并记录错误信息（不泄露 code/state/token）', async () => {
     stubFetch([{ ok: false, status: 401 }]);
     seedStateRow('e'.repeat(32), 'alice');
     const res = mockRes();
@@ -533,9 +682,32 @@ describe('api/oauth-github 回调端点', () => {
     expect(res.statusCode).toBeGreaterThanOrEqual(400);
     expect(res.body).toContain('失败');
     expect(dbState.updateCalls).toHaveLength(0);
+
+    // claim + release。
+    expect(dbState.kvUpdateCalls).toHaveLength(2);
+    expect(dbState.kvUpdateCalls[0]?.values.value).toMatchObject({
+      status: 'processing',
+    });
+    expect(dbState.kvUpdateCalls[1]?.matched).toBe(true);
+    expect(dbState.kvUpdateCalls[1]?.values.value).not.toHaveProperty('status');
+    const releaseSql = compileCondition(dbState.kvUpdateCalls[1]?.condition);
+    expect(releaseSql.sql).toContain("->>'status' = 'processing'");
+    const released = dbState.kvRows.get(`oauth_state_${'e'.repeat(32)}`);
+    expect(released?.value).toEqual({ wecomUserid: 'alice' });
+
+    const warnText = vi
+      .mocked(console.warn)
+      .mock.calls.map((args) => args.map(String).join(' '))
+      .join('\n');
+    expect(warnText).toContain('[oauth] exchange failed');
+    expect(warnText).toContain('github token exchange HTTP 401');
+    expect(warnText).not.toContain('bad-code');
+    expect(warnText).not.toContain('e'.repeat(32));
+    expect(warnText).not.toContain('gho_secret_token');
+    expect(warnText).not.toContain('test-client-secret');
   });
 
-  it('state 映射不到订阅者（update 影响 0 行）→ 中文错误页', async () => {
+  it('state 映射不到订阅者（update 影响 0 行）→ 中文错误页并释放抢占', async () => {
     stubFetch(SUCCESS_STEPS);
     seedStateRow('f'.repeat(32), 'ghost');
     dbState.updateRows.length = 0; // returning 空 → 无此 wecom_userid
@@ -545,6 +717,70 @@ describe('api/oauth-github 回调端点', () => {
 
     expect(res.statusCode).toBeGreaterThanOrEqual(400);
     expect(res.body).toContain('失败');
+    expect(dbState.kvUpdateCalls).toHaveLength(2);
+    const released = dbState.kvRows.get(`oauth_state_${'f'.repeat(32)}`);
+    expect(released?.value).toEqual({ wecomUserid: 'ghost' });
+  });
+
+  it('subscribers 写入抛错 → 500 错误页，释放抢占并记录错误', async () => {
+    stubFetch(SUCCESS_STEPS);
+    seedStateRow('g'.repeat(32), 'alice');
+    dbState.updateRows.push({ id: 7 });
+    dbState.failSubscriberUpdate = true;
+    const res = mockRes();
+
+    await handler(makeReq({ code: 'oauth-code', state: 'g'.repeat(32) }), res);
+
+    expect(res.statusCode).toBe(500);
+    expect(res.body).toContain('失败');
+    expect(dbState.kvUpdateCalls).toHaveLength(2);
+    expect(dbState.kvRows.get(`oauth_state_${'g'.repeat(32)}`)?.value).toEqual({
+      wecomUserid: 'alice',
+    });
+    const warnText = vi
+      .mocked(console.warn)
+      .mock.calls.map((args) => args.map(String).join(' '))
+      .join('\n');
+    expect(warnText).toContain('[oauth] subscriber update failed: db down');
+  });
+
+  it('并发重复回调（state 正在 processing）→ 等完成标记后回成功页，不重复 exchange', async () => {
+    const fetchMock = stubFetch([]);
+    const state = 'h'.repeat(32);
+    seedStateRow(state, 'alice', { status: 'processing' });
+    setTimeout(() => {
+      dbState.kvRows.set(`oauth_state_${state}`, {
+        key: `oauth_state_${state}`,
+        value: { wecomUserid: 'alice', status: 'completed', login: 'alice-gh' },
+        expiresAt: new Date(Date.now() + 30 * 60 * 1000),
+      });
+    }, 30);
+    const res = mockRes();
+
+    await handler(makeReq({ code: 'oauth-code', state }), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toContain('成功');
+    expect(res.body).toContain('alice-gh');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(dbState.updateCalls).toHaveLength(0);
+  });
+
+  it('并发重复回调轮询超时 → 409 错误页，不重复 exchange', async () => {
+    const fetchMock = stubFetch([]);
+    const state = 'i'.repeat(32);
+    seedStateRow(state, 'alice', { status: 'processing' });
+    vi.useFakeTimers();
+    const res = mockRes();
+
+    const pending = handler(makeReq({ code: 'oauth-code', state }), res);
+    await vi.advanceTimersByTimeAsync(1600);
+    await pending;
+
+    expect(res.statusCode).toBe(409);
+    expect(res.body).toContain('处理中');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(dbState.updateCalls).toHaveLength(0);
   });
 
   it('非 GET 方法 → 405，不写库', async () => {

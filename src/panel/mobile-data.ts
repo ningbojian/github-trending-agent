@@ -616,7 +616,7 @@ async function upsertRepoRows(rows: RepoMetaRow[]): Promise<void> {
           description: sql`coalesce(${repos.description}, excluded.description)`,
           stars: sql`greatest(${repos.stars}, excluded.stars)`,
           language: sql`coalesce(${repos.language}, excluded.language)`,
-          topics: sql`case when cardinality(${repos.topics}) = 0 then excluded.topics else ${repos.topics} end`,
+          topics: sql`case when jsonb_array_length(${repos.topics}) = 0 then excluded.topics else ${repos.topics} end`,
         },
       });
   } catch (err) {

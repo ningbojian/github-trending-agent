@@ -1,7 +1,9 @@
+import type { SQL } from 'drizzle-orm';
+import { PgDialect } from 'drizzle-orm/pg-core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const dbMock = vi.hoisted(() => ({
-  inserts: [] as Array<{ table: unknown; values: unknown }>,
+  inserts: [] as Array<{ table: unknown; values: unknown; onConflict: unknown }>,
   failRepos: false,
   reposTable: null as unknown,
 }));
@@ -14,11 +16,11 @@ vi.mock('../src/db/client', () => ({
   db: () => ({
     insert: (table: unknown) => ({
       values: (values: unknown) => ({
-        onConflictDoUpdate: async () => {
+        onConflictDoUpdate: async (onConflict: unknown) => {
           if (dbMock.failRepos && table === dbMock.reposTable) {
             throw new Error('db down');
           }
-          dbMock.inserts.push({ table, values });
+          dbMock.inserts.push({ table, values, onConflict });
         },
       }),
     }),
@@ -84,6 +86,21 @@ describe('importGithubStars — star 列表顺带落仓库元数据', () => {
       stars: 130000,
       htmlUrl: 'https://github.com/vercel/next.js',
     });
+  });
+
+  it('repos.topics 冲突更新用 jsonb_array_length（jsonb 没有 cardinality）', async () => {
+    stubStarred([starredRow()]);
+
+    await importGithubStars('u1', 'gho_test', 'octocat');
+
+    const repoInsert = dbMock.inserts.find((call) => call.table === repos);
+    const onConflict = repoInsert?.onConflict as {
+      set: { topics: unknown };
+    };
+    const compiled = new PgDialect().sqlToQuery(onConflict.set.topics as SQL);
+    expect(compiled.sql).toContain('jsonb_array_length');
+    expect(compiled.sql).not.toContain('cardinality');
+    expect(compiled.sql).toContain('excluded.topics');
   });
 
   it('元数据写库失败不影响收藏导入：仍返回导入数量', async () => {

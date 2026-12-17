@@ -5,7 +5,7 @@ import { favorites, repos, subscribers } from '../db/schema.js';
 import { sendWeComText } from '../shared/wecom-api.js';
 import { NUMBER_TOKEN_PATTERN, parseCnNumber } from '../shared/cn-number.js';
 import type { InboundMessage } from '../shared/wecom-types.js';
-import { decryptSecret } from './oauth.js';
+import { resolveGithubToken } from './token.js';
 
 /**
  * 收藏与 GitHub star 同步（Task 12）：
@@ -367,7 +367,7 @@ export async function importGithubStars(
             description: sql`coalesce(${repos.description}, excluded.description)`,
             stars: sql`greatest(${repos.stars}, excluded.stars)`,
             language: sql`coalesce(${repos.language}, excluded.language)`,
-            topics: sql`case when cardinality(${repos.topics}) = 0 then excluded.topics else ${repos.topics} end`,
+            topics: sql`case when jsonb_array_length(${repos.topics}) = 0 then excluded.topics else ${repos.topics} end`,
           },
         });
     } catch (err) {
@@ -405,11 +405,7 @@ async function loadBinding(wecomUserid: string): Promise<GithubBinding> {
   };
 }
 
-/** 读订阅者的加密 token；无订阅者行或未绑定时返回 null。 */async function loadTokenEnc(wecomUserid: string): Promise<string | null> {
-  return (await loadBinding(wecomUserid)).tokenEnc;
-}
-
-/** 绑定态三分类：未绑定 / 密文损坏（引导重新绑定）/ 可用 token。 */
+/** 绑定态三分类：未绑定 / 密文损坏或续期失败（引导重新绑定）/ 可用 token。 */
 export type BindingAuth =
   | { kind: 'unbound' }
   | { kind: 'expired' }
@@ -429,7 +425,8 @@ export async function clearGithubBinding(wecomUserid: string): Promise<void> {
 }
 
 /**
- * 读并解密 token；解密失败按"授权过期"处理（密钥轮换 / 密文被篡改）。
+ * 读并解析 token（必要时自动用 refresh token 续期）。
+ * 未绑定 → unbound；解密失败/刷新失败且 access token 已过期 → expired。
  * 导出给推送路径用：它需要在读画像时顺带拉一次网页端 star 名单。
  */
 export async function loadBindingAuth(wecomUserid: string): Promise<BindingAuth> {
@@ -437,16 +434,7 @@ export async function loadBindingAuth(wecomUserid: string): Promise<BindingAuth>
   if (binding.tokenEnc === null) {
     return { kind: 'unbound' };
   }
-  try {
-    return {
-      kind: 'ok',
-      token: decryptSecret(binding.tokenEnc),
-      login: binding.login,
-    };
-  } catch (err) {
-    console.warn('github token decrypt failed:', err);
-    return { kind: 'expired' };
-  }
+  return resolveGithubToken(wecomUserid, binding.tokenEnc, binding.login);
 }
 
 /** 读调用方的"我的收藏"列表（按创建时间升序，序号稳定）。 */
@@ -571,8 +559,8 @@ export async function handleFavorite(msg: InboundMessage): Promise<void> {
       return;
     }
 
-    const tokenEnc = await loadTokenEnc(msg.fromUserName);
-    if (!tokenEnc) {
+    const binding = await loadBinding(msg.fromUserName);
+    if (binding.tokenEnc === null) {
       await sendWeComText(msg.fromUserName, UNBOUND_REPLY);
       return;
     }
@@ -595,18 +583,22 @@ export async function handleFavorite(msg: InboundMessage): Promise<void> {
       return;
     }
 
-    let token: string;
-    try {
-      token = decryptSecret(tokenEnc);
-    } catch (err) {
-      // 密文损坏 / 密钥轮换：按授权失效引导重新绑定。
-      console.warn('favorite token decrypt failed:', err);
+    const auth = await resolveGithubToken(
+      msg.fromUserName,
+      binding.tokenEnc,
+      binding.login,
+    );
+    if (auth.kind === 'expired') {
       await sendWeComText(msg.fromUserName, AUTH_EXPIRED_REPLY);
+      return;
+    }
+    if (auth.kind === 'unbound') {
+      await sendWeComText(msg.fromUserName, UNBOUND_REPLY);
       return;
     }
 
     // 先落库：网络/授权再出问题，「这个仓库以后别再推」这条信号也不会丢。
-    const result = await favoriteRepo(msg.fromUserName, token, item.fullName);
+    const result = await favoriteRepo(msg.fromUserName, auth.token, item.fullName);
     if (result === 'auth_failed') {
       await sendWeComText(msg.fromUserName, AUTH_EXPIRED_REPLY);
       return;

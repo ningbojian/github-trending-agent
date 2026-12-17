@@ -43,9 +43,11 @@ import { getJoinQrUrl } from '../src/wecom/join-qr.js';
  * 触达入口落地页（GET /api/join）。
  * 顺序原则：先企微（成员 + 微信插件），邮箱入口始终可见；名额已满时邮箱升为推荐。
  *
- * 同一个 URL 也是面板新设备的验证码页：带有效 `?t=` 时渲染验证码表单
- * （GET 展示、POST 发送/校验），没有 token / token 失效时渲染普通加入内容——
- * 用户不需要在两个页面之间跳。
+ * 同一个 URL 也是面板新设备的入口：
+ * - 带有效 `?t=` 且没有 `verify=1`：渲染公开加入页，并额外显示「我是链接主人，
+ *   验证这台设备」入口（好友误点分享链接时看到的是加入页，不会触发验证码）；
+ * - 带有效 `?t=` 且 `verify=1`：渲染验证码页（GET 只展示，POST 手动发送/校验）；
+ * - 没有 token / token 失效：渲染普通加入内容。
  *
  * 视觉：统一走 src/panel/pixel-page.ts 的像素页壳与 .p-* 原语，不再写内联样式；
  * 两张卡都是扁平 .p-card，避免「白卡套白卡」。
@@ -75,6 +77,8 @@ export interface JoinPageOptions {
   appName: string;
   /** 站点根地址（无尾斜杠）；用于分享卡片的绝对 URL 与图片。 */
   shareBaseUrl?: string;
+  /** 有效面板 token 的验证入口；只有私人面板链接的新设备才会带上。 */
+  verifyHref?: string;
 }
 
 function headerValue(
@@ -178,10 +182,14 @@ export function renderJoinPage(options: JoinPageOptions): string {
     banner: options.accepting ? undefined : '企微名额已满，暂不开放；邮箱订阅照常。',
     entries: options.accepting ? [wecom, email] : [email, wecom],
     share,
+    verifyHref: options.verifyHref,
   });
 }
 
-async function renderJoinFromRequest(req: JoinRequest): Promise<string> {
+async function renderJoinFromRequest(
+  req: JoinRequest,
+  options: { verifyHref?: string } = {},
+): Promise<string> {
   const accepting = await isWeComAccepting();
   const envJoinQr = process.env.WECOM_JOIN_QR_URL?.trim();
   const joinQrUrl =
@@ -196,13 +204,25 @@ async function renderJoinFromRequest(req: JoinRequest): Promise<string> {
     pluginQrUrl: process.env.WECOM_PLUGIN_QR_URL?.trim() || undefined,
     appName: process.env.WECOM_APP_NAME?.trim() || 'Pulse',
     shareBaseUrl: shareBaseUrl(req),
+    verifyHref: options.verifyHref,
   });
 }
 
-async function sendJoin(req: JoinRequest, res: HtmlResponse): Promise<void> {
-  const html = await renderJoinFromRequest(req);
-  // 公开页面，内容变化慢：让 Vercel CDN 缓存 60 秒，减少函数调用与 Neon 唤醒。
-  res.setHeader('cache-control', 'public, s-maxage=60, stale-while-revalidate=300');
+async function sendJoin(
+  req: JoinRequest,
+  res: HtmlResponse,
+  options: { verifyHref?: string } = {},
+): Promise<void> {
+  const html = await renderJoinFromRequest(req, options);
+  if (options.verifyHref) {
+    // URL 带有效私人 token 且页面含主人专属验证入口：不能进公共缓存，
+    // 也别把带 token 的地址通过 Referer 带给第三方。
+    res.setHeader('cache-control', 'private, no-store');
+    res.setHeader('referrer-policy', 'no-referrer');
+  } else {
+    // 公开页面，内容变化慢：让 Vercel CDN 缓存 60 秒，减少函数调用与 Neon 唤醒。
+    res.setHeader('cache-control', 'public, s-maxage=60, stale-while-revalidate=300');
+  }
   sendHtml(res, 200, html);
 }
 
@@ -276,7 +296,7 @@ async function handleVerify(
     return true;
   };
 
-  /** 发一条新验证码（首次进入验证页、点「重新发送」都走这里）。 */
+  /** 发一条新验证码：只在用户主动点「发送/重新发送验证码」时调用。 */
   const sendCode = async (): Promise<boolean> => {
     const cooldownMs = await approvalThrottleRemaining(parsed.userid, now).catch(() => 0);
     if (cooldownMs > 0) {
@@ -345,15 +365,13 @@ async function handleVerify(
   // POST 显式要求的动作先处理；GET 只读状态（唯一例外见下）。
   if (action === 'resend') return sendCode();
 
-  // GET：从面板跳过来（?verify=1）且本机没有待用的验证码时自动发一条，
-  // 保留「点开链接就收到验证码」的体验；已有 pending 的刷新只读状态。
-  // 过期后重新打开也自动续一条——旧的反正已经不能用了。
+  // GET 只展示验证页并读本机状态，绝不自动发验证码：好友误点分享链接
+  // 不该给主人发消息。必须主动点「发送验证码」（POST action=resend）才外发。
   if (method === 'GET') {
     const state = hasSid
       ? await readApprovalState(tokenHash, sidHash, now).catch(() => 'expired')
       : 'expired';
     if (state === 'approved') return allowDevice();
-    if (state !== 'pending' && queryValue(req, 'verify') === '1') return sendCode();
     sendVerify(res, { token, sent: state === 'pending' });
     return true;
   }
@@ -410,6 +428,14 @@ async function handleVerify(
   return true;
 }
 
+/** token 签名与版本都有效时，才在 Join 页上展示主人专属的验证入口。 */
+async function isUsablePanelToken(token: string): Promise<boolean> {
+  const parsed = verifyPanelToken(token);
+  if (!parsed) return false;
+  const currentVersion = await getPanelVersion(parsed.userid).catch(() => null);
+  return currentVersion === parsed.version;
+}
+
 /** 分享封面：PNG 编在函数里，不再依赖线上不存在的 /docs/assets 静态目录。 */
 function sendAvatar(res: HtmlResponse, headOnly = false): void {
   const png = Buffer.from(BRAND_AVATAR_PNG_BASE64, 'base64');
@@ -448,25 +474,35 @@ export default async function handler(
 
   const token = queryValue(req, 't');
   if (token !== '') {
-    try {
-      if (await handleVerify(req, res, token, method)) return;
-    } catch (err) {
-      console.warn(
-        '[join] verify failed:',
-        err instanceof Error ? err.message : err,
-      );
-      if (method === 'POST') {
-        sendHtml(
-          res,
-          503,
-          renderMessagePage({
-            title: '暂时验证不了',
-            message: '服务出了点问题，过几秒再试一次。',
-            tone: 'err',
-          }),
+    const wantsVerify = method === 'POST' || queryValue(req, 'verify') === '1';
+    if (wantsVerify) {
+      try {
+        if (await handleVerify(req, res, token, method)) return;
+      } catch (err) {
+        console.warn(
+          '[join] verify failed:',
+          err instanceof Error ? err.message : err,
         );
-        return;
+        if (method === 'POST') {
+          sendHtml(
+            res,
+            503,
+            renderMessagePage({
+              title: '暂时验证不了',
+              message: '服务出了点问题，过几秒再试一次。',
+              tone: 'err',
+            }),
+          );
+          return;
+        }
       }
+    } else if (await isUsablePanelToken(token)) {
+      // 新设备/好友点开私人面板链接：默认展示公开加入页（好友可正常加入），
+      // 只在页面上留「我是链接主人，验证这台设备」入口；不自动发验证码。
+      await sendJoin(req, res, {
+        verifyHref: `/api/join?t=${encodeURIComponent(token)}&verify=1`,
+      });
+      return;
     }
   }
 

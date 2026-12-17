@@ -354,7 +354,7 @@ export default async function handler(
   const hasSidCookie = validSid(presentedSid);
   const sid = hasSidCookie ? presentedSid : generateSid();
 
-  // 设备准入：已绑定 / 已确认的设备直接放行；新设备去验证码页；
+  // 设备准入：已绑定 / 已确认的设备直接放行；新设备先去公开加入页（带主人验证入口）；
   // 转发链接的访客、抓取器、被拒绝的请求一律回推广页——零个人数据。
   const access = await checkPanelAccess({
     token,
@@ -396,13 +396,13 @@ export default async function handler(
     return;
   }
   if (access.kind === 'waiting') {
-    // 验证码页和加入页共用一个 URL：/api/join?t=… 有有效 token 时显示验证码表单，
-    // token 无效时显示普通加入页。验证码、sid Cookie 与校验全部在那边完成
-    // （见 api/join.ts）——面板这里只做跳转，避免两处各发一条消息。
+    // 新设备默认落到公开加入页（/api/join?t=…）：好友误点分享链接时看到的是
+    // 订阅入口和「我是链接主人，验证这台设备」提示，不会直接进验证页，也不会
+    // 触发验证码消息。主人点验证入口后才进 /api/join?t=…&verify=1 手动发码。
     res.status(302);
     res.setHeader(
       'Location',
-      `/api/join?t=${encodeURIComponent(token)}&verify=1`,
+      `/api/join?t=${encodeURIComponent(token)}`,
     );
     res.send('');
     return;

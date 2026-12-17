@@ -133,9 +133,20 @@ function codeFrom(text: string): string {
 }
 
 async function openVerify(): Promise<{ res: MockRes; sid: string; code: string }> {
+  const first = mockRes();
+  await handler({ method: 'GET', query: { t: TOKEN, verify: '1' }, headers: NAV }, first);
+  const sid = sidFrom(first);
   const res = mockRes();
-  await handler({ method: 'GET', query: { t: TOKEN, verify: '1' }, headers: NAV }, res);
-  return { res, sid: sidFrom(res), code: codeFrom(hoisted.sent[0]?.text ?? '') };
+  await handler(
+    {
+      method: 'POST',
+      query: { t: TOKEN },
+      headers: { ...NAV, cookie: `pulse_pending=${sid}` },
+      body: 'action=resend',
+    },
+    res,
+  );
+  return { res, sid, code: codeFrom(hoisted.sent[0]?.text ?? '') };
 }
 
 beforeEach(() => {
@@ -144,18 +155,52 @@ beforeEach(() => {
 });
 
 describe('GET /api/join?t=…', () => {
-  it('有效 token 但不带 verify → 只显示表单，不主动发消息', async () => {
+  it('有效 token 但不带 verify → 默认显示 Join 公开页 + 主人验证入口，不主动发消息', async () => {
     const res = mockRes();
     await handler({ method: 'GET', query: { t: TOKEN }, headers: NAV }, res);
     expect(res.statusCode).toBe(200);
-    expect(res.body).toContain('输入验证码');
-    expect(res.body).toContain('发送验证码');
+    expect(res.body).toContain('订阅 Pulse 简报');
+    expect(res.body).toContain('在微信里每天收简报');
+    expect(res.body).toContain('这是私人面板链接');
+    expect(res.body).toContain('我是链接主人，验证这台设备');
+    expect(res.body).toContain(`verify=1`);
+    expect(res.body).not.toContain('输入验证码');
     expect(hoisted.sent).toHaveLength(0);
+    // 带私人 token 的主人入口页不能进公共缓存
+    expect(res.headers['cache-control']).toBe('private, no-store');
+    expect(res.headers['referrer-policy']).toBe('no-referrer');
   });
 
-  it('从面板跳来（verify=1）→ 自动发一条 6 位码，3 分钟临时 Cookie，页面不显示验证码', async () => {
+  it('从面板跳来（verify=1）→ 只展示验证页，不自动发验证码', async () => {
     const res = mockRes();
     await handler({ method: 'GET', query: { t: TOKEN, verify: '1' }, headers: NAV }, res);
+    expect(res.statusCode).toBe(200);
+    expect(hoisted.sent).toHaveLength(0);
+    expect(res.body).toContain('输入验证码');
+    expect(res.body).toContain('发送验证码');
+    expect(res.body).toContain('去公开加入页');
+    expect(res.body).toContain('href="/api/join"');
+    expect(res.headers['cache-control']).toContain('no-store');
+    expect(res.headers['set-cookie']).toContain('Path=/api/join');
+    expect(res.headers['set-cookie']).toContain('Max-Age=180');
+  });
+
+  it('主动点发送验证码 → 才发一条 6 位码，3 分钟临时 Cookie，页面不显示验证码', async () => {
+    const first = mockRes();
+    await handler({ method: 'GET', query: { t: TOKEN, verify: '1' }, headers: NAV }, first);
+    const sid = sidFrom(first);
+    expect(hoisted.sent).toHaveLength(0);
+
+    const res = mockRes();
+    await handler(
+      {
+        method: 'POST',
+        query: { t: TOKEN },
+        headers: { ...NAV, cookie: `pulse_pending=${sid}` },
+        body: 'action=resend',
+      },
+      res,
+    );
     expect(res.statusCode).toBe(200);
     expect(hoisted.sent).toHaveLength(1);
     expect(hoisted.sent[0]?.userid).toBe('alice');
@@ -164,12 +209,11 @@ describe('GET /api/join?t=…', () => {
     expect(res.body).not.toContain(code);
     expect(res.body).toContain('验证码已发到你的企业微信，3 分钟内有效');
     expect(res.headers['cache-control']).toContain('no-store');
-    expect(res.headers['set-cookie']).toContain('Path=/api/join');
-    expect(res.headers['set-cookie']).toContain('Max-Age=180');
   });
 
   it('刷新验证页 → 同一设备不重复发消息', async () => {
-    const { res: first, sid } = await openVerify();
+    const { sid } = await openVerify();
+    expect(hoisted.sent).toHaveLength(1);
     const res = mockRes();
     await handler({
       method: 'GET',
@@ -178,7 +222,6 @@ describe('GET /api/join?t=…', () => {
     }, res);
     expect(hoisted.sent).toHaveLength(1);
     expect(res.body).toContain('验证码已发到你的企业微信');
-    expect(first.statusCode).toBe(200);
   });
 
   it('token 无效 → 同一个 URL 回落到普通加入页', async () => {
@@ -188,6 +231,7 @@ describe('GET /api/join?t=…', () => {
     expect(res.body).toContain('订阅 Pulse 简报');
     expect(res.body).toContain('在微信里每天收简报');
     expect(res.headers['cache-control']).toContain('public');
+    expect(res.body).not.toContain('我是链接主人');
   });
 });
 

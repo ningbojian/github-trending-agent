@@ -26,6 +26,10 @@ const CSS = `
   @keyframes floatIn{from{opacity:0;transform:translateY(12px) scale(.9)}to{opacity:1;transform:translateY(0) scale(1)}}
   .lead{margin:0 16px 16px;padding:12px;background:#fff;border:2px solid var(--ink);font-size:13px;}
   .banner{margin:0 16px 14px;padding:10px 12px;background:#FEE2E2;border:2px solid var(--ink);font-size:12px;}
+  .owner-verify{margin:0 16px 14px;padding:12px;background:#fff;border:2px solid var(--ink);box-shadow:3px 3px 0 var(--ink);font-size:12px;}
+  .owner-verify-title{font-size:13px;font-weight:700;margin-bottom:4px;}
+  .owner-verify-note{color:var(--muted);line-height:1.55;margin-bottom:8px;}
+  .owner-verify .go{display:inline-block;padding:6px 10px;background:#fff;color:var(--ink);font-size:12px;font-weight:600;text-decoration:none;border:2px solid var(--ink);box-shadow:2px 2px 0 var(--ink);}
   .cards{padding:0 16px;}
   .entry{background:var(--card);border:2px solid var(--ink);box-shadow:4px 4px 0 var(--ink);padding:16px;margin-bottom:14px;display:flex;gap:12px;align-items:flex-start;animation:cardIn .4s cubic-bezier(.22,1,.36,1) both;}
   .entry:nth-child(1){animation-delay:.05s;}
@@ -52,6 +56,7 @@ const CSS = `
   .form-card button{width:100%;margin-top:14px;padding:12px;background:var(--ink);color:#fff;border:2px solid var(--ink);font-size:14px;font-weight:600;font-family:inherit;cursor:pointer;}
   .form-card button:focus{outline:3px solid var(--blue);outline-offset:2px;}
   .form-card .hint{font-size:11px;color:var(--muted);margin-top:12px;line-height:1.6;}
+  .form-card .hint a{color:var(--blue);}
   .form-card .form-title{font-size:15px;font-weight:700;margin-bottom:10px;}
   .form-card .err{margin:0 0 10px;padding:8px 10px;background:#FEE2E2;border:2px solid var(--ink);font-size:12px;}
   .form-card .ok{margin:0 0 10px;padding:8px 10px;background:#EEF2FF;border:2px solid var(--ink);font-size:12px;}
@@ -105,6 +110,8 @@ export function renderLandingPage(options: {
   entries: LandingEntry[];
   /** 分享卡片元信息；不传则不输出 OG 标签（单测/本地）。 */
   share?: ShareMeta;
+  /** 有效私人面板链接的主人验证入口；只有链接跳转过来的 Join 页才传。 */
+  verifyHref?: string;
 }): string {
   const cards = options.entries
     .map((e) => {
@@ -130,8 +137,16 @@ export function renderLandingPage(options: {
       </div>`;
     })
     .join('');
+  const ownerVerify = options.verifyHref
+    ? `<div class="owner-verify">
+        <div class="owner-verify-title">这是私人面板链接</div>
+        <div class="owner-verify-note">如果你是这个链接的主人，换设备后点下面验证这台设备。只是来订阅简报的话，直接用下面的加入方式，不需要验证。</div>
+        <a class="go" href="${escapeHtml(options.verifyHref)}">我是链接主人，验证这台设备 <span class="arrow">→</span></a>
+      </div>`
+    : '';
   const body = `<p class="lead">${escapeHtml(options.lead)}</p>
     ${options.banner ? `<div class="banner">${escapeHtml(options.banner)}</div>` : ''}
+    ${ownerVerify}
     <div class="cards">${cards}</div>`;
   return document(options.title, body, CSS, options.share);
 }
@@ -178,6 +193,7 @@ export function renderVerifyPage(options: {
       }</button>
     </form>
     <div class="hint">验证码只发给你本人，别转发。没收到就看企业微信里「${BRAND.name}」的会话。</div>
+    <div class="hint">不是链接主人？<a href="/api/join">去公开加入页订阅 Pulse →</a></div>
   </div>`;
   // 表单页无动效——专注输入。
   const formCss = CSS.replace(/animation:[^;]+;/g, '').replace(/@keyframes[^}]+}/g, '');

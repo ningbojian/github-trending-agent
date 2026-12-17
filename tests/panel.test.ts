@@ -310,14 +310,14 @@ describe('api/panel 鉴权', () => {
     expect(state.headers['set-cookie']).toBeUndefined();
   });
 
-  it('新设备 → 跳到验证码页，不在面板这一侧发消息', async () => {
+  it('新设备 → 先跳到公开加入页（带主人验证入口），不在面板这一侧发消息', async () => {
     accessMock.result = { kind: 'waiting' };
     const value = token();
     const { state, res } = response();
     await handler({ method: 'GET', query: { t: value, view: 'mobile' } }, res);
     expect(state.status).toBe(302);
-    // 验证页和加入页共用一个 URL：跳过去时带上 token，页面自己决定展示哪种内容。
-    expect(state.headers.Location).toBe(`/api/join?t=${encodeURIComponent(value)}&verify=1`);
+    // 默认落 Join 公开页：好友误点不会自动进验证码页被骚扰，主人点页内入口再验证。
+    expect(state.headers.Location).toBe(`/api/join?t=${encodeURIComponent(value)}`);
   });
 
   it('设备数已满 → 409', async () => {

@@ -1,6 +1,5 @@
 <!-- profile-agent:readme:start -->
 🇨🇳 [中文](README.md) · 🇺🇸 [English](README.en.md)
-
 **Pulse** is a WeCom self-built app running on Vercel: every day it turns GitHub Trending into a Chinese digest, supports natural-language search in WeChat, favorites plus GitHub star sync, and uses the same data to power the H5 panel, the email digest and "relevant but unknown" opportunity recommendations.
 <!-- profile-agent:readme:end -->
 

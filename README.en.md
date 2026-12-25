@@ -728,7 +728,7 @@ Users should never paste their own token into chat. For GitHub OAuth callback id
 
 ### Models
 
-- **Operator model** is used for the daily snapshot, observations, association rerank, weekly review and other background jobs. The active chain prefers the admin-switched chain in DB (`llm:chain:v1`, max 5 entries), else the explicit `LLM_PROFILE` chain, else the default free chain (keeping only free profiles that have keys: `zhipu-flash → zhipu-lite` with `ZHIPU_API_KEY`, models `glm-4.7-flash` / `glm-4.5-flash`; and `openrouter-nemotron-super → openrouter-nemotron-nano` with `OPENROUTER_API_KEY`). When the chain is empty it falls back to the legacy single-model `LLM_PROVIDER/LLM_MODEL/LLM_API_KEY` path; within a chain failures try the next entry.
+- **Operator model** is used for the daily snapshot, observations, association rerank, weekly review and other background jobs. The active chain prefers the admin-switched chain in DB (`llm:chain:v1`, max 5 entries), else the explicit `LLM_PROFILE` chain, else the default free chain (keeping only free profiles that have keys: `zhipu-flash → zhipu-lite` with `ZHIPU_API_KEY`, models `glm-4.7-flash` / `glm-4.5-flash`; and `openrouter-nemotron-super → openrouter-nemotron-nano` with `OPENROUTER_API_KEY`). When the chain is empty it falls back to the legacy single-model `LLM_PROVIDER/LLM_MODEL/LLM_API_KEY` path; within a chain failures try the next entry. Before an admin switch is saved, a 1-token probe request is sent; on failure the write is skipped and the old chain stays.
 - **User interactive model** uses the user's own key (`设置模型`, stored AES-256-GCM encrypted); without a key there are zero model calls, only rule parsing + search; interactive limit defaults to 50 calls/day (settable 1–500), and exceeding it sends a notice once that day.
 - Without a user key, ordinary search uses `fallbackParse`; only with a key does it read/write the shared parse cache `parse:v1`; the tool loop only runs with a user key (max 3 steps, 15s).
 - After switching provider/model look for logs `[llm] provider=… model=… input_tokens=… output_tokens=…`; failure diagnostics write `llm:last-error` in `kv_cache` (6-hour TTL, sensitive strings redacted).
@@ -747,14 +747,14 @@ LLM_MODEL=glm-4.7-flash
 # With OPENROUTER_API_KEY, two OpenRouter free backups are appended at the end
 ```
 
-Built-in `LLM_PROVIDER` values (14, including `custom`):
+Built-in `LLM_PROVIDER` values (15, including `custom`):
 
 | LLM_PROVIDER | Protocol / built-in endpoint (`LLM_BASE_URL` overrides any of them) |
 | --- | --- |
 | `anthropic` | Anthropic SDK (official default) |
-| `openai` | OpenAI SDK (default `https://api.openai.com/v1`) |
-| `deepseek` | DeepSeek SDK (default `api.deepseek.com`) |
-| `ali` | Alibaba Cloud Bailian `@ai-sdk/alibaba` (SDK defaults to the international endpoint; mainland accounts point `LLM_BASE_URL` at the same-region endpoint) |
+| `openai` | OpenAI-compatible `.chatModel()` (default `https://api.openai.com/v1`) |
+| `deepseek` | OpenAI-compatible `.chatModel()` (default `https://api.deepseek.com`) |
+| `ali` | OpenAI-compatible `.chatModel()` (default international endpoint `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`; mainland accounts point `LLM_BASE_URL` at the same-region endpoint) |
 | `mimo` | Anthropic-compatible `https://api.xiaomimimo.com/anthropic` |
 | `vercel` | OpenAI-compatible `https://ai-gateway.vercel.sh/v1` (Vercel AI Gateway / Token Pass) |
 | `zhipu` | `https://open.bigmodel.cn/api/paas/v4` |
@@ -764,9 +764,10 @@ Built-in `LLM_PROVIDER` values (14, including `custom`):
 | `openrouter` | `https://openrouter.ai/api/v1` |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` |
 | `ollama` | `http://localhost:11434/v1` |
+| `opencode` | OpenAI-compatible `https://opencode.ai/inference/go/openai/v1` (with the `x-opencode-session` header) |
 | `custom` | No built-in endpoint; `LLM_BASE_URL` is required (OpenAI-compatible) |
 
-Provider names are case-insensitive and trimmed; `LLM_BASE_URL` overrides the built-in endpoint (`custom` requires it). `vercel` uses a Vercel AI Gateway key (`AI_GATEWAY_API_KEY`, `vck_` prefix; Token Pass featured models such as `deepseek/deepseek-v4.1-flash` draw on the subscription allowance at list price; that gateway only supports chat/completions, and the code pins `.chatModel()`).
+Provider names are case-insensitive and trimmed; `LLM_BASE_URL` overrides the built-in endpoint (`custom` requires it). The legacy `LLM_PROVIDER` path is now just a "synthetic profile" looked up in `LEGACY_PROVIDERS`: except `anthropic`/`mimo` (Anthropic SDK), everything goes through `@ai-sdk/openai-compatible` `.chatModel()` — the same `buildProfileModel` adapter as the profile chain; `aliases` / `headers` / `keyEnvs` (read directly from env, no `config.ts` edit needed) are data too. `vercel` uses a Vercel AI Gateway key (`AI_GATEWAY_API_KEY`, `vck_` prefix; Token Pass featured models such as `deepseek/deepseek-v4.1-flash` draw on the subscription allowance at list price; that gateway only supports chat/completions, and the code pins `.chatModel()`).
 
 ### Other environment variables and deployment
 

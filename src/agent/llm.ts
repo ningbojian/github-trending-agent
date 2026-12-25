@@ -1,9 +1,6 @@
-import { createAlibaba } from '@ai-sdk/alibaba';
 import { createAnthropic } from '@ai-sdk/anthropic';
-import { createDeepSeek } from '@ai-sdk/deepseek';
-import { createOpenAI } from '@ai-sdk/openai';
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
-import { generateObject, type LanguageModel } from 'ai';
+import { generateObject, generateText, type LanguageModel } from 'ai';
 import type { ZodSchema } from 'zod';
 import { env } from '../config.js';
 import { noteUsage } from '../obs/trace.js';
@@ -12,123 +9,84 @@ import {
   LLM_PROFILES,
   activeChain,
   ensureChainLoaded,
+  profileApiKey,
   type ChainEntry,
   type LlmProfile,
+  type LlmProfileApi,
 } from './llm-profiles.js';
 
-/** env.LLM_PROVIDER 的合法取值。 */
-const LLM_PROVIDERS = [
-  'anthropic',
-  'openai',
-  'deepseek',
-  'ali',
-  'mimo',
-  'zhipu',
-  'moonshot',
-  'doubao',
-  'siliconflow',
-  'openrouter',
-  'gemini',
-  'ollama',
-  'vercel',
-  'custom',
-] as const;
-
-/** 小米 MiMo 开放平台：Anthropic 兼容协议 endpoint。 */
-const MIMO_BASE_URL = 'https://api.xiaomimimo.com/anthropic';
-
 /**
- * Vercel AI Gateway（OpenAI 兼容 chat/completions）。
- * Token Pass 订阅的 featured 模型（如 deepseek/deepseek-v4.1-flash）走这里；
- * 认证用 AI Gateway API Key（AI_GATEWAY_API_KEY，vck_ 开头）。
+ * 旧 env.LLM_PROVIDER 兼容表：provider → 协议 + 内置默认地址。
+ *
+ * 只有数据（和套餐表同形），没有按厂商的 if/switch：`llm()` 把
+ * env.LLM_PROVIDER / LLM_MODEL / LLM_API_KEY / LLM_BASE_URL 拼成一个「合成套餐」，
+ * 与 LLM_PROFILES 走同一个 buildProfileModel。未列入的值一律视为未知提供商；
+ * `custom` 没有默认地址，必须显式给 LLM_BASE_URL。
  */
-const AI_GATEWAY_BASE_URL = 'https://ai-gateway.vercel.sh/v1';
-
-/**
- * OpenAI 兼容协议的常见厂商 endpoint（`LLM_BASE_URL` 可覆盖任意一家）。
- * 未列入的值一律视为未知提供商；`custom` 必须显式给 `LLM_BASE_URL`。
- */
-const OPENAI_COMPATIBLE_BASE_URLS: Record<string, string | undefined> = {
-  openai: undefined, // SDK 内置 https://api.openai.com/v1
-  zhipu: 'https://open.bigmodel.cn/api/paas/v4', // 智谱 GLM
-  moonshot: 'https://api.moonshot.cn/v1', // Kimi
-  doubao: 'https://ark.cn-beijing.volces.com/api/v3', // 火山方舟
-  siliconflow: 'https://api.siliconflow.cn/v1', // 硅基流动
-  openrouter: 'https://openrouter.ai/api/v1',
-  gemini: 'https://generativelanguage.googleapis.com/v1beta/openai',
-  ollama: 'http://localhost:11434/v1', // 本地部署
-  custom: undefined, // 由 LLM_BASE_URL 提供
+export const LEGACY_PROVIDERS: Record<
+  string,
+  { api: LlmProfileApi; baseUrl?: string; headers?: Record<string, string> }
+> = {
+  anthropic: { api: 'anthropic', baseUrl: 'https://api.anthropic.com' },
+  openai: { api: 'openai', baseUrl: 'https://api.openai.com/v1' },
+  deepseek: { api: 'openai', baseUrl: 'https://api.deepseek.com' },
+  // 阿里云百炼 OpenAI 兼容端点（大陆账号用 LLM_BASE_URL 指到同区域）。
+  ali: { api: 'openai', baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1' },
+  // 小米 MiMo 开放平台是 Anthropic 兼容协议。
+  mimo: { api: 'anthropic', baseUrl: 'https://api.xiaomimimo.com/anthropic' },
+  zhipu: { api: 'openai', baseUrl: 'https://open.bigmodel.cn/api/paas/v4' }, // 智谱 GLM
+  moonshot: { api: 'openai', baseUrl: 'https://api.moonshot.cn/v1' }, // Kimi
+  doubao: { api: 'openai', baseUrl: 'https://ark.cn-beijing.volces.com/api/v3' }, // 火山方舟
+  siliconflow: { api: 'openai', baseUrl: 'https://api.siliconflow.cn/v1' }, // 硅基流动
+  openrouter: { api: 'openai', baseUrl: 'https://openrouter.ai/api/v1' },
+  gemini: { api: 'openai', baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai' },
+  ollama: { api: 'openai', baseUrl: 'http://localhost:11434/v1' }, // 本地部署
+  // OpenCode Go 订阅网关（OpenAI 兼容 chat/completions），必须带会话头，
+  // 否则 400 MissingSessionID。按量付费用同一客户端，LLM_BASE_URL 指到
+  // https://opencode.ai/inference/openai/v1 即可。
+  opencode: {
+    api: 'openai',
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    headers: { 'x-opencode-session': 'ghtrending-digest' },
+  },
+  // Vercel AI Gateway（OpenAI 兼容 chat/completions）。Token Pass 订阅的 featured
+  // 模型（如 deepseek/deepseek-v4.1-flash）走这里；认证用 AI Gateway API Key
+  // （AI_GATEWAY_API_KEY，vck_ 开头）。
+  vercel: { api: 'openai', baseUrl: 'https://ai-gateway.vercel.sh/v1' },
+  custom: { api: 'openai' }, // 由 LLM_BASE_URL 提供
 };
 
-/** baseURL 为空时不传该字段，保持各 SDK 的默认 endpoint。 */
-function withBaseUrl(
-  options: { apiKey: string },
-  baseURL: string | undefined,
-): { apiKey: string; baseURL?: string } {
-  const trimmed = baseURL?.trim();
-  return trimmed ? { ...options, baseURL: trimmed } : options;
-}
-
 /**
- * 按 env.LLM_PROVIDER 实例化对应提供商，返回 env.LLM_MODEL 的模型实例。
+ * 按 env.LLM_PROVIDER 实例化旧路径的模型（env.LLM_MODEL）。
  * 未知提供商抛出含合法取值的错误；`custom` 缺 `LLM_BASE_URL` 时同样报错。
  */
 export function llm(): LanguageModel {
   const raw = env.LLM_PROVIDER;
   const provider = raw.trim().toLowerCase();
-  const apiKey = env.LLM_API_KEY;
-  const modelId = env.LLM_MODEL;
-  const baseURL = env.LLM_BASE_URL;
-
-  switch (provider) {
-    case 'anthropic':
-      return createAnthropic(withBaseUrl({ apiKey }, baseURL))(modelId);
-    case 'deepseek':
-      // SDK 默认直连 api.deepseek.com；LLM_BASE_URL 用于区域端点/代理。
-      return createDeepSeek(withBaseUrl({ apiKey }, baseURL))(modelId);
-    case 'ali':
-      // @ai-sdk/ali 在 npm 不存在；官方阿里云提供商包为 @ai-sdk/alibaba（导出 alibaba）。
-      // SDK 默认走 dashscope-intl；大陆账号需用 LLM_BASE_URL 指到同区域端点。
-      return createAlibaba(withBaseUrl({ apiKey }, baseURL))(modelId);
-    case 'mimo':
-      // 小米 MiMo 提供 Anthropic 兼容协议，复用 Anthropic 客户端并覆盖 baseURL。
-      return createAnthropic({ apiKey, baseURL: baseURL ?? MIMO_BASE_URL })(modelId);
-    case 'vercel':
-      // 和套餐链同一个理由：必须用 @ai-sdk/openai-compatible 的 chatModel，
-      // 不能用 @ai-sdk/openai —— 后者会把 generateObject 变成
-      // response_format={type:'json_schema',strict:true}（OpenAI 专有的
-      // Structured Outputs），而网关背后的 DeepSeek 等模型只认
-      // {type:'json_object'}，收到 json_schema 直接 400 —— 表现为简介全部
-      // 退化成英文截断。这里发出的才是最朴素的 chat/completions 请求。
-      return createOpenAICompatible({
-        name: 'vercel',
-        apiKey,
-        baseURL: baseURL?.trim() || AI_GATEWAY_BASE_URL,
-      }).chatModel(modelId);
-    default:
-      break;
+  const def = LEGACY_PROVIDERS[provider];
+  if (def === undefined) {
+    throw new Error(
+      `Unknown LLM_PROVIDER "${raw}". Allowed providers: ${Object.keys(LEGACY_PROVIDERS).join(', ')}`,
+    );
   }
-
-  if (Object.prototype.hasOwnProperty.call(OPENAI_COMPATIBLE_BASE_URLS, provider)) {
-    const endpoint = baseURL ?? OPENAI_COMPATIBLE_BASE_URLS[provider];
-    if (provider === 'custom' && !endpoint?.trim()) {
-      throw new Error(
-        'LLM_PROVIDER="custom" requires LLM_BASE_URL (OpenAI-compatible endpoint, e.g. https://your-host/v1).',
-      );
-    }
-    return createOpenAI(withBaseUrl({ apiKey }, endpoint))(modelId);
+  const endpoint = env.LLM_BASE_URL?.trim() || def.baseUrl;
+  if (endpoint === undefined || endpoint === '') {
+    throw new Error(
+      'LLM_PROVIDER="custom" requires LLM_BASE_URL (OpenAI-compatible endpoint, e.g. https://your-host/v1).',
+    );
   }
-
-  throw new Error(
-    `Unknown LLM_PROVIDER "${raw}". Allowed providers: ${LLM_PROVIDERS.join(', ')}`,
+  return buildProfileModel(
+    { id: provider, api: def.api, baseUrl: endpoint, headers: def.headers },
+    env.LLM_API_KEY,
+    env.LLM_MODEL,
   );
 }
 
 /**
- * 个别网关要求的额外请求头。
+ * 个别网关要求的额外请求头（用户自备 Key 路径用；运营方套餐走 LlmProfile.headers）。
  *
  * OpenCode Go 没有 `x-opencode-session` 会直接 400 MissingSessionID——
- * 运营方分支早就加了，但用户自备 Key 的路径（试连 + 互动）漏了。
+ * 用户自备 Key 的路径（试连 + 互动）按 host 自动补上。
  * 只对 opencode.ai 加，避免把未知头塞给别的厂商。
  */
 export function extraLlmHeaders(baseUrl: string): Record<string, string> {
@@ -148,48 +106,86 @@ interface LlmAttempt {
   provider: string;
   model: string;
   languageModel: LanguageModel;
+  /** 仅用于错误信息脱敏，不打印。 */
+  apiKey?: string;
 }
 
-/** 按 keyEnvs 顺序取第一个非空的 Key；都没配返回 null。 */
-function profileApiKey(profile: LlmProfile): string | null {
-  const bag = env as unknown as Record<string, string | undefined>;
-  for (const name of profile.keyEnvs) {
-    let value: string | undefined;
-    try {
-      value = bag[name];
-    } catch {
-      // env 是懒加载 Proxy：某个变量非法时读取会抛；换下一个候选。
-      continue;
-    }
-    if (typeof value === 'string' && value.trim() !== '') return value.trim();
-  }
-  return null;
-}
+/** 建模型所需的最小套餐信息：内置套餐、旧路径合成套餐、试连都走这一个构造器。 */
+export type ModelSpec = Pick<LlmProfile, 'id' | 'api' | 'baseUrl' | 'headers'>;
 
 /**
- * 按套餐表实例化模型。
+ * 按套餐声明实例化模型。
  *
- * 统一走 OpenAI 兼容的 chatModel（与 vercel 分支同一个理由：不能变成
- * OpenAI 专有的 json_schema Structured Outputs，否则 GLM/DeepSeek 直接 400）。
+ * OpenAI 兼容协议统一走 @ai-sdk/openai-compatible 的 chatModel，不走
+ * @ai-sdk/openai —— 后者会把 generateObject 变成 OpenAI 专有的
+ * response_format={type:'json_schema',strict:true}，而 GLM / DeepSeek 等后端
+ * 只认 {type:'json_object'}，收到 json_schema 直接 400（表现为简介全部退化成
+ * 英文截断）。这里发出的才是最朴素的 chat/completions 请求。
  */
-function buildProfileModel(
-  profile: LlmProfile,
+export function buildProfileModel(
+  spec: ModelSpec,
   apiKey: string,
   modelId: string,
 ): LanguageModel {
-  if (profile.api === 'anthropic') {
-    return createAnthropic({ apiKey, baseURL: profile.baseUrl })(modelId);
+  if (spec.api === 'anthropic') {
+    return createAnthropic({ apiKey, baseURL: spec.baseUrl })(modelId);
   }
-  const headers = extraLlmHeaders(profile.baseUrl);
-  if (headers['x-opencode-session'] !== undefined) {
-    headers['x-opencode-session'] = 'ghtrending-digest';
-  }
+  const headers =
+    spec.headers !== undefined && Object.keys(spec.headers).length > 0
+      ? spec.headers
+      : undefined;
   return createOpenAICompatible({
-    name: profile.id,
-    baseURL: profile.baseUrl,
+    name: spec.id,
+    baseURL: spec.baseUrl,
     apiKey,
-    headers,
+    ...(headers === undefined ? {} : { headers }),
   }).chatModel(modelId);
+}
+
+type AttemptResolution =
+  | { ok: true; attempt: LlmAttempt }
+  | { ok: false; kind: 'unknown' | 'missing-key' | 'build'; error: string };
+
+/** 把链上的一环（套餐 id，可带模型覆盖）解析成一次可调用的尝试。 */
+function resolveEntry(entry: ChainEntry): AttemptResolution {
+  const profile = LLM_PROFILES[entry.id];
+  if (profile === undefined) {
+    return { ok: false, kind: 'unknown', error: `"${entry.id}"` };
+  }
+  const apiKey = profileApiKey(profile);
+  if (apiKey === null) {
+    return { ok: false, kind: 'missing-key', error: `missing ${profile.keyEnvs.join(' / ')}` };
+  }
+  const modelId = entry.model?.trim() || profile.model;
+  try {
+    return {
+      ok: true,
+      attempt: {
+        provider: entry.id,
+        model: modelId,
+        languageModel: buildProfileModel(profile, apiKey, modelId),
+        apiKey,
+      },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      kind: 'build',
+      error: redactKey(err instanceof Error ? err.message : String(err), apiKey),
+    };
+  }
+}
+
+/** 旧 LLM_PROVIDER 路径：合成一个套餐，与套餐链共用 buildProfileModel。 */
+function legacyAttempt(): LlmAttempt | null {
+  const { provider, model } = llmLabel();
+  try {
+    return { provider, model, languageModel: llm(), apiKey: env.LLM_API_KEY };
+  } catch (err) {
+    const message = redactKey(err instanceof Error ? err.message : String(err));
+    console.error(`[llm] provider=${provider} model=${model} failed:`, message);
+    return null;
+  }
 }
 
 /**
@@ -201,46 +197,70 @@ function buildProfileModel(
 function operatorAttempts(): LlmAttempt[] {
   const chain: ChainEntry[] = activeChain();
   if (chain.length === 0) {
-    try {
-      const { provider, model } = llmLabel();
-      return [{ provider, model, languageModel: llm() }];
-    } catch (err) {
-      const { provider, model } = llmLabel();
-      const message = redactKey(err instanceof Error ? err.message : String(err));
-      console.error(`[llm] provider=${provider} model=${model} failed:`, message);
-      return [];
-    }
+    const legacy = legacyAttempt();
+    return legacy === null ? [] : [legacy];
   }
 
   const attempts: LlmAttempt[] = [];
   for (const entry of chain) {
-    const profile = LLM_PROFILES[entry.id];
-    if (profile === undefined) {
-      console.warn(`[llm] unknown profile "${entry.id}" skipped`);
+    const resolved = resolveEntry(entry);
+    if (!resolved.ok) {
+      if (resolved.kind === 'unknown') {
+        console.warn(`[llm] unknown profile ${resolved.error} skipped`);
+      } else if (resolved.kind === 'missing-key') {
+        console.warn(`[llm] profile "${entry.id}" skipped: ${resolved.error}`);
+      } else {
+        console.error(`[llm] profile=${entry.id} build failed:`, resolved.error);
+      }
       continue;
     }
-    const apiKey = profileApiKey(profile);
-    if (apiKey === null) {
-      console.warn(
-        `[llm] profile "${entry.id}" skipped: missing ${profile.keyEnvs.join(' / ')}`,
-      );
-      continue;
-    }
-    const modelId = entry.model?.trim() || profile.model;
-    try {
-      attempts.push({
-        provider: entry.id,
-        model: modelId,
-        languageModel: buildProfileModel(profile, apiKey, modelId),
-      });
-    } catch (err) {
-      console.error(
-        `[llm] profile=${entry.id} model=${modelId} build failed:`,
-        redactKey(err instanceof Error ? err.message : String(err), apiKey),
-      );
-    }
+    attempts.push(resolved.attempt);
   }
   return attempts;
+}
+
+/** 试连的单次超时：1-token 请求 8 秒没结果就当作不可用。 */
+export const PROBE_TIMEOUT_MS = 8_000;
+
+export interface ProbeResult {
+  ok: boolean;
+  ms: number;
+  /** 失败原因（已脱敏，可直接给管理员看）。 */
+  error?: string;
+}
+
+/**
+ * 套餐试连：发一条 1-token 的普通生成请求，确认地址 / Key / 模型名都通。
+ * 管理员切换前调用（见 model-chain.ts）：失败就不落库，旧链保持不变。
+ */
+export async function probeChainEntry(
+  entry: ChainEntry,
+  timeoutMs: number = PROBE_TIMEOUT_MS,
+): Promise<ProbeResult> {
+  const started = Date.now();
+  const resolved = resolveEntry(entry);
+  if (!resolved.ok) {
+    return { ok: false, ms: Date.now() - started, error: resolved.error };
+  }
+  try {
+    await generateText({
+      model: resolved.attempt.languageModel,
+      prompt: 'ping',
+      maxOutputTokens: 1,
+      maxRetries: 0,
+      abortSignal: AbortSignal.timeout(timeoutMs),
+    });
+    return { ok: true, ms: Date.now() - started };
+  } catch (err) {
+    return {
+      ok: false,
+      ms: Date.now() - started,
+      error: redactKey(
+        err instanceof Error ? err.message : String(err),
+        resolved.attempt.apiKey,
+      ),
+    };
+  }
 }
 
 /** 用户自备 Key 的配置（与 agent/user-llm 的 UserLlmConfig 结构一致）。 */
@@ -434,7 +454,7 @@ export async function generateObjectSafe<T>(
       // 原因里可能带出用户自己的 Key（如 401 回显 Authorization），一律脱敏。
       lastMessage = redactKey(
         err instanceof Error ? err.message : String(err),
-        override?.apiKey,
+        override?.apiKey ?? attempt.apiKey,
       );
       const hasNext = index < attempts.length - 1;
       console.error(

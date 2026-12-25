@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   },
   createOpenAICompatible: vi.fn(),
   generateObject: vi.fn(),
+  generateText: vi.fn(),
   noteUsage: vi.fn(),
   recordLlmFailure: vi.fn(async () => {}),
 }));
@@ -48,7 +49,10 @@ vi.mock('../src/db/client.js', () => ({
 }));
 vi.mock('../src/agent/llm-failure', () => ({ recordLlmFailure: mocks.recordLlmFailure }));
 vi.mock('../src/obs/trace', () => ({ noteUsage: mocks.noteUsage }));
-vi.mock('ai', () => ({ generateObject: mocks.generateObject }));
+vi.mock('ai', () => ({
+  generateObject: mocks.generateObject,
+  generateText: mocks.generateText,
+}));
 
 import { generateObjectSafe } from '../src/agent/llm.js';
 import { resetChainCache, refreshChain } from '../src/agent/llm-profiles.js';

@@ -7,10 +7,13 @@ import { env } from '../config.js';
  * 服务端模型「套餐」：把「用哪家、哪个模型、哪把 Key」从代码分支里抽出来。
  *
  * 三层：
- * 1. 声明层 `LLM_PROFILES`——新增厂商/促销模型只改这张表；绝大多数厂商都是
- *    OpenAI 兼容的 chat/completions，共用一个适配器；
+ * 1. 声明层 `LLM_PROFILES`——新增厂商/促销模型只改这张表（`aliases` 管自然
+ *    语言叫法、`headers` 管网关要求；协议只认 `api` 两种：OpenAI 兼容的
+ *    chat/completions 与 Anthropic，共用一个适配器）；厂商 Key 直接从环境变量
+ *    按 `keyEnvs` 读，不用再往 config.ts 加字段；
  * 2. 选择层——`LLM_PROFILE` 环境变量给默认主备链，运营中还可以由管理员发
- *    「套餐 …」把链写进 kv_cache（无需重新部署，最多 60 秒生效）；
+ *    「套餐 …」把链写进 kv_cache（无需重新部署，最多 60 秒生效）；切换前由
+ *    llm.ts 的 probeChainEntry 先试连，失败不落库、保留旧链；
  * 3. 运行层（在 llm.ts）——主套餐失败（429/5xx/超时）自动换下一个，记
  *    `llm:last-error`。
  *
@@ -38,6 +41,10 @@ export interface LlmProfile {
   /** 免费档：没配 LLM_PROFILE 时默认链只挑免费套餐。 */
   free: boolean;
   note?: string;
+  /** 管理员「换成 xxx」时的别名（不区分大小写、忽略空格）；按最长命中优先。 */
+  aliases?: string[];
+  /** 适配器额外请求头（个别网关要求，例如 session 头）；绝大多数套餐不需要。 */
+  headers?: Record<string, string>;
 }
 
 /** 价格读数日期：厂商调价后改这里，问价表会跟着显示。 */
@@ -53,7 +60,9 @@ export function formatContextK(contextK: number): string {
  *
  * 只放「确定能调通」的条目；厂商换活动时，管理员可以直接用
  * 「套餐 zhipu-flash=glm-4.5-flash」临时换模型，不必等发版。
- * 新厂商如果是 OpenAI 兼容协议，加一行即可（keyEnv 写进 config.ts 的可选变量）。
+ * 新厂商如果是 OpenAI 兼容协议，加一条即可：写清 `api` / `baseUrl` / `model` /
+ * `keyEnvs`（Key 按环境变量名直接读，不用改 config.ts）；非 OpenAI 兼容协议
+ * 才需要改 llm.ts 的适配器。`aliases` 让管理员的自然语言叫法自动生效。
  */
 export const LLM_PROFILES: Record<string, LlmProfile> = {
   'zhipu-flash': {
@@ -68,6 +77,7 @@ export const LLM_PROFILES: Record<string, LlmProfile> = {
     priceNote: '免费（单并发）',
     free: true,
     note: '200K 上下文；免费档单并发，高峰期可能排队',
+    aliases: ['glm', 'bigmodel'],
   },
   'zhipu-lite': {
     id: 'zhipu-lite',
@@ -81,6 +91,7 @@ export const LLM_PROFILES: Record<string, LlmProfile> = {
     priceNote: '免费',
     free: true,
     note: '128K 上下文；免费档单并发',
+    aliases: ['glmlite', 'glm-lite'],
   },
   'openrouter-nemotron-super': {
     id: 'openrouter-nemotron-super',
@@ -94,6 +105,7 @@ export const LLM_PROFILES: Record<string, LlmProfile> = {
     priceNote: '免费（50 次/天）',
     free: true,
     note: '1M 上下文；OpenRouter 免费池共享，可能被上游 429；8 条约 20 秒',
+    aliases: ['openrouter', 'nemotron'],
   },
   'openrouter-nemotron-nano': {
     id: 'openrouter-nemotron-nano',
@@ -107,6 +119,8 @@ export const LLM_PROFILES: Record<string, LlmProfile> = {
     priceNote: '免费（50 次/天）',
     free: true,
     note: '256K 上下文；单条更快，8 条约 25 秒，注意 30 秒超时',
+    // 带「nano」的长别名要压过 super 的 `openrouter`（最长命中优先）。
+    aliases: ['nano', 'nemotron nano', 'nemotron-nano', 'openrouter nano', 'openrouter-nano'],
   },
   'deepseek-chat': {
     // id 沿用旧名，避免已经写进 LLM_PROFILE / kv 的链失效；
@@ -122,6 +136,7 @@ export const LLM_PROFILES: Record<string, LlmProfile> = {
     priceNote: '闲时 $0.15/$0.60 每 1M',
     free: false,
     note: '忙时价格翻倍；缓存命中更便宜',
+    aliases: ['深度求索', 'ds'],
   },
   'vercel': {
     id: 'vercel',
@@ -137,6 +152,7 @@ export const LLM_PROFILES: Record<string, LlmProfile> = {
     priceNote: 'Token Pass $5/月（含 $100 额度）',
     free: false,
     note: 'featured 模型按官网价扣订阅额度；5 小时窗口最多用 20%，超出走团队 AI Gateway 余额',
+    aliases: ['tokenpass', 'gateway'],
   },
   'anthropic-sonnet': {
     id: 'anthropic-sonnet',
@@ -150,6 +166,7 @@ export const LLM_PROFILES: Record<string, LlmProfile> = {
     priceNote: '按量（官网价）',
     free: false,
     note: '价格随官网调整',
+    aliases: ['sonnet'],
   },
 };
 
@@ -212,17 +229,30 @@ export const DEFAULT_CHAIN: ChainEntry[] = [
   { id: 'openrouter-nemotron-nano' },
 ];
 
-function profileHasKey(profile: LlmProfile): boolean {
-  const bag = env as unknown as Record<string, string | undefined>;
-  return profile.keyEnvs.some((name) => {
+/**
+ * 按 keyEnvs 顺序取第一个非空的 Key；都没配返回 null。
+ *
+ * 直接读 `env`（config.ts 的 schema 用 looseObject，未逐个声明的环境变量
+ * 也会保留），所以新增厂商的 Key 只要在环境变量里配上就能读到，不用改 config.ts。
+ */
+export function profileApiKey(profile: Pick<LlmProfile, 'keyEnvs'>): string | null {
+  const bag = env as unknown as Record<string, unknown>;
+  for (const name of profile.keyEnvs) {
+    let value: unknown;
     try {
-      const value = bag[name];
-      return typeof value === 'string' && value.trim() !== '';
+      value = bag[name];
     } catch {
       // env 是懒加载 Proxy：某个变量非法时读取会抛；换下一个候选。
-      return false;
+      continue;
     }
-  });
+    if (typeof value === 'string' && value.trim() !== '') return value.trim();
+  }
+  return null;
+}
+
+/** 套餐是否至少配了一把 Key（运行时据此跳过缺 Key 的套餐）。 */
+export function hasProfileKey(profile: Pick<LlmProfile, 'keyEnvs'>): boolean {
+  return profileApiKey(profile) !== null;
 }
 
 /** 实际使用的默认链：显式 LLM_PROFILE 优先，其次「有 Key 的免费套餐」。 */
@@ -231,7 +261,7 @@ export function defaultChain(): ChainEntry[] {
   if (configured.length > 0) return configured;
   return DEFAULT_CHAIN.filter((entry) => {
     const profile = LLM_PROFILES[entry.id];
-    return profile !== undefined && profile.free && profileHasKey(profile);
+    return profile !== undefined && profile.free && hasProfileKey(profile);
   });
 }
 

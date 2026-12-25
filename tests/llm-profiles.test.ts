@@ -11,6 +11,7 @@ const hoisted = vi.hoisted(() => ({
   cards: [] as Array<{ userid: string; card: Record<string, unknown> }>,
   cardFailure: false,
   generateObjectSafe: vi.fn(),
+  probeChainEntry: vi.fn(),
   env: {
     LLM_PROFILE: undefined as string | undefined,
     ZHIPU_API_KEY: 'zhipu-key' as string | undefined,
@@ -83,6 +84,7 @@ vi.mock('../src/wecom/api', () => ({
 
 vi.mock('../src/agent/llm.js', () => ({
   generateObjectSafe: hoisted.generateObjectSafe,
+  probeChainEntry: hoisted.probeChainEntry,
 }));
 
 import {
@@ -150,6 +152,9 @@ beforeEach(async () => {
   hoisted.cards.length = 0;
   hoisted.cardFailure = false;
   hoisted.generateObjectSafe.mockReset();
+  // 默认「试连通了」：不专门测试连的用例都按切换成功走。
+  hoisted.probeChainEntry.mockReset();
+  hoisted.probeChainEntry.mockResolvedValue({ ok: true, ms: 1 });
   hoisted.env.LLM_PROFILE = undefined;
   hoisted.env.ZHIPU_API_KEY = 'zhipu-key';
   hoisted.env.OPENROUTER_API_KEY = undefined;
@@ -386,6 +391,66 @@ describe('卡片状态机', () => {
     expect(String(lastCard().desc)).toContain('未配 Key：DeepSeek');
   });
 
+  it('切换前先试连：候选套餐通了才落库', async () => {
+    await setActiveChain([{ id: 'zhipu-flash' }]);
+    hoisted.probeChainEntry.mockResolvedValue({ ok: true, ms: 12 });
+    await handleChainCardEvent(cardMsg(setKey('primary', 'deepseek-chat')));
+
+    expect(hoisted.probeChainEntry).toHaveBeenCalledWith({ id: 'deepseek-chat' });
+    expect(hoisted.store.get(CHAIN_KEY)?.value).toMatchObject({
+      entries: [{ id: 'deepseek-chat' }],
+    });
+  });
+
+  it('试连失败 → 不落库、保留原来的链，并说明原因', async () => {
+    await setActiveChain([{ id: 'zhipu-flash' }]);
+    hoisted.probeChainEntry.mockResolvedValue({
+      ok: false,
+      ms: 30,
+      error: '401 invalid api key',
+    });
+    await handleChainCardEvent(cardMsg(setKey('primary', 'deepseek-chat')));
+
+    expect(activeChain()).toEqual([{ id: 'zhipu-flash' }]);
+    expect(hoisted.store.get(CHAIN_KEY)?.value).toMatchObject({
+      entries: [{ id: 'zhipu-flash' }],
+    });
+    const desc = String(lastCard().desc);
+    expect(desc).toContain('切换失败');
+    expect(desc).toContain('DeepSeek');
+    expect(desc).toContain('401 invalid api key');
+    expect(desc).toContain('保留原来的链');
+  });
+
+  it('设兜底前同样试连；失败保持主模型不动', async () => {
+    await setActiveChain([{ id: 'zhipu-flash' }]);
+    hoisted.probeChainEntry.mockResolvedValue({
+      ok: false,
+      ms: 20,
+      error: 'missing DEEPSEEK_API_KEY',
+    });
+    await handleChainCardEvent(cardMsg(setKey('fallback', 'deepseek-chat')));
+
+    expect(hoisted.probeChainEntry).toHaveBeenCalledWith({ id: 'deepseek-chat' });
+    expect(activeChain()).toEqual([{ id: 'zhipu-flash' }]);
+    expect(String(lastCard().desc)).toContain('切换失败');
+  });
+
+  it('试连失败且没有原因 → 仍给出可读的失败提示', async () => {
+    await setActiveChain([{ id: 'zhipu-flash' }]);
+    hoisted.probeChainEntry.mockResolvedValue({ ok: false, ms: 5 });
+    await handleChainCardEvent(cardMsg(setKey('primary', 'deepseek-chat')));
+    expect(activeChain()).toEqual([{ id: 'zhipu-flash' }]);
+    expect(String(lastCard().desc)).toContain('试连失败');
+  });
+
+  it('「不用兜底」/「恢复默认」不试连（没有新套餐要验证）', async () => {
+    await setActiveChain([{ id: 'zhipu-flash' }, { id: 'deepseek-chat' }]);
+    await handleChainCardEvent(cardMsg(clearFallbackKey()));
+    await handleChainCardEvent(cardMsg(resetKey()));
+    expect(hoisted.probeChainEntry).not.toHaveBeenCalled();
+  });
+
   it('换主模型保留原兜底；选同一个不重复', async () => {
     await setActiveChain([{ id: 'zhipu-flash' }, { id: 'vercel' }]);
     await handleChainCardEvent(cardMsg(setKey('primary', 'deepseek-chat')));
@@ -493,6 +558,33 @@ describe('resolveProfileId', () => {
     expect(resolveProfileId('   ')).toBeNull();
     expect(resolveProfileId('换个便宜点的')).toBeNull();
   });
+
+  it('数据驱动：每个套餐都能用 id / 短名 / 别名解析回自己', () => {
+    for (const profile of Object.values(LLM_PROFILES)) {
+      expect(resolveProfileId(profile.id)).toBe(profile.id);
+      expect(resolveProfileId(profile.short)).toBe(profile.id);
+      for (const alias of profile.aliases ?? []) {
+        expect(resolveProfileId(alias)).toBe(profile.id);
+      }
+    }
+  });
+
+  it('别名均小写、无首尾空格、跨套餐不重复', () => {
+    const owner = new Map<string, string>();
+    for (const profile of Object.values(LLM_PROFILES)) {
+      for (const alias of profile.aliases ?? []) {
+        expect(alias).toBe(alias.trim().toLowerCase());
+        expect(owner.get(alias) ?? profile.id).toBe(profile.id);
+        owner.set(alias, profile.id);
+      }
+    }
+  });
+
+  it('最长命中优先：「openrouter nano」不会被 super 的 openrouter 抢走', () => {
+    expect(resolveProfileId('OpenRouter Nano')).toBe('openrouter-nemotron-nano');
+    expect(resolveProfileId('nemotron nano')).toBe('openrouter-nemotron-nano');
+    expect(resolveProfileId('nemotron')).toBe('openrouter-nemotron-super');
+  });
 });
 
 describe('管理员自然语言入口', () => {
@@ -538,6 +630,26 @@ describe('管理员自然语言入口', () => {
     expect(hoisted.store.get(CHAIN_KEY)?.value).toMatchObject({
       entries: [{ id: 'deepseek-chat' }],
     });
+  });
+
+  it('自然语言切换同样先试连：失败不落库', async () => {
+    await setActiveChain([{ id: 'zhipu-flash' }]);
+    hoisted.generateObjectSafe.mockResolvedValue({
+      intent: 'set_primary',
+      target: 'deepseek',
+    });
+    hoisted.probeChainEntry.mockResolvedValue({
+      ok: false,
+      ms: 20,
+      error: '429 rate limited',
+    });
+    expect(await handleAdminChainIntent('主模型换成 deepseek 吧', ADMIN)).toBe(true);
+    expect(hoisted.store.get(CHAIN_KEY)?.value).toMatchObject({
+      entries: [{ id: 'zhipu-flash' }],
+    });
+    const desc = String(lastCard().desc);
+    expect(desc).toContain('切换失败');
+    expect(desc).toContain('429 rate limited');
   });
 
   it('说换模型但没指名 → 发选择卡，不瞎猜', async () => {

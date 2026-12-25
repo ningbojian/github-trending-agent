@@ -7,12 +7,13 @@ import {
   clearActiveChain,
   entryShort,
   formatContextK,
+  profileApiKey,
   profileShort,
   refreshChain,
   setActiveChain,
   type ChainEntry,
 } from '../agent/llm-profiles.js';
-import { generateObjectSafe } from '../agent/llm.js';
+import { generateObjectSafe, probeChainEntry } from '../agent/llm.js';
 import { sendWeComButtonCard, sendWeComText, type WeComButtonCard } from './api.js';
 import type { InboundMessage } from './router.js';
 
@@ -27,6 +28,8 @@ import type { InboundMessage } from './router.js';
  *    服务端不存任何「刚才问过什么」的状态。
  *
  * 选择结果写 kv_cache（见 llm-profiles.ts），各实例 60 秒内生效。
+ * 写之前先用 probeChainEntry 给候选套餐发一条 1-token 试连请求：
+ * 不通就不落库、保留原来的链，并告诉管理员原因。
  */
 
 export const MODEL_CHAIN_FAILURE_REPLY = '切换失败，稍后再试。';
@@ -49,16 +52,7 @@ export function isChainAdmin(userid: string): boolean {
 
 function hasKey(profileId: string): boolean {
   const profile = LLM_PROFILES[profileId];
-  if (profile === undefined) return false;
-  const bag = env as unknown as Record<string, string | undefined>;
-  return profile.keyEnvs.some((name) => {
-    try {
-      const value = bag[name];
-      return typeof value === 'string' && value.trim() !== '';
-    } catch {
-      return false;
-    }
-  });
+  return profile !== undefined && profileApiKey(profile) !== null;
 }
 
 /** 给人看的链描述：「智谱 glm-4.7-flash → DeepSeek deepseek-chat」。 */
@@ -319,6 +313,18 @@ async function setSlot(
     }
   }
 
+  // 切换前先「试连」候选套餐（1-token 请求）：通了才落库；失败保留原来的链。
+  const candidate: ChainEntry = { id };
+  const probe = await probeChainEntry(candidate);
+  if (!probe.ok) {
+    const reason = (probe.error ?? '试连失败').slice(0, 80);
+    await sendChainStatus(
+      userid,
+      `切换失败：${entryShort(candidate)} ${reason}；保留原来的链。`,
+    );
+    return;
+  }
+
   await setActiveChain(next, Date.now(), userid);
   const missing = missingKeys(next);
   const lines = [`已切换：${describeHuman(next)}`];
@@ -385,31 +391,37 @@ const IntentSchema = z.object({
 
 export type ChainIntent = z.infer<typeof IntentSchema>;
 
+/** 匹配用的归一化：小写、去掉全部空白。 */
+function normalizeProfileText(text: string): string {
+  return text.trim().toLowerCase().replace(/\s+/g, '');
+}
+
 /** 把「deepseek」「智谱的 flash」「claude」这类说法落到套餐 id。 */
 export function resolveProfileId(target: string): string | null {
-  const raw = target.trim().toLowerCase().replace(/\s+/g, '');
+  const raw = normalizeProfileText(target);
   if (raw === '') return null;
   const profiles = Object.values(LLM_PROFILES);
   // 1) id 精确命中
   const byId = profiles.find((profile) => profile.id === raw);
   if (byId !== undefined) return byId.id;
   // 2) 模型名命中（glm-4.7-flash、deepseek-chat…）
-  const byModel = profiles.find((profile) => raw.includes(profile.model.toLowerCase()));
+  const byModel = profiles.find((profile) => raw.includes(normalizeProfileText(profile.model)));
   if (byModel !== undefined) return byModel.id;
-  // 3) 短名/标签命中：先长后短，避免「智谱 lite」被「智谱」抢走
-  const sorted = [...profiles].sort((a, b) => b.short.length - a.short.length);
-  const byShort = sorted.find((profile) =>
-    raw.includes(profile.short.toLowerCase().replace(/\s+/g, '')),
-  );
-  if (byShort !== undefined) return byShort.id;
-  if (raw.includes('openrouter') || raw.includes('nemotron')) {
-    return raw.includes('nano') ? 'openrouter-nemotron-nano' : 'openrouter-nemotron-super';
+  // 3) 短名/别名命中：全部来自套餐表数据（含 aliases），按最长命中优先，
+  //    避免「智谱 lite」被「智谱」抢走、「openrouter nano」被「openrouter」抢走。
+  const candidates: Array<{ id: string; key: string }> = [];
+  for (const profile of profiles) {
+    const short = normalizeProfileText(profile.short);
+    if (short !== '') candidates.push({ id: profile.id, key: short });
+    for (const alias of profile.aliases ?? []) {
+      const key = normalizeProfileText(alias);
+      if (key !== '') candidates.push({ id: profile.id, key });
+    }
   }
-  if (raw.includes('glm') || raw.includes('bigmodel')) return 'zhipu-flash';
-  if (raw.includes('tokenpass') || raw.includes('gateway')) return 'vercel';
-  if (raw.includes('深度求索') || raw.includes('ds')) return 'deepseek-chat';
-  if (raw.includes('sonnet')) return 'anthropic-sonnet';
-  return null;
+  const hit = candidates
+    .filter((candidate) => raw.includes(candidate.key))
+    .sort((a, b) => b.key.length - a.key.length)[0];
+  return hit?.id ?? null;
 }
 
 function buildIntentPrompt(text: string): string {

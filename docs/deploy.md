@@ -87,7 +87,7 @@ npm run db:audit
 | 环境变量 | 必填/可选 | 归属服务与取值 |
 | --- | --- | --- |
 | `NEON_DATABASE_URL` | 必填 | Neon：第 1 步的连接串 |
-| `LLM_PROVIDER` | 必填 | LLM：`anthropic` \| `openai` \| `deepseek` \| `ali` \| `mimo` \| `vercel` \| `zhipu` \| `moonshot` \| `doubao` \| `siliconflow` \| `openrouter` \| `gemini` \| `ollama` \| `custom`（常见厂商的内置 endpoint 见下表；不区分大小写，前后空格会被裁掉） |
+| `LLM_PROVIDER` | 必填 | LLM：`anthropic` \| `openai` \| `deepseek` \| `ali` \| `mimo` \| `vercel` \| `zhipu` \| `moonshot` \| `doubao` \| `siliconflow` \| `openrouter` \| `gemini` \| `ollama` \| `opencode` \| `custom`（常见厂商的内置 endpoint 见下表；不区分大小写，前后空格会被裁掉） |
 | `LLM_API_KEY` | 必填 | LLM：提供商 API Key（`ollama` 本地部署可填任意非空串） |
 | `LLM_MODEL` | 必填 | LLM：模型 ID（如 `glm-4.7-flash`、`deepseek-flash`、`kimi-k2-0905-preview`、`doubao-seed-1-6`） |
 | `LLM_BASE_URL` | **可选** | LLM：覆盖或自定义 OpenAI 兼容 endpoint（如 `https://your-proxy.example.com/v1`）。`LLM_PROVIDER=custom` 时**必填**；其他提供商填了就覆盖内置 endpoint |
@@ -127,9 +127,9 @@ npm run db:audit
 | `LLM_PROVIDER` | 内置 endpoint | 常见 `LLM_MODEL` 示例 |
 | --- | --- | --- |
 | `anthropic` | Anthropic 官方 | `claude-sonnet-4-6` |
-| `openai` | `https://api.openai.com/v1` | `gpt-4o-mini` |
-| `deepseek` | DeepSeek 官方 | `deepseek-flash` |
-| `ali` | 阿里云百炼（`@ai-sdk/alibaba`） | `qwen-plus` |
+| `openai` | OpenAI 兼容 `https://api.openai.com/v1` | `gpt-4o-mini` |
+| `deepseek` | OpenAI 兼容 `https://api.deepseek.com` | `deepseek-flash` |
+| `ali` | OpenAI 兼容 `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`（大陆账号用 `LLM_BASE_URL` 指到同区域） | `qwen-plus` |
 | `mimo` | `https://api.xiaomimimo.com/anthropic` | `mimo-v2.6-flash` |
 | `vercel` | Vercel AI Gateway `https://ai-gateway.vercel.sh/v1`（chat/completions；Token Pass） | `deepseek/deepseek-v4.1-flash`、`zai/glm-5.3-flash`、`moonshotai/kimi-k3` |
 | `zhipu` | `https://open.bigmodel.cn/api/paas/v4` | `glm-4.7-flash`（免费）、`glm-4.5-flash`（免费） |
@@ -139,6 +139,7 @@ npm run db:audit
 | `openrouter` | `https://openrouter.ai/api/v1` | `anthropic/claude-sonnet-4.5` |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-2.5-flash` |
 | `ollama` | `http://localhost:11434/v1`（本地/自托管） | `qwen3:8b` |
+| `opencode` | OpenAI 兼容 `https://opencode.ai/inference/go/openai/v1`（带 `x-opencode-session` 头） | `deepseek-v4.1-flash`、`glm-5.3-flash`、`kimi-k3` |
 | `custom` | 由 `LLM_BASE_URL` 指定（必填） | 任何 OpenAI 兼容网关 |
 
 > 只用到结构化输出（`generateObject`）与短文本生成：换成便宜模型即可，`REPO_SUMMARY_MODE=off` 更能把简介成本降到零。模型是否支持 JSON 输出由厂商决定，首次切换后看 Vercel 日志里是否出现 `[llm] provider=… model=…`（有输出即调用成功）。
@@ -147,7 +148,7 @@ npm run db:audit
 
 **模型套餐（`LLM_PROFILE` / 企微卡片与自然语言）**
 
-`src/agent/llm-profiles.ts` 是一张声明表：每个套餐写明协议、endpoint、模型和 Key 环境变量。绝大多数厂商是 OpenAI 兼容协议，共用一个 `chat/completions` 适配器；新增厂商通常只加一行。
+`src/agent/llm-profiles.ts` 是一张声明表：每个套餐写明协议（`openai` 兼容 / `anthropic`）、endpoint、模型、Key 环境变量（`keyEnvs` 直接按名字读环境变量，新增厂商的 Key 不用改 `config.ts`）、可选 `aliases`（管理员自然语言叫法，最长命中优先）与 `headers`（个别网关要的额外请求头）。所有 OpenAI 兼容套餐共用一个 `chat/completions` 适配器（`llm.ts` 的 `buildProfileModel`）；旧 `LLM_PROVIDER` 路径也只是查 `LEGACY_PROVIDERS` 表拼成一个「合成套餐」走同一个适配器。新增 OpenAI 兼容厂商只改套餐表一行；非 OpenAI 兼容协议才需要加适配器分支。
 
 - **默认免费**：不设 `LLM_PROFILE` 时，按已配置的免费 Key 自动拼默认链：`ZHIPU_API_KEY` → `zhipu-flash → zhipu-lite`，`OPENROUTER_API_KEY` → `openrouter-nemotron-super → openrouter-nemotron-nano`（接在智谱之后），不会烧按量套餐；一个免费 Key 都没有才回退到 `LLM_PROVIDER` 旧路径。
 - **OpenRouter 免费备用**：两个档分别是 `nvidia/nemotron-3.5-super-vl:free`（1M 上下文，质量优先）和 `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`（256K，单条更快）。免费模型走共享上游池，可能被上游 429；智谱两个档都失败才会轮到它们。需要临时换模型时可用 `openrouter-nemotron-super=模型ID` 覆盖。
@@ -157,7 +158,8 @@ npm run db:audit
   - 也可以点卡片：状态卡上有「换主模型 / 换兜底 / 价格 / 恢复默认」，选择卡每个套餐一个按钮；「价格」和问价会回一张文本表（模型、上下文、价格、当前链）。按钮回调走 `template_card_event` 的 `EventKey`，服务端不保存「刚才问过什么」的多轮状态。
   - 零模型兜底：所有模型都不可用时，管理员发「模型 / 套餐 / 价格 / 上下文」这类短消息会直接收到设置卡或问价表，不依赖意图模型——避免模型全挂时失去切换入口。
   选择写进 `kv_cache` 的 `llm:chain:v1`，各实例最多 60 秒内生效。
-- 缺 Key 的套餐在运行时会自动跳过并打 warning；`LLM_PROVIDER` / `LLM_API_KEY` / `LLM_MODEL` 仍然必填（zod），只在没有套餐时作为兼容回退。
+- **切换前先试连**：管理员点按钮/发话切换时，先用候选套餐发一条 1-token 请求（`probeChainEntry`，超时 8 秒）；通了才写入 `llm:chain:v1`，失败则保留原来的链并回一张状态卡说明原因（缺 Key、401、超时等）。「恢复默认」「不用兜底」不试连。
+- 缺 Key 的套餐在试连与运行时会自动跳过并打 warning；`LLM_PROVIDER` / `LLM_API_KEY` / `LLM_MODEL` 仍然必填（zod），只在没有套餐时作为兼容回退。
 - 价格与上下文集中在 `src/agent/llm-profiles.ts` 的套餐表（`contextK` / `priceNote` / `free`），状态卡的一行与问价表都读同一份数据；调价只改表并更新 `PRICE_AS_OF`，以厂商官网为准。
 - 真机验收：模板卡片在「微工作台」（个人微信侧）可能不显示，需在企业微信客户端里点一次按钮，确认能收到回调并回发新状态卡。
 

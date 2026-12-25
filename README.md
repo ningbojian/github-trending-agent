@@ -728,7 +728,7 @@ flowchart TD
 
 ### 大模型
 
-- **运营方模型**用于每日快照、观察、联想重排、每周复盘等后台任务；生效链优先取库里管理员切换的链（`llm:chain:v1`，最多 5 档），否则 `LLM_PROFILE` 显式链，否则默认免费链（只保留已配 Key 的免费套餐：`zhipu-flash → zhipu-lite`（`ZHIPU_API_KEY`，模型 `glm-4.7-flash` / `glm-4.5-flash`）与 `openrouter-nemotron-super → openrouter-nemotron-nano`（`OPENROUTER_API_KEY`））。链为空时回落旧 `LLM_PROVIDER/LLM_MODEL/LLM_API_KEY` 单模型路径；链内失败逐个换下一档。
+- **运营方模型**用于每日快照、观察、联想重排、每周复盘等后台任务；生效链优先取库里管理员切换的链（`llm:chain:v1`，最多 5 档），否则 `LLM_PROFILE` 显式链，否则默认免费链（只保留已配 Key 的免费套餐：`zhipu-flash → zhipu-lite`（`ZHIPU_API_KEY`，模型 `glm-4.7-flash` / `glm-4.5-flash`）与 `openrouter-nemotron-super → openrouter-nemotron-nano`（`OPENROUTER_API_KEY`））。链为空时回落旧 `LLM_PROVIDER/LLM_MODEL/LLM_API_KEY` 单模型路径；链内失败逐个换下一档。管理员切换前先发一条 1-token 试连，失败不落库、保留旧链。
 - **用户互动模型**用用户自己的 Key（`设置模型`，AES-256-GCM 存库）；没配 Key 时零模型调用，仅规则解析 + 搜索；每日互动上限默认 50 次（1–500 可调），超限当天只提示一次。
 - 没有用户 Key 时，普通搜索走 `fallbackParse`；有 Key 才读写共享解析缓存 `parse:v1`；工具循环只有用户 Key 才运行（最多 3 步、15s）。
 - 切换服务商/模型后看日志 `[llm] provider=… model=… input_tokens=… output_tokens=…`；失败的诊断写入 `kv_cache` 的 `llm:last-error`（6 小时 TTL，敏感串脱敏）。
@@ -747,14 +747,14 @@ LLM_MODEL=glm-4.7-flash
 # 有 OPENROUTER_API_KEY 时在末尾追加两个 OpenRouter 免费备用档
 ```
 
-支持的内置 `LLM_PROVIDER`（14 个，含 `custom`）：
+支持的内置 `LLM_PROVIDER`（15 个，含 `custom`）：
 
 | LLM_PROVIDER | 协议 / 内置 endpoint（`LLM_BASE_URL` 均可覆盖） |
 | --- | --- |
 | `anthropic` | Anthropic SDK（默认官方） |
-| `openai` | OpenAI SDK（默认 `https://api.openai.com/v1`） |
-| `deepseek` | DeepSeek SDK（默认 `api.deepseek.com`） |
-| `ali` | 阿里云百炼 `@ai-sdk/alibaba`（SDK 默认国际端点，大陆账号用 `LLM_BASE_URL` 指到同区域） |
+| `openai` | OpenAI 兼容 `.chatModel()`（默认 `https://api.openai.com/v1`） |
+| `deepseek` | OpenAI 兼容 `.chatModel()`（默认 `https://api.deepseek.com`） |
+| `ali` | OpenAI 兼容 `.chatModel()`（默认国际端点 `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`，大陆账号用 `LLM_BASE_URL` 指到同区域） |
 | `mimo` | Anthropic 兼容 `https://api.xiaomimimo.com/anthropic` |
 | `vercel` | OpenAI 兼容 `https://ai-gateway.vercel.sh/v1`（Vercel AI Gateway / Token Pass） |
 | `zhipu` | `https://open.bigmodel.cn/api/paas/v4` |
@@ -764,9 +764,10 @@ LLM_MODEL=glm-4.7-flash
 | `openrouter` | `https://openrouter.ai/api/v1` |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta/openai` |
 | `ollama` | `http://localhost:11434/v1` |
+| `opencode` | OpenAI 兼容 `https://opencode.ai/inference/go/openai/v1`（附带 `x-opencode-session` 头） |
 | `custom` | 无内置，必须配 `LLM_BASE_URL`（OpenAI 兼容） |
 
-提供商名不区分大小写、首尾空格会裁掉；`LLM_BASE_URL` 会覆盖内置 endpoint（`custom` 必填）。`vercel` 走 Vercel AI Gateway 的 Key（`AI_GATEWAY_API_KEY`，vck_ 开头；Token Pass 套餐的 featured 模型如 `deepseek/deepseek-v4.1-flash` 按官网价扣订阅额度；该网关只支持 chat/completions，代码固定用 `.chatModel()`）。
+提供商名不区分大小写、首尾空格会裁掉；`LLM_BASE_URL` 会覆盖内置 endpoint（`custom` 必填）。旧 `LLM_PROVIDER` 路径现在只是 `LEGACY_PROVIDERS` 表拼出的「合成套餐」：除 `anthropic`/`mimo` 走 Anthropic SDK 外，其余全部走 `@ai-sdk/openai-compatible` 的 `.chatModel()`，与套餐链共用同一个 `buildProfileModel` 适配器；套餐表里的 `aliases` / `headers` / `keyEnvs`（直接读环境变量，不用改 `config.ts`）也都是数据。`vercel` 走 Vercel AI Gateway 的 Key（`AI_GATEWAY_API_KEY`，vck_ 开头；Token Pass 套餐的 featured 模型如 `deepseek/deepseek-v4.1-flash` 按官网价扣订阅额度；该网关只支持 chat/completions，代码固定用 `.chatModel()`）。
 
 ### 其他环境变量与部署
 

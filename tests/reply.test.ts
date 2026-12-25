@@ -11,6 +11,7 @@ const apiMock = vi.hoisted(() => ({
 
 const llmMock = vi.hoisted(() => ({
   generateObjectSafe: vi.fn(),
+  probeChainEntry: vi.fn(),
 }));
 
 const searchMock = vi.hoisted(() => ({
@@ -54,6 +55,7 @@ vi.mock('../src/agent/digest', () => ({
 
 vi.mock('../src/agent/llm', () => ({
   generateObjectSafe: llmMock.generateObjectSafe,
+  probeChainEntry: llmMock.probeChainEntry,
 }));
 
 vi.mock('../src/agent/search', () => ({

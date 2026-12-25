@@ -8,11 +8,17 @@ const optionalString = z.preprocess(
   z.string().min(1).optional(),
 );
 
-const envSchema = z.object({
+/**
+ * 只声明必填项和需要显式校验的可选项；用 looseObject 保留其它环境变量——
+ * 套餐表的 keyEnvs（ZHIPU_API_KEY / OPENROUTER_API_KEY / DEEPSEEK_API_KEY /
+ * AI_GATEWAY_API_KEY / ANTHROPIC_API_KEY 等）直接按名字读 env，
+ * 新增厂商的 Key 只配环境变量即可，不必回来改这里。
+ */
+const envSchema = z.looseObject({
   // Neon Postgres（HTTP driver）
   NEON_DATABASE_URL: z.string().min(1),
-  // LLM 提供商（anthropic | openai | deepseek | ali | mimo | vercel | zhipu | moonshot |
-  // doubao | siliconflow | openrouter | gemini | ollama | custom）
+  // LLM 提供商（anthropic | openai | deepseek | ali | mimo | zhipu | moonshot |
+  // doubao | siliconflow | openrouter | gemini | ollama | opencode | vercel | custom）
   // 默认全免费：没配 LLM_PROFILE 时，按已配置的免费 Key 自动拼链
   // （ZHIPU_API_KEY → zhipu-flash → zhipu-lite；OPENROUTER_API_KEY → 两个 OpenRouter 免费档）；
   // 付费套餐只在显式配置或管理员切换后使用。
@@ -28,13 +34,9 @@ const envSchema = z.object({
   // 发「套餐 …」写入 kv_cache 覆盖本变量（无需重新部署）。
   // 不设置时：按已配置的免费 Key 自动走默认免费链，否则回退旧路径。
   LLM_PROFILE: optionalString,
-  // 可选：各厂商 Key。套餐表按 keyEnv 读取，缺哪个就跳过哪个套餐；
-  // 都不配时继续用 LLM_API_KEY + LLM_PROVIDER 的老路径。
-  ZHIPU_API_KEY: optionalString,
-  OPENROUTER_API_KEY: optionalString,
-  DEEPSEEK_API_KEY: optionalString,
-  AI_GATEWAY_API_KEY: optionalString,
-  ANTHROPIC_API_KEY: optionalString,
+  // 各厂商 Key（ZHIPU_API_KEY / OPENROUTER_API_KEY / DEEPSEEK_API_KEY /
+  // AI_GATEWAY_API_KEY / ANTHROPIC_API_KEY …）不在这里逐个声明：
+  // LLM_PROFILES.keyEnvs 直接按名字读 env；缺哪个就跳过哪个套餐。
   // 企业微信自建应用
   WECOM_CORP_ID: z.string().min(1),
   WECOM_AGENT_ID: z.string().min(1),

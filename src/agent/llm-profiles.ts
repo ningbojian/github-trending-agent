@@ -123,19 +123,20 @@ export const LLM_PROFILES: Record<string, LlmProfile> = {
     free: false,
     note: '忙时价格翻倍；缓存命中更便宜',
   },
-  'opencode-go': {
-    id: 'opencode-go',
-    label: 'OpenCode Go',
-    short: 'OpenCode',
+  'vercel': {
+    id: 'vercel',
+    label: 'Vercel AI Gateway（Token Pass）',
+    short: 'Vercel',
     api: 'openai',
-    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
-    model: 'deepseek-v4.1-flash',
+    baseUrl: 'https://ai-gateway.vercel.sh/v1',
+    // Token Pass 的 featured 模型；别名会跟随最新快照（当前指向 -1214）。
+    model: 'deepseek/deepseek-v4.1-flash',
     // 兼容上线前的部署：只有 LLM_API_KEY 也能继续用。
-    keyEnvs: ['OPENCODE_API_KEY', 'LLM_API_KEY'],
+    keyEnvs: ['AI_GATEWAY_API_KEY', 'LLM_API_KEY'],
     contextK: 1000,
-    priceNote: '$10/月订阅',
+    priceNote: 'Token Pass $5/月（含 $100 额度）',
     free: false,
-    note: '订阅内含额度',
+    note: 'featured 模型按官网价扣订阅额度；5 小时窗口最多用 20%，超出走团队 AI Gateway 余额',
   },
   'anthropic-sonnet': {
     id: 'anthropic-sonnet',

@@ -742,7 +742,7 @@ LLM_MODEL=glm-4.7-flash
 # LLM_PROFILE=zhipu-flash,deepseek-chat,anthropic-sonnet
 # 内置套餐见 src/agent/llm-profiles.ts（如 zhipu-flash=glm-4.7-flash、
 # zhipu-lite=glm-4.5-flash、openrouter-nemotron-super/nano、
-# deepseek-chat=deepseek-flash、opencode-go=deepseek-v4.1-flash、anthropic-sonnet=claude-sonnet-4-6）
+# deepseek-chat=deepseek-flash、vercel=deepseek/deepseek-v4.1-flash、anthropic-sonnet=claude-sonnet-4-6）
 # 免费默认链：ZHIPU_API_KEY -> zhipu-flash/zhipu-lite
 # 有 OPENROUTER_API_KEY 时在末尾追加两个 OpenRouter 免费备用档
 ```
@@ -756,7 +756,7 @@ LLM_MODEL=glm-4.7-flash
 | `deepseek` | DeepSeek SDK（默认 `api.deepseek.com`） |
 | `ali` | 阿里云百炼 `@ai-sdk/alibaba`（SDK 默认国际端点，大陆账号用 `LLM_BASE_URL` 指到同区域） |
 | `mimo` | Anthropic 兼容 `https://api.xiaomimimo.com/anthropic` |
-| `opencode` | OpenAI 兼容 `https://opencode.ai/inference/go/openai/v1`（Go 订阅默认） |
+| `vercel` | OpenAI 兼容 `https://ai-gateway.vercel.sh/v1`（Vercel AI Gateway / Token Pass） |
 | `zhipu` | `https://open.bigmodel.cn/api/paas/v4` |
 | `moonshot` | `https://api.moonshot.cn/v1` |
 | `doubao` | `https://ark.cn-beijing.volces.com/api/v3` |
@@ -766,7 +766,7 @@ LLM_MODEL=glm-4.7-flash
 | `ollama` | `http://localhost:11434/v1` |
 | `custom` | 无内置，必须配 `LLM_BASE_URL`（OpenAI 兼容） |
 
-提供商名不区分大小写、首尾空格会裁掉；`LLM_BASE_URL` 会覆盖内置 endpoint（`custom` 必填）。`opencode` 走 OpenCode Console 的 Key：Go 订阅留空 `LLM_BASE_URL`；按量付费设为 `https://opencode.ai/inference/openai/v1`（该网关只支持 chat/completions，代码固定用 `.chatModel()`）。
+提供商名不区分大小写、首尾空格会裁掉；`LLM_BASE_URL` 会覆盖内置 endpoint（`custom` 必填）。`vercel` 走 Vercel AI Gateway 的 Key（`AI_GATEWAY_API_KEY`，vck_ 开头；Token Pass 套餐的 featured 模型如 `deepseek/deepseek-v4.1-flash` 按官网价扣订阅额度；该网关只支持 chat/completions，代码固定用 `.chatModel()`）。
 
 ### 其他环境变量与部署
 

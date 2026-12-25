@@ -52,7 +52,7 @@ beforeEach(() => {
   mocks.createAnthropic.mockImplementation(() => fakeProvider('anthropic'));
   mocks.createOpenAI.mockImplementation(() => fakeProvider('openai'));
   mocks.createOpenAICompatible.mockImplementation(() => ({
-    chatModel: (modelId: string) => ({ provider: 'opencode-chat', modelId }),
+    chatModel: (modelId: string) => ({ provider: 'compatible-chat', modelId }),
   }));
   mocks.createDeepSeek.mockImplementation(() => fakeProvider('deepseek'));
   mocks.createAlibaba.mockImplementation(() => fakeProvider('ali'));
@@ -147,21 +147,20 @@ describe('llm provider branching', () => {
     expect(mocks.createAlibaba).not.toHaveBeenCalled();
   });
 
-  it('opencode: 用 OpenAI 兼容客户端，避免发出 OpenAI 专有的 structured outputs', () => {
+  it('vercel: 用 OpenAI 兼容客户端，避免发出 OpenAI 专有的 structured outputs', () => {
     // 线上症状：所有简介都退化成英文截断，说明 generateObject 每次都失败。
     // 根因在请求体：@ai-sdk/openai 的 .chat() 会强制带
     // response_format={type:'json_schema',strict:true}（OpenAI Structured
-    // Outputs）。OpenCode Go 网关背后的 DeepSeek 等模型只认
+    // Outputs）。AI Gateway 背后的 DeepSeek 等模型只认
     // {type:'json_object'}，收到 json_schema 直接 400。
-    // 官方为该网关标注的 AI SDK 包就是 @ai-sdk/openai-compatible。
-    mocks.env.LLM_PROVIDER = 'opencode';
+    // 统一走 @ai-sdk/openai-compatible 的 chatModel。
+    mocks.env.LLM_PROVIDER = 'vercel';
 
-    expect(llm()).toEqual({ provider: 'opencode-chat', modelId: 'test-model' });
+    expect(llm()).toEqual({ provider: 'compatible-chat', modelId: 'test-model' });
     expect(mocks.createOpenAICompatible).toHaveBeenCalledWith({
-      name: 'opencode',
+      name: 'vercel',
       apiKey: 'test-llm-api-key',
-      baseURL: 'https://opencode.ai/inference/go/openai/v1',
-      headers: { 'x-opencode-session': 'ghtrending-digest' },
+      baseURL: 'https://ai-gateway.vercel.sh/v1',
     });
     // 绝不能走 @ai-sdk/openai（默认入口是 /responses，
     // 且会带上 json_schema structured outputs）。
@@ -169,17 +168,16 @@ describe('llm provider branching', () => {
     expect(mocks.createAnthropic).not.toHaveBeenCalled();
   });
 
-  it('opencode: honours LLM_BASE_URL (pay-as-you-go endpoint)', () => {
-    mocks.env.LLM_PROVIDER = 'opencode';
-    mocks.env.LLM_BASE_URL = 'https://opencode.ai/inference/openai/v1';
+  it('vercel: honours LLM_BASE_URL (proxy / self-hosted gateway)', () => {
+    mocks.env.LLM_PROVIDER = 'vercel';
+    mocks.env.LLM_BASE_URL = 'https://gateway.example.com/v1';
 
     llm();
 
     expect(mocks.createOpenAICompatible).toHaveBeenCalledWith({
-      name: 'opencode',
+      name: 'vercel',
       apiKey: 'test-llm-api-key',
-      baseURL: 'https://opencode.ai/inference/openai/v1',
-      headers: { 'x-opencode-session': 'ghtrending-digest' },
+      baseURL: 'https://gateway.example.com/v1',
     });
   });
 
@@ -259,7 +257,7 @@ describe('llm provider branching', () => {
 
     expect(() => llm()).toThrow(/vertex/);
     expect(() => llm()).toThrow(/anthropic, openai, deepseek, ali, mimo/);
-    expect(() => llm()).toThrow(/opencode/);
+    expect(() => llm()).toThrow(/vercel/);
     expect(mocks.createAnthropic).not.toHaveBeenCalled();
     expect(mocks.createOpenAI).not.toHaveBeenCalled();
     expect(mocks.createDeepSeek).not.toHaveBeenCalled();
@@ -290,7 +288,7 @@ describe('generateObjectSafe — 用户自备 Key（override）', () => {
     );
   });
 
-  it('走 createOpenAICompatible + chatModel（与 opencode 同一个理由：最朴素的 chat/completions）', async () => {
+  it('走 createOpenAICompatible + chatModel（与 vercel 同一个理由：最朴素的 chat/completions）', async () => {
     mocks.generateObject.mockResolvedValue({ object: { ok: true } });
 
     await generateObjectSafe(schema, 'p', OVERRIDE);
@@ -302,7 +300,7 @@ describe('generateObjectSafe — 用户自备 Key（override）', () => {
       headers: {},
     });
     expect(mocks.generateObject).toHaveBeenCalledWith({
-      model: { provider: 'opencode-chat', modelId: OVERRIDE.model },
+      model: { provider: 'compatible-chat', modelId: OVERRIDE.model },
       schema,
       prompt: 'p',
       maxRetries: 0,
@@ -380,7 +378,7 @@ describe('llmFor', () => {
 
     expect(
       llmFor({ baseUrl: 'https://x.example.com/v1', model: 'm', apiKey: 'k' }),
-    ).toEqual({ provider: 'opencode-chat', modelId: 'm' });
+    ).toEqual({ provider: 'compatible-chat', modelId: 'm' });
   });
 });
 

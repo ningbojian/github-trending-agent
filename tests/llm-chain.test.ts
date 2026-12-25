@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
     ZHIPU_API_KEY: 'zhipu-key' as string | undefined,
     OPENROUTER_API_KEY: undefined as string | undefined,
     DEEPSEEK_API_KEY: 'deepseek-key' as string | undefined,
-    OPENCODE_API_KEY: undefined as string | undefined,
+    AI_GATEWAY_API_KEY: undefined as string | undefined,
     ANTHROPIC_API_KEY: undefined as string | undefined,
     LLM_PROVIDER: 'anthropic',
     LLM_API_KEY: 'legacy-key',

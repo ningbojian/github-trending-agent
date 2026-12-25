@@ -87,7 +87,7 @@ npm run db:audit
 | 环境变量 | 必填/可选 | 归属服务与取值 |
 | --- | --- | --- |
 | `NEON_DATABASE_URL` | 必填 | Neon：第 1 步的连接串 |
-| `LLM_PROVIDER` | 必填 | LLM：`anthropic` \| `openai` \| `deepseek` \| `ali` \| `mimo` \| `opencode` \| `zhipu` \| `moonshot` \| `doubao` \| `siliconflow` \| `openrouter` \| `gemini` \| `ollama` \| `custom`（常见厂商的内置 endpoint 见下表；不区分大小写，前后空格会被裁掉） |
+| `LLM_PROVIDER` | 必填 | LLM：`anthropic` \| `openai` \| `deepseek` \| `ali` \| `mimo` \| `vercel` \| `zhipu` \| `moonshot` \| `doubao` \| `siliconflow` \| `openrouter` \| `gemini` \| `ollama` \| `custom`（常见厂商的内置 endpoint 见下表；不区分大小写，前后空格会被裁掉） |
 | `LLM_API_KEY` | 必填 | LLM：提供商 API Key（`ollama` 本地部署可填任意非空串） |
 | `LLM_MODEL` | 必填 | LLM：模型 ID（如 `glm-4.7-flash`、`deepseek-flash`、`kimi-k2-0905-preview`、`doubao-seed-1-6`） |
 | `LLM_BASE_URL` | **可选** | LLM：覆盖或自定义 OpenAI 兼容 endpoint（如 `https://your-proxy.example.com/v1`）。`LLM_PROVIDER=custom` 时**必填**；其他提供商填了就覆盖内置 endpoint |
@@ -95,7 +95,7 @@ npm run db:audit
 | `ZHIPU_API_KEY` | **可选** | 智谱 Key（套餐 `zhipu-flash` / `zhipu-lite` 用；免费注册，默认链靠它） |
 | `OPENROUTER_API_KEY` | **可选** | OpenRouter Key（套餐 `openrouter-nemotron-super` / `openrouter-nemotron-nano` 用；免费档 50 次/天，配了会自动追加到默认免费链末尾兜底） |
 | `DEEPSEEK_API_KEY` | **可选** | DeepSeek Key（套餐 `deepseek-chat` 用，模型为 `deepseek-flash`） |
-| `OPENCODE_API_KEY` | **可选** | OpenCode Key（套餐 `opencode-go` 用；也可继续复用 `LLM_API_KEY`） |
+| `AI_GATEWAY_API_KEY` | **可选** | Vercel AI Gateway Key（`vck_` 开头；套餐 `vercel` 用，Token Pass 订阅的 featured 模型按官网价扣订阅额度；也可复用 `LLM_API_KEY`） |
 | `ANTHROPIC_API_KEY` | **可选** | Anthropic Key（套餐 `anthropic-sonnet` 用） |
 | `REPO_SUMMARY_MODE` | **可选** | 仓库中文简介：缺省/`llm` = 批量调 LLM 生成短简介、长简介与「适合谁」，全局缓存（`repo-zh:<fullName>` / `repo-long:v1:<fullName>` / `repo-fit:v1:<fullName>`，180 天）；设 `off` = 停止新生成（已缓存的仍可读）：28 字简介退化为英文 description 截断，长简介/适合谁不生成，企微标题退回短句或只留仓库名。注意每日快照里的 Abstract 仍会调用一次模型，所以是「每天一次」而不是零 token |
 | `WECOM_CORP_ID` | 必填 | 企业微信：企业 ID（第 3 步记录） |
@@ -131,7 +131,7 @@ npm run db:audit
 | `deepseek` | DeepSeek 官方 | `deepseek-flash` |
 | `ali` | 阿里云百炼（`@ai-sdk/alibaba`） | `qwen-plus` |
 | `mimo` | `https://api.xiaomimimo.com/anthropic` | `mimo-v2.6-flash` |
-| `opencode` | OpenCode Go 订阅 `https://opencode.ai/inference/go/openai/v1`（chat/completions） | `deepseek-v4.1-flash`、`glm-5.3-flash`、`kimi-k3` |
+| `vercel` | Vercel AI Gateway `https://ai-gateway.vercel.sh/v1`（chat/completions；Token Pass） | `deepseek/deepseek-v4.1-flash`、`zai/glm-5.3-flash`、`moonshotai/kimi-k3` |
 | `zhipu` | `https://open.bigmodel.cn/api/paas/v4` | `glm-4.7-flash`（免费）、`glm-4.5-flash`（免费） |
 | `moonshot` | `https://api.moonshot.cn/v1` | `kimi-k2-0905-preview` |
 | `doubao` | `https://ark.cn-beijing.volces.com/api/v3` | `doubao-seed-1-6`（或推理接入点 ID） |
@@ -143,7 +143,7 @@ npm run db:audit
 
 > 只用到结构化输出（`generateObject`）与短文本生成：换成便宜模型即可，`REPO_SUMMARY_MODE=off` 更能把简介成本降到零。模型是否支持 JSON 输出由厂商决定，首次切换后看 Vercel 日志里是否出现 `[llm] provider=… model=…`（有输出即调用成功）。
 
-> **OpenCode Go**：在 <https://opencode.ai/console/login> 订阅 Go（$10/月，仅限单成员 workspace）并创建 API Key，填 `LLM_PROVIDER=opencode`、`LLM_MODEL=deepseek-v4.1-flash`、`LLM_BASE_URL` **留空**。改用按量付费余额时只把 `LLM_BASE_URL` 设为 `https://opencode.ai/inference/openai/v1`。该网关只提供 OpenAI 兼容 chat/completions，代码里固定走 `.chat()`；若模型报区域限制，到 Console → Settings › Privacy 把 Regions 设为 `Global`。
+> **Vercel Token Pass / AI Gateway**：在 Vercel 团队订阅 Token Pass（$5/月，含 $100/月 featured 模型额度；Token Pass Plus $20/月含 $200 且无 5 小时窗口；普通档 5 小时窗口最多用 20%），在 AI Gateway 创建 API Key（`vck_` 开头）填到 `AI_GATEWAY_API_KEY`。套餐 `vercel` 默认模型 `deepseek/deepseek-v4.1-flash`（别名跟随最新快照，当前指向 `-1214`）；也可用旧路径 `LLM_PROVIDER=vercel`、`LLM_MODEL=deepseek/deepseek-v4.1-flash`、`LLM_BASE_URL` **留空**。只有 featured 模型（`deepseek/deepseek-v4.1-flash*`、`zai/glm-5.3*`、`moonshotai/kimi-k3*`、`amazon/ergo-1.0`）扣订阅额度，其余模型按官网价走团队 AI Gateway 余额；标准 Key 额度用完后自动回退到余额。该网关只提供 OpenAI 兼容 chat/completions，代码里固定走 `.chatModel()`。
 
 **模型套餐（`LLM_PROFILE` / 企微卡片与自然语言）**
 

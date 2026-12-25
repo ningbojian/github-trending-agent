@@ -16,7 +16,7 @@ const hoisted = vi.hoisted(() => ({
     ZHIPU_API_KEY: 'zhipu-key' as string | undefined,
     OPENROUTER_API_KEY: undefined as string | undefined,
     DEEPSEEK_API_KEY: undefined as string | undefined,
-    OPENCODE_API_KEY: undefined as string | undefined,
+    AI_GATEWAY_API_KEY: undefined as string | undefined,
     ANTHROPIC_API_KEY: undefined as string | undefined,
     LLM_API_KEY: 'legacy-key' as string | undefined,
     WECOM_ADMIN_USERID: 'admin1' as string | undefined,
@@ -154,7 +154,7 @@ beforeEach(async () => {
   hoisted.env.ZHIPU_API_KEY = 'zhipu-key';
   hoisted.env.OPENROUTER_API_KEY = undefined;
   hoisted.env.DEEPSEEK_API_KEY = undefined;
-  hoisted.env.OPENCODE_API_KEY = undefined;
+  hoisted.env.AI_GATEWAY_API_KEY = undefined;
   hoisted.env.LLM_API_KEY = 'legacy-key';
   hoisted.env.WECOM_ADMIN_USERID = ADMIN;
   resetChainCache();
@@ -387,15 +387,15 @@ describe('卡片状态机', () => {
   });
 
   it('换主模型保留原兜底；选同一个不重复', async () => {
-    await setActiveChain([{ id: 'zhipu-flash' }, { id: 'opencode-go' }]);
+    await setActiveChain([{ id: 'zhipu-flash' }, { id: 'vercel' }]);
     await handleChainCardEvent(cardMsg(setKey('primary', 'deepseek-chat')));
     expect(hoisted.store.get(CHAIN_KEY)?.value).toMatchObject({
-      entries: [{ id: 'deepseek-chat' }, { id: 'opencode-go' }],
+      entries: [{ id: 'deepseek-chat' }, { id: 'vercel' }],
     });
 
-    await handleChainCardEvent(cardMsg(setKey('primary', 'opencode-go')));
+    await handleChainCardEvent(cardMsg(setKey('primary', 'vercel')));
     expect(hoisted.store.get(CHAIN_KEY)?.value).toMatchObject({
-      entries: [{ id: 'opencode-go' }],
+      entries: [{ id: 'vercel' }],
     });
   });
 
@@ -459,10 +459,10 @@ describe('卡片状态机', () => {
 
   it('再长的提示也压在企微 desc 128 字节内', async () => {
     hoisted.env.LLM_API_KEY = undefined;
-    await setActiveChain([{ id: 'deepseek-chat' }, { id: 'opencode-go' }]);
+    await setActiveChain([{ id: 'deepseek-chat' }, { id: 'vercel' }]);
     await sendChainStatus(
       ADMIN,
-      '已切换：DeepSeek deepseek-flash → OpenCode deepseek-v4.1-flash',
+      '已切换：DeepSeek deepseek-flash → Vercel deepseek/deepseek-v4.1-flash',
     );
     const desc = String(lastCard().desc);
     expect(new TextEncoder().encode(desc).length).toBeLessThanOrEqual(128);
@@ -480,7 +480,9 @@ describe('resolveProfileId', () => {
     expect(resolveProfileId('智谱')).toBe('zhipu-flash');
     expect(resolveProfileId('智谱 Lite')).toBe('zhipu-lite');
     expect(resolveProfileId('claude')).toBe('anthropic-sonnet');
-    expect(resolveProfileId('opencode')).toBe('opencode-go');
+    expect(resolveProfileId('vercel')).toBe('vercel');
+    expect(resolveProfileId('Vercel Token Pass')).toBe('vercel');
+    expect(resolveProfileId('token pass')).toBe('vercel');
     expect(resolveProfileId('nemotron super')).toBe('openrouter-nemotron-super');
     expect(resolveProfileId('openrouter nano')).toBe('openrouter-nemotron-nano');
     expect(resolveProfileId('openrouter')).toBe('openrouter-nemotron-super');

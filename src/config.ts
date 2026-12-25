@@ -11,7 +11,7 @@ const optionalString = z.preprocess(
 const envSchema = z.object({
   // Neon Postgres（HTTP driver）
   NEON_DATABASE_URL: z.string().min(1),
-  // LLM 提供商（anthropic | openai | deepseek | ali | mimo | opencode | zhipu | moonshot |
+  // LLM 提供商（anthropic | openai | deepseek | ali | mimo | vercel | zhipu | moonshot |
   // doubao | siliconflow | openrouter | gemini | ollama | custom）
   // 默认全免费：没配 LLM_PROFILE 时，按已配置的免费 Key 自动拼链
   // （ZHIPU_API_KEY → zhipu-flash → zhipu-lite；OPENROUTER_API_KEY → 两个 OpenRouter 免费档）；
@@ -33,7 +33,7 @@ const envSchema = z.object({
   ZHIPU_API_KEY: optionalString,
   OPENROUTER_API_KEY: optionalString,
   DEEPSEEK_API_KEY: optionalString,
-  OPENCODE_API_KEY: optionalString,
+  AI_GATEWAY_API_KEY: optionalString,
   ANTHROPIC_API_KEY: optionalString,
   // 企业微信自建应用
   WECOM_CORP_ID: z.string().min(1),

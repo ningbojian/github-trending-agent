@@ -742,7 +742,7 @@ LLM_MODEL=glm-4.7-flash
 # LLM_PROFILE=zhipu-flash,deepseek-chat,anthropic-sonnet
 # Built-in profiles live in src/agent/llm-profiles.ts (e.g. zhipu-flash=glm-4.7-flash,
 # zhipu-lite=glm-4.5-flash, openrouter-nemotron-super/nano,
-# deepseek-chat=deepseek-flash, opencode-go=deepseek-v4.1-flash, anthropic-sonnet=claude-sonnet-4-6)
+# deepseek-chat=deepseek-flash, vercel=deepseek/deepseek-v4.1-flash, anthropic-sonnet=claude-sonnet-4-6)
 # Default free chain: ZHIPU_API_KEY -> zhipu-flash/zhipu-lite
 # With OPENROUTER_API_KEY, two OpenRouter free backups are appended at the end
 ```
@@ -756,7 +756,7 @@ Built-in `LLM_PROVIDER` values (14, including `custom`):
 | `deepseek` | DeepSeek SDK (default `api.deepseek.com`) |
 | `ali` | Alibaba Cloud Bailian `@ai-sdk/alibaba` (SDK defaults to the international endpoint; mainland accounts point `LLM_BASE_URL` at the same-region endpoint) |
 | `mimo` | Anthropic-compatible `https://api.xiaomimimo.com/anthropic` |
-| `opencode` | OpenAI-compatible `https://opencode.ai/inference/go/openai/v1` (Go subscription default) |
+| `vercel` | OpenAI-compatible `https://ai-gateway.vercel.sh/v1` (Vercel AI Gateway / Token Pass) |
 | `zhipu` | `https://open.bigmodel.cn/api/paas/v4` |
 | `moonshot` | `https://api.moonshot.cn/v1` |
 | `doubao` | `https://ark.cn-beijing.volces.com/api/v3` |
@@ -766,7 +766,7 @@ Built-in `LLM_PROVIDER` values (14, including `custom`):
 | `ollama` | `http://localhost:11434/v1` |
 | `custom` | No built-in endpoint; `LLM_BASE_URL` is required (OpenAI-compatible) |
 
-Provider names are case-insensitive and trimmed; `LLM_BASE_URL` overrides the built-in endpoint (`custom` requires it). `opencode` uses an OpenCode Console key: leave `LLM_BASE_URL` empty for the Go subscription; set it to `https://opencode.ai/inference/openai/v1` for pay-as-you-go (that gateway only supports chat/completions, and the code pins `.chatModel()`).
+Provider names are case-insensitive and trimmed; `LLM_BASE_URL` overrides the built-in endpoint (`custom` requires it). `vercel` uses a Vercel AI Gateway key (`AI_GATEWAY_API_KEY`, `vck_` prefix; Token Pass featured models such as `deepseek/deepseek-v4.1-flash` draw on the subscription allowance at list price; that gateway only supports chat/completions, and the code pins `.chatModel()`).
 
 ### Other environment variables and deployment
 

@@ -30,7 +30,7 @@ const LLM_PROVIDERS = [
   'openrouter',
   'gemini',
   'ollama',
-  'opencode',
+  'vercel',
   'custom',
 ] as const;
 
@@ -38,11 +38,11 @@ const LLM_PROVIDERS = [
 const MIMO_BASE_URL = 'https://api.xiaomimimo.com/anthropic';
 
 /**
- * OpenCode Go 订阅的推理网关（OpenAI 兼容 chat/completions）。
- * 按量付费（Console 余额）用同一客户端，只把 LLM_BASE_URL 指到
- * https://opencode.ai/inference/openai/v1 即可。
+ * Vercel AI Gateway（OpenAI 兼容 chat/completions）。
+ * Token Pass 订阅的 featured 模型（如 deepseek/deepseek-v4.1-flash）走这里；
+ * 认证用 AI Gateway API Key（AI_GATEWAY_API_KEY，vck_ 开头）。
  */
-const OPENCODE_GO_BASE_URL = 'https://opencode.ai/inference/go/openai/v1';
+const AI_GATEWAY_BASE_URL = 'https://ai-gateway.vercel.sh/v1';
 
 /**
  * OpenAI 兼容协议的常见厂商 endpoint（`LLM_BASE_URL` 可覆盖任意一家）。
@@ -93,19 +93,17 @@ export function llm(): LanguageModel {
     case 'mimo':
       // 小米 MiMo 提供 Anthropic 兼容协议，复用 Anthropic 客户端并覆盖 baseURL。
       return createAnthropic({ apiKey, baseURL: baseURL ?? MIMO_BASE_URL })(modelId);
-    case 'opencode':
-      // 必须用 @ai-sdk/openai-compatible（也是官方为该网关标注的包），不能
-      // 用 @ai-sdk/openai：后者的 chat 模型会把 generateObject 变成
+    case 'vercel':
+      // 和套餐链同一个理由：必须用 @ai-sdk/openai-compatible 的 chatModel，
+      // 不能用 @ai-sdk/openai —— 后者会把 generateObject 变成
       // response_format={type:'json_schema',strict:true}（OpenAI 专有的
       // Structured Outputs），而网关背后的 DeepSeek 等模型只认
       // {type:'json_object'}，收到 json_schema 直接 400 —— 表现为简介全部
       // 退化成英文截断。这里发出的才是最朴素的 chat/completions 请求。
       return createOpenAICompatible({
-        name: 'opencode',
+        name: 'vercel',
         apiKey,
-        baseURL: baseURL?.trim() || OPENCODE_GO_BASE_URL,
-        // OpenCode Go 要求带会话标识，否则 400 MissingSessionID。
-        headers: { 'x-opencode-session': 'ghtrending-digest' },
+        baseURL: baseURL?.trim() || AI_GATEWAY_BASE_URL,
       }).chatModel(modelId);
     default:
       break;
@@ -171,7 +169,7 @@ function profileApiKey(profile: LlmProfile): string | null {
 /**
  * 按套餐表实例化模型。
  *
- * 统一走 OpenAI 兼容的 chatModel（与 opencode 分支同一个理由：不能变成
+ * 统一走 OpenAI 兼容的 chatModel（与 vercel 分支同一个理由：不能变成
  * OpenAI 专有的 json_schema Structured Outputs，否则 GLM/DeepSeek 直接 400）。
  */
 function buildProfileModel(
@@ -267,7 +265,7 @@ export type LlmChoice =
  * 用给定配置建模型（用户自备 Key）。
  *
  * 统一走 OpenAI 兼容的 chatModel：用户填的是「OpenAI 兼容 endpoint」，
- * 用 .chatModel() 发出的才是最朴素的 /chat/completions —— 与 opencode
+ * 用 .chatModel() 发出的才是最朴素的 /chat/completions —— 与 vercel
  * 分支同一个理由（不能变成 OpenAI 专有的 json_schema Structured Outputs，
  * 否则 DeepSeek / 智谱这类后端直接 400）。
  */

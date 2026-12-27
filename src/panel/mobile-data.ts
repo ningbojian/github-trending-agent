@@ -1,3 +1,4 @@
+import { waitUntil } from '@vercel/functions';
 import { and, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import { db } from '../db/client.js';
 import { env } from '../config.js';
@@ -23,7 +24,7 @@ import {
   type FeedbackKind,
 } from '../agent/taste.js';
 import { loadRepoSummaries, looksChinese } from '../agent/repo-summary.js';
-import { loadStorySummaries } from '../agent/story-summary.js';
+import { loadStorySummaries, type StorySummary } from '../agent/story-summary.js';
 import { cleanStoryDescription, htmlToText } from '../shared/html-text.js';
 import type { SentDigest } from '../agent/sent-digest.js';
 import { shanghaiToday } from '../agent/time.js';
@@ -255,6 +256,30 @@ export function rankWeeklyReads(rows: MobileReadingRow[]): MobileReadingItem[] {
   return picked;
 }
 
+export interface MobileWeeklyReadsOptions {
+  /**
+   * 中文标题/摘要怎么补：
+   * - 'background'（面板默认）：本次只读 180 天缓存，未命中的交给 waitUntil
+   *   后台补译——点「热榜」不能为了 5 条标题等一次模型调用，更不能等它超时；
+   * - 'wait'（cron 预热）：等翻译落库，让用户第一次打开就是中文。
+   */
+  translate?: 'background' | 'wait';
+}
+
+function attachStorySummaries(
+  picked: MobileReadingItem[],
+  summaries: Map<string, StorySummary>,
+): MobileReadingItem[] {
+  return picked.map((item) => {
+    if (!item.sourceId) return item;
+    // loadStorySummaries 的结果 key 是 `source:sourceId`（不是带前缀的 KV key）。
+    const summary = summaries.get(`${item.source}:${item.sourceId}`);
+    return summary
+      ? { ...item, titleZh: summary.title, abstractZh: summary.abstract || undefined }
+      : item;
+  });
+}
+
 /**
  * 本周值得读：source_items 里 HN / Lobsters 最近 7 天的条目。
  *
@@ -265,7 +290,9 @@ export function rankWeeklyReads(rows: MobileReadingRow[]): MobileReadingItem[] {
 export async function mobileWeeklyReads(
   now: Date = new Date(),
   days = 7,
+  options: MobileWeeklyReadsOptions = {},
 ): Promise<MobileReadingItem[]> {
+  const translate = options.translate ?? 'background';
   try {
     const start = shanghaiToday(new Date(now.getTime() - (days - 1) * 24 * 60 * 60 * 1000));
     const rows = await db()
@@ -285,27 +312,41 @@ export async function mobileWeeklyReads(
         ),
       );
     const picked = rankWeeklyReads(rows);
+    const inputs = picked
+      .filter((item) => (item.sourceId ?? '') !== '')
+      .map((item) => ({
+        source: item.source,
+        sourceId: item.sourceId as string,
+        title: item.title,
+        description: item.abstract,
+      }));
+    if (inputs.length === 0) return picked;
     // 标题/摘要转中文：同一个故事全局只翻一次（180 天缓存）。
     // 翻译失败不影响列表——渲染层退回英文原文，下周再试。
     try {
-      const summaries = await loadStorySummaries(
-        picked
-          .filter((item) => (item.sourceId ?? '') !== '')
-          .map((item) => ({
-            source: item.source,
-            sourceId: item.sourceId as string,
-            title: item.title,
-            description: item.abstract,
-          })),
-      );
-      return picked.map((item) => {
-        if (!item.sourceId) return item;
-        // loadStorySummaries 的结果 key 是 `source:sourceId`（不是带前缀的 KV key）。
-        const summary = summaries.get(`${item.source}:${item.sourceId}`);
-        return summary
-          ? { ...item, titleZh: summary.title, abstractZh: summary.abstract || undefined }
-          : item;
-      });
+      if (translate === 'wait') {
+        const summaries = await loadStorySummaries(inputs);
+        return attachStorySummaries(picked, summaries);
+      }
+      // 面板路径只读缓存：翻译是展示增强，不能让一次模型调用/超时拖住「热榜」Tab。
+      // 未命中交给 waitUntil 后台补译，下次打开就是中文。
+      const cached = await loadStorySummaries(inputs, { kind: 'none' });
+      const uniqueIds = new Set(inputs.map((item) => `${item.source}:${item.sourceId}`));
+      if (cached.size < uniqueIds.size) {
+        const background = loadStorySummaries(inputs).catch((err: unknown) => {
+          console.warn(
+            '[mobile] weekly reads translation failed:',
+            err instanceof Error ? err.message : err,
+          );
+        });
+        try {
+          waitUntil(background);
+        } catch {
+          // 非 Vercel 环境没有 waitUntil 上下文：本次先显示英文原文，下次再补。
+          void background;
+        }
+      }
+      return attachStorySummaries(picked, cached);
     } catch {
       return picked;
     }

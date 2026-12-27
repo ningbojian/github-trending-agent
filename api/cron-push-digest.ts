@@ -233,7 +233,7 @@ export default async function handler(
       // 不该为了 5 条标题等一次模型调用。翻译走 180 天缓存，之后每天零成本。
       // 时间不够就跳过——预热失败不影响面板的按需翻译。
       if (285_000 - (Date.now() - startedAt) > 25_000) {
-        await mobileWeeklyReads(now).catch((err: unknown) => {
+        await mobileWeeklyReads(now, 7, { translate: 'wait' }).catch((err: unknown) => {
           console.error('[cron] weekly reads prewarm failed:', err);
         });
       }

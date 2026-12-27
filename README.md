@@ -1,6 +1,5 @@
 <!-- profile-agent:readme:start -->
 🇨🇳 [中文](README.md) · 🇺🇸 [English](README.en.md)
-
 **Pulse** 是一个运行在 Vercel 上的企业微信自建应用：每天把 GitHub 热榜整理成中文简报，支持在微信里自然语言检索、收藏并同步 GitHub star，并通过同一份数据驱动 H5 面板、邮箱简报和「相关且未知」的机会推荐。
 <!-- profile-agent:readme:end -->
 
